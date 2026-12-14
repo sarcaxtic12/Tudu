@@ -1,0 +1,33 @@
+[Unit]
+Description=Tudu Personal Productivity & Finance Server
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=hyder
+Group=hyder
+WorkingDirectory=/home/hyder/tudu/server
+EnvironmentFile=/home/hyder/tudu/server/.env
+Environment=NODE_ENV=production
+Environment=HOST=127.0.0.1
+Environment=PORT=4200
+Environment=NODE_OPTIONS=--max-old-space-size=192
+ExecStart=/home/hyder/.local/node/bin/node /home/hyder/tudu/server/dist/index.js
+Restart=on-failure
+RestartSec=5
+
+# Resource & OOM caps (coexisting cleanly on labserver with Pi-hole & Meridian V2)
+MemoryHigh=200M
+MemoryMax=250M
+CPUQuota=30%
+Nice=10
+OOMScoreAdjust=300
+
+# Hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target

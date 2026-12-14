@@ -1,0 +1,458 @@
+<!DOCTYPE html>
+
+<html class="dark" lang="en"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" name="viewport"/>
+<title>Tudu — Spend (Stats)</title>
+<link href="https://fonts.googleapis.com" rel="preconnect"/>
+<link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<script id="tailwind-config">
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          "colors": {
+            "on-secondary-fixed-variant": "#404752",
+            "tertiary-fixed": "#ffddb1",
+            "tertiary": "#ffffff",
+            "surface-container": "#1f1f23",
+            "on-surface": "#e3e2e6",
+            "on-secondary-container": "#b2b9c6",
+            "background": "#121316",
+            "surface-container-high": "#292a2d",
+            "secondary": "#c0c7d5",
+            "surface-container-highest": "#343538",
+            "surface-bright": "#38393c",
+            "outline-variant": "#444749",
+            "surface-container-low": "#1b1b1f",
+            "inverse-surface": "#e3e2e6",
+            "error": "#ffb4ab",
+            "secondary-container": "#424955",
+            "on-primary-fixed": "#191c1e",
+            "primary-container": "#e1e2e4",
+            "primary-fixed-dim": "#c5c6c8",
+            "surface-container-lowest": "#0d0e11",
+            "error-container": "#93000a",
+            "surface-variant": "#343538",
+            "on-error-container": "#ffdad6",
+            "primary": "#ffffff",
+            "surface-tint": "#c5c6c8",
+            "on-tertiary": "#442b00",
+            "tertiary-container": "#ffddb1",
+            "on-tertiary-fixed": "#291800",
+            "outline": "#8e9193",
+            "on-primary-container": "#626566",
+            "surface": "#121316",
+            "surface-dim": "#121316",
+            "on-secondary-fixed": "#151c26",
+            "inverse-on-surface": "#303034",
+            "secondary-fixed-dim": "#c0c7d5",
+            "on-tertiary-fixed-variant": "#614000",
+            "on-error": "#690005",
+            "on-surface-variant": "#c4c7c9",
+            "tertiary-fixed-dim": "#f2be71",
+            "on-background": "#e3e2e6",
+            "on-tertiary-container": "#855d19",
+            "inverse-primary": "#5c5f60",
+            "primary-fixed": "#e1e2e4",
+            "secondary-fixed": "#dce3f1",
+            "on-primary": "#2e3132",
+            "on-primary-fixed-variant": "#444749",
+            "on-secondary": "#2a313b"
+          },
+          "borderRadius": {
+            "DEFAULT": "0.25rem",
+            "lg": "0.5rem",
+            "xl": "0.75rem",
+            "full": "9999px"
+          },
+          "spacing": {
+            "space-xl": "2rem",
+            "space-lg": "1.5rem",
+            "margin": "1rem",
+            "space-md": "1rem",
+            "space-xs": "0.25rem",
+            "space-sm": "0.5rem",
+            "gutter": "0.75rem"
+          },
+          "fontFamily": {
+            "title-md": ["Inter"],
+            "label-lg": ["Inter"],
+            "headline-md": ["Inter"],
+            "body-sm": ["Inter"],
+            "label-md": ["Inter"],
+            "headline-sm": ["Inter"],
+            "headline-lg": ["Inter"],
+            "body-lg": ["Inter"],
+            "label-sm": ["Inter"],
+            "display-lg": ["Inter"],
+            "body-md": ["Inter"],
+            "title-lg": ["Inter"]
+          },
+          "fontSize": {
+            "title-md": ["15px", { "lineHeight": "20px", "fontWeight": "500" }],
+            "label-lg": ["13px", { "lineHeight": "18px", "letterSpacing": "0.01em", "fontWeight": "500" }],
+            "headline-md": ["20px", { "lineHeight": "26px", "letterSpacing": "-0.01em", "fontWeight": "600" }],
+            "body-sm": ["13px", { "lineHeight": "18px", "fontWeight": "400" }],
+            "label-md": ["12px", { "lineHeight": "16px", "letterSpacing": "0.02em", "fontWeight": "500" }],
+            "headline-sm": ["18px", { "lineHeight": "24px", "letterSpacing": "-0.01em", "fontWeight": "500" }],
+            "headline-lg": ["24px", { "lineHeight": "30px", "letterSpacing": "-0.015em", "fontWeight": "600" }],
+            "body-lg": ["16px", { "lineHeight": "24px", "fontWeight": "400" }],
+            "label-sm": ["11px", { "lineHeight": "14px", "letterSpacing": "0.03em", "fontWeight": "500" }],
+            "display-lg": ["32px", { "lineHeight": "38px", "letterSpacing": "-0.02em", "fontWeight": "600" }],
+            "body-md": ["14px", { "lineHeight": "20px", "fontWeight": "400" }],
+            "title-lg": ["16px", { "lineHeight": "22px", "fontWeight": "600" }]
+          }
+        }
+      }
+    }
+  </script>
+<style>
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+    .tabular-nums {
+      font-variant-numeric: tabular-nums;
+    }
+    .glass-surface {
+      background: rgba(31, 31, 35, 0.72);
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
+      box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.14);
+    }
+    .glass-lens {
+      background: rgba(52, 53, 56, 0.85);
+      box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.16);
+    }
+    .hatch-over {
+      background-image: repeating-linear-gradient(
+        -45deg,
+        rgba(201, 122, 126, 0.25),
+        rgba(201, 122, 126, 0.25) 4px,
+        transparent 4px,
+        transparent 8px
+      );
+    }
+  </style>
+</head>
+<body class="bg-surface text-on-surface min-h-screen flex justify-center selection:bg-secondary-container selection:text-on-surface">
+<!-- Mobile Frame Container (390px max width for Android mobile fidelity) -->
+<div class="w-full max-w-[390px] min-h-screen bg-surface relative flex flex-col pb-28">
+<!-- Top Utility Bar -->
+<header class="sticky top-0 z-40 bg-surface/95 backdrop-blur-md px-4 pt-3 pb-2.5 flex items-center justify-between gap-2">
+<!-- Left: Segmented Pill + Month Selector -->
+<div class="flex items-center gap-2">
+<!-- Frosted Glass Segmented Pill -->
+<div class="glass-surface rounded-full p-0.5 flex items-center border border-outline-variant/20">
+<button class="px-3 py-1 rounded-full font-label-md text-label-md text-on-surface-variant hover:text-on-surface transition-all duration-200 active:scale-95" type="button">
+            Ledger
+          </button>
+<button class="glass-lens px-3 py-1 rounded-full font-label-md text-label-md text-on-surface transition-all duration-200 active:scale-95" type="button">
+            Stats
+          </button>
+</div>
+<!-- Compact Month Selector Pill -->
+<button class="glass-surface rounded-full px-2.5 py-1.5 flex items-center gap-1 border border-outline-variant/20 font-label-md text-label-md text-on-surface hover:bg-surface-container-high transition-all duration-200 active:scale-95" type="button">
+<span>Dec 2026</span>
+<span class="material-symbols-outlined text-[15px] text-on-surface-variant" data-icon="expand_more">expand_more</span>
+</button>
+</div>
+<!-- Right: 3 Pending Mini-Pill + Circular Settings Button -->
+<div class="flex items-center gap-2">
+<button class="glass-surface rounded-full px-2.5 py-1.5 flex items-center gap-1.5 border border-outline-variant/20 font-label-sm text-label-sm text-on-surface-variant hover:text-on-surface transition-all duration-200 active:scale-95" type="button">
+<span class="w-1.5 h-1.5 rounded-full bg-tertiary-fixed-dim"></span>
+<span>3 Pending</span>
+</button>
+<button aria-label="Settings" class="glass-surface w-8 h-8 rounded-full flex items-center justify-center border border-outline-variant/20 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-all duration-200 active:scale-95" type="button">
+<span class="material-symbols-outlined text-[18px]" data-icon="settings">settings</span>
+</button>
+</div>
+</header>
+<!-- Main Content Canvas -->
+<main class="px-4 pt-2 flex flex-col gap-3">
+<!-- 1. Rollover & Banked Savings Hero Card -->
+<section class="bg-surface-container-low rounded-xl p-4 border border-outline-variant/20">
+<div class="flex items-start justify-between gap-2 mb-3">
+<div>
+<p class="font-label-sm text-label-sm text-on-surface-variant mb-1">Monthly Pace</p>
+<div class="flex items-center gap-1.5">
+<span class="inline-flex items-center justify-center w-4 h-4 rounded-full bg-secondary-container/50 text-secondary text-[10px]">▼</span>
+<h2 class="font-headline-sm text-headline-sm text-on-surface tabular-nums">+$38.20 Under Budget</h2>
+</div>
+</div>
+<span class="bg-surface-container-high/80 border border-outline-variant/20 rounded-full px-2.5 py-1 font-label-sm text-label-sm text-secondary tabular-nums shrink-0">
+            Banked YTD: $412.00
+          </span>
+</div>
+<!-- Horizontal Bullet Bar -->
+<div class="relative pt-2 pb-1">
+<div class="h-2.5 w-full rounded-full bg-surface-container-highest overflow-hidden relative flex">
+<!-- Actual Spend (Under-pace desaturated sage-teal) -->
+<div class="h-full bg-secondary/75 rounded-l-full" style="width: 44%;"></div>
+<!-- Expected Pace Remaining -->
+<div class="h-full bg-surface-container-highest" style="width: 36%;"></div>
+<!-- Over-budget hatching zone -->
+<div class="h-full hatch-over flex-1"></div>
+</div>
+<!-- Expected-Pace Notch -->
+<div class="absolute top-1 bottom-0 w-0.5 bg-on-surface/80 rounded-full" style="left: 52%;"></div>
+</div>
+<div class="flex items-center justify-between mt-1.5 font-label-sm text-label-sm text-on-surface-variant tabular-nums">
+<span>$1,142.80 spent</span>
+<span>Target: $1,181.00</span>
+</div>
+</section>
+<!-- 2. Daily Spend Pace Card -->
+<section class="bg-surface-container-low rounded-xl p-4 border border-outline-variant/20">
+<div class="flex items-center justify-between mb-3">
+<h3 class="font-title-md text-title-md text-on-surface">Daily Spend Pace</h3>
+<span class="font-label-sm text-label-sm text-on-surface-variant">Dec 1–14</span>
+</div>
+<!-- Fixed Top Readout Strip -->
+<div class="bg-surface-container rounded-lg px-3 py-2 mb-3 border border-outline-variant/15 flex items-center justify-between font-label-md text-label-md tabular-nums">
+<span class="text-on-surface">Dec 14 · $94.20 spent</span>
+<span class="text-secondary">$12.80 under pace</span>
+</div>
+<!-- Minimalist Cumulative Line Chart (SVG) -->
+<div class="w-full h-32 relative">
+<svg class="w-full h-full overflow-visible" preserveaspectratio="none" viewbox="0 0 320 110">
+<!-- Horizontal subtle gridlines -->
+<line stroke="rgba(255,255,255,0.05)" stroke-width="1" x1="0" x2="320" y1="25" y2="25"></line>
+<line stroke="rgba(255,255,255,0.05)" stroke-width="1" x1="0" x2="320" y1="55" y2="55"></line>
+<line stroke="rgba(255,255,255,0.05)" stroke-width="1" x1="0" x2="320" y1="85" y2="85"></line>
+<!-- Ideal-pace dashed diagonal -->
+<line stroke="rgba(196,199,201,0.3)" stroke-dasharray="4 4" stroke-width="1.25" x1="0" x2="320" y1="100" y2="12"></line>
+<!-- Faint last-month ghost curve -->
+<path d="M 0 100 L 45 86 L 95 72 L 145 58 L 195 45 L 245 34 L 295 22 L 320 18" fill="none" stroke="rgba(196,199,201,0.16)" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"></path>
+<!-- Current month cumulative spend line (to Dec 14) -->
+<path d="M 0 100 L 25 93 L 50 88 L 75 79 L 100 74 L 125 65 L 150 58 L 165 54" fill="none" stroke="#c0c7d5" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path>
+<!-- Current day dot -->
+<circle cx="165" cy="54" fill="#e3e2e6" r="3.5"></circle>
+</svg>
+</div>
+<div class="flex items-center justify-between mt-1 font-label-sm text-label-sm text-on-surface-variant">
+<span>Dec 1</span>
+<div class="flex items-center gap-3">
+<span class="flex items-center gap-1"><span class="w-2.5 h-0.5 bg-secondary inline-block"></span>Actual</span>
+<span class="flex items-center gap-1"><span class="w-2.5 h-0.5 border-t border-dashed border-on-surface-variant inline-block"></span>Ideal</span>
+<span class="flex items-center gap-1"><span class="w-2.5 h-0.5 bg-on-surface-variant/30 inline-block"></span>Nov</span>
+</div>
+<span>Dec 31</span>
+</div>
+</section>
+<!-- 3. Category Breakdown Card -->
+<section class="bg-surface-container-low rounded-xl p-4 border border-outline-variant/20">
+<div class="flex items-center justify-between mb-3">
+<h3 class="font-title-md text-title-md text-on-surface">Category Breakdown</h3>
+<span class="font-label-sm text-label-sm text-on-surface-variant tabular-nums">CAD</span>
+</div>
+<!-- Slim 10px 100% Horizontal Segmented Bar -->
+<div class="h-2.5 w-full rounded-full overflow-hidden flex gap-0.5 mb-4 bg-surface-container-highest">
+<div class="h-full bg-secondary" style="width: 38%;"></div>
+<div class="h-full bg-secondary/70" style="width: 24%;"></div>
+<div class="h-full bg-secondary/50" style="width: 18%;"></div>
+<div class="h-full bg-secondary/35" style="width: 12%;"></div>
+<div class="h-full bg-secondary/20" style="width: 8%;"></div>
+</div>
+<!-- Top 5 Sorted Horizontal Bars -->
+<div class="flex flex-col gap-3">
+<!-- 1. Groceries -->
+<div>
+<div class="flex items-center justify-between font-body-sm text-body-sm mb-1">
+<span class="text-on-surface">Groceries</span>
+<span class="text-on-surface tabular-nums">$434.26 <span class="text-on-surface-variant ml-1">38%</span></span>
+</div>
+<div class="h-1.5 w-full rounded-full bg-surface-container-highest overflow-hidden">
+<div class="h-full bg-secondary rounded-full" style="width: 38%;"></div>
+</div>
+</div>
+<!-- 2. Dining & Coffee -->
+<div>
+<div class="flex items-center justify-between font-body-sm text-body-sm mb-1">
+<span class="text-on-surface">Dining &amp; Coffee</span>
+<span class="text-on-surface tabular-nums">$274.27 <span class="text-on-surface-variant ml-1">24%</span></span>
+</div>
+<div class="h-1.5 w-full rounded-full bg-surface-container-highest overflow-hidden">
+<div class="h-full bg-secondary/70 rounded-full" style="width: 24%;"></div>
+</div>
+</div>
+<!-- 3. Transit & Auto -->
+<div>
+<div class="flex items-center justify-between font-body-sm text-body-sm mb-1">
+<span class="text-on-surface">Transit &amp; Auto</span>
+<span class="text-on-surface tabular-nums">$205.70 <span class="text-on-surface-variant ml-1">18%</span></span>
+</div>
+<div class="h-1.5 w-full rounded-full bg-surface-container-highest overflow-hidden">
+<div class="h-full bg-secondary/50 rounded-full" style="width: 18%;"></div>
+</div>
+</div>
+<!-- 4. Shopping -->
+<div>
+<div class="flex items-center justify-between font-body-sm text-body-sm mb-1">
+<span class="text-on-surface">Shopping</span>
+<span class="text-on-surface tabular-nums">$137.14 <span class="text-on-surface-variant ml-1">12%</span></span>
+</div>
+<div class="h-1.5 w-full rounded-full bg-surface-container-highest overflow-hidden">
+<div class="h-full bg-secondary/35 rounded-full" style="width: 12%;"></div>
+</div>
+</div>
+<!-- 5. Subscriptions -->
+<div>
+<div class="flex items-center justify-between font-body-sm text-body-sm mb-1">
+<span class="text-on-surface">Subscriptions</span>
+<span class="text-on-surface tabular-nums">$91.43 <span class="text-on-surface-variant ml-1">8%</span></span>
+</div>
+<div class="h-1.5 w-full rounded-full bg-surface-container-highest overflow-hidden">
+<div class="h-full bg-secondary/20 rounded-full" style="width: 8%;"></div>
+</div>
+</div>
+</div>
+</section>
+<!-- 4. Top Merchants Card -->
+<section class="bg-surface-container-low rounded-xl p-4 border border-outline-variant/20">
+<div class="flex items-center justify-between mb-3">
+<h3 class="font-title-md text-title-md text-on-surface">Top Merchants</h3>
+<span class="font-label-sm text-label-sm text-on-surface-variant">By visits</span>
+</div>
+<div class="flex flex-col gap-2.5">
+<!-- Tim Hortons 8x -->
+<div class="flex items-center justify-between gap-3">
+<div class="flex-1 min-w-0">
+<div class="flex items-center justify-between font-body-sm text-body-sm mb-1">
+<span class="text-on-surface truncate">Tim Hortons</span>
+<span class="text-on-surface-variant tabular-nums">8x</span>
+</div>
+<div class="h-1.5 w-full rounded-full bg-surface-container-highest overflow-hidden">
+<div class="h-full bg-on-surface-variant/60 rounded-full" style="width: 100%;"></div>
+</div>
+</div>
+</div>
+<!-- Farm Boy 5x -->
+<div class="flex items-center justify-between gap-3">
+<div class="flex-1 min-w-0">
+<div class="flex items-center justify-between font-body-sm text-body-sm mb-1">
+<span class="text-on-surface truncate">Farm Boy</span>
+<span class="text-on-surface-variant tabular-nums">5x</span>
+</div>
+<div class="h-1.5 w-full rounded-full bg-surface-container-highest overflow-hidden">
+<div class="h-full bg-on-surface-variant/50 rounded-full" style="width: 62%;"></div>
+</div>
+</div>
+</div>
+<!-- OC Transpo 6x -->
+<div class="flex items-center justify-between gap-3">
+<div class="flex-1 min-w-0">
+<div class="flex items-center justify-between font-body-sm text-body-sm mb-1">
+<span class="text-on-surface truncate">OC Transpo</span>
+<span class="text-on-surface-variant tabular-nums">6x</span>
+</div>
+<div class="h-1.5 w-full rounded-full bg-surface-container-highest overflow-hidden">
+<div class="h-full bg-on-surface-variant/55 rounded-full" style="width: 75%;"></div>
+</div>
+</div>
+</div>
+<!-- Amazon 3x -->
+<div class="flex items-center justify-between gap-3">
+<div class="flex-1 min-w-0">
+<div class="flex items-center justify-between font-body-sm text-body-sm mb-1">
+<span class="text-on-surface truncate">Amazon</span>
+<span class="text-on-surface-variant tabular-nums">3x</span>
+</div>
+<div class="h-1.5 w-full rounded-full bg-surface-container-highest overflow-hidden">
+<div class="h-full bg-on-surface-variant/35 rounded-full" style="width: 38%;"></div>
+</div>
+</div>
+</div>
+</div>
+</section>
+<!-- 5. 6-Month Comparison Card -->
+<section class="bg-surface-container-low rounded-xl p-4 border border-outline-variant/20">
+<div class="flex items-center justify-between mb-4">
+<h3 class="font-title-md text-title-md text-on-surface">6-Month Comparison</h3>
+<button class="bg-surface-container-high border border-outline-variant/25 rounded-full px-2.5 py-1 font-label-sm text-label-sm text-on-surface-variant hover:text-on-surface transition-all duration-200 active:scale-95" id="toggleExcludedBtn" type="button">
+            Show Excluded
+          </button>
+</div>
+<!-- 6 Rounded Vertical Columns against Horizontal Dashed Budget Line -->
+<div class="relative h-32 flex items-end justify-between gap-3 pt-4 pb-1 px-1">
+<!-- Horizontal Dashed Budget Line -->
+<div class="absolute left-0 right-0 border-t border-dashed border-on-surface-variant/40 pointer-events-none" style="bottom: 68%;">
+<span class="absolute -top-4 right-0 font-label-sm text-label-sm text-on-surface-variant">Budget</span>
+</div>
+<!-- Jul -->
+<div class="flex-1 flex flex-col items-center gap-1.5 h-full justify-end">
+<div class="w-full max-w-[24px] rounded-t-lg bg-secondary/55 transition-all duration-300" style="height: 62%;"></div>
+<span class="font-label-sm text-label-sm text-on-surface-variant">Jul</span>
+</div>
+<!-- Aug -->
+<div class="flex-1 flex flex-col items-center gap-1.5 h-full justify-end">
+<div class="w-full max-w-[24px] rounded-t-lg bg-secondary/75 transition-all duration-300" style="height: 78%;"></div>
+<span class="font-label-sm text-label-sm text-on-surface-variant">Aug</span>
+</div>
+<!-- Sep -->
+<div class="flex-1 flex flex-col items-center gap-1.5 h-full justify-end">
+<div class="w-full max-w-[24px] rounded-t-lg bg-secondary/55 transition-all duration-300" style="height: 54%;"></div>
+<span class="font-label-sm text-label-sm text-on-surface-variant">Sep</span>
+</div>
+<!-- Oct -->
+<div class="flex-1 flex flex-col items-center gap-1.5 h-full justify-end">
+<div class="w-full max-w-[24px] rounded-t-lg bg-secondary/55 transition-all duration-300" style="height: 66%;"></div>
+<span class="font-label-sm text-label-sm text-on-surface-variant">Oct</span>
+</div>
+<!-- Nov -->
+<div class="flex-1 flex flex-col items-center gap-1.5 h-full justify-end">
+<div class="w-full max-w-[24px] rounded-t-lg bg-secondary/55 transition-all duration-300" style="height: 60%;"></div>
+<span class="font-label-sm text-label-sm text-on-surface-variant">Nov</span>
+</div>
+<!-- Dec -->
+<div class="flex-1 flex flex-col items-center gap-1.5 h-full justify-end">
+<div class="w-full max-w-[24px] rounded-t-lg bg-secondary transition-all duration-300" style="height: 48%;"></div>
+<span class="font-label-sm text-label-sm text-on-surface">Dec</span>
+</div>
+</div>
+</section>
+</main>
+<!-- 6. Unified Bottom-Anchored Concentric Liquid Glass 3-Tab Nav Dock -->
+<nav class="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-[390px] z-50 px-4 pb-3">
+<div class="bg-surface-container/70 dark:bg-surface-container/70 backdrop-blur-xl rounded-full p-1.5 flex justify-around items-center shadow-lg" style="box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.14);">
+<!-- Tasks (Inactive) -->
+<a class="flex flex-col items-center justify-center text-on-surface-variant dark:text-on-surface-variant px-4 py-2 rounded-full hover:bg-surface-container-high dark:hover:bg-surface-container-high hover:text-on-surface dark:hover:text-on-surface active:scale-95 transition-all duration-200 flex-1" href="#">
+<span class="material-symbols-outlined text-[20px] mb-0.5" data-icon="check_box">check_box</span>
+<span class="font-label-sm text-label-sm">Tasks</span>
+</a>
+<!-- Focus (Inactive) -->
+<a class="flex flex-col items-center justify-center text-on-surface-variant dark:text-on-surface-variant px-4 py-2 rounded-full hover:bg-surface-container-high dark:hover:bg-surface-container-high hover:text-on-surface dark:hover:text-on-surface active:scale-95 transition-all duration-200 flex-1" href="#">
+<span class="material-symbols-outlined text-[20px] mb-0.5" data-icon="timer">timer</span>
+<span class="font-label-sm text-label-sm">Focus</span>
+</a>
+<!-- Spend (Active inside inner translucent glass lens) -->
+<a class="flex flex-col items-center justify-center bg-surface-container-highest/80 dark:bg-surface-container-highest/80 text-on-surface dark:text-on-surface rounded-full px-4 py-2 active:scale-95 transition-all duration-200 flex-1" href="#" style="box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.14);">
+<span class="material-symbols-outlined text-[20px] mb-0.5" data-icon="account_balance_wallet" data-weight="fill" style="font-variation-settings: 'FILL' 1;">account_balance_wallet</span>
+<span class="font-label-sm text-label-sm">Spend</span>
+</a>
+</div>
+</nav>
+</div>
+<script>
+    const toggleBtn = document.getElementById('toggleExcludedBtn');
+    let showExcluded = false;
+    toggleBtn.addEventListener('click', () => {
+      showExcluded = !showExcluded;
+      if (showExcluded) {
+        toggleBtn.textContent = 'Hide Excluded';
+        toggleBtn.classList.add('text-on-surface', 'bg-surface-container-highest');
+        toggleBtn.classList.remove('text-on-surface-variant', 'bg-surface-container-high');
+      } else {
+        toggleBtn.textContent = 'Show Excluded';
+        toggleBtn.classList.remove('text-on-surface', 'bg-surface-container-highest');
+        toggleBtn.classList.add('text-on-surface-variant', 'bg-surface-container-high');
+      }
+    });
+  </script>
+</body></html>

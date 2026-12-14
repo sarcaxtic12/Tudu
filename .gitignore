@@ -1,29 +1,50 @@
-# OS & Editor files
+# OS & Editor
 .DS_Store
 Thumbs.db
-desktop.ini
-*.swp
-*.swo
-*~
 .vscode/
 .idea/
+*.swp
+*.swo
+*.iml
 
-# Environment & Secrets
+# Secrets & Local Environment
 .env
 .env.*
 !.env.example
+LOCAL_SERVER_INFO.md
 
-# Logs
-*.log
-logs/
+# Databases & Local Backups
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+server/data/
+backups/
 
-# Dependencies & Build outputs
+# Android / Gradle / Signing
+local.properties
+*.keystore
+*.jks
+*.apk
+*.aab
+mobile/.gradle/
+mobile/**/build/
+mobile/.kotlin/
+mobile/captures/
+
+# Node.js & Build Outputs
 node_modules/
 dist/
 build/
 out/
-.next/
 coverage/
+*.log
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+
+# Python
 __pycache__/
 *.py[cod]
 .venv/

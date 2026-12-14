@@ -1,0 +1,18 @@
+{
+  "name": "tudu-monorepo",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Tudu calm productivity & Canadian finance monorepo (com.hyder.tudu)",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "lint:arch": "node scripts/lint-arch.mjs",
+    "typecheck": "npm --prefix server run typecheck",
+    "build:server": "npm --prefix server run build",
+    "test:server": "npm --prefix server test",
+    "test:scripts": "node --test scripts/auto-version.test.mjs",
+    "test": "npm run lint:arch && npm run typecheck && npm run test:server && npm run test:scripts"
+  }
+}
