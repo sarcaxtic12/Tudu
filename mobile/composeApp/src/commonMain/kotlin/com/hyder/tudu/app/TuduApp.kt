@@ -5,17 +5,22 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -23,13 +28,15 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.dp
+import androidx.navigationevent.NavigationEventInfo
+import androidx.navigationevent.compose.NavigationBackHandler
+import androidx.navigationevent.compose.rememberNavigationEventState
 import com.hyder.tudu.core.designsystem.AppTheme
 import com.hyder.tudu.core.designsystem.ConcentricLiquidGlassDock
 import com.hyder.tudu.core.designsystem.DockDetent
@@ -37,39 +44,40 @@ import com.hyder.tudu.core.designsystem.TuduButton
 import com.hyder.tudu.core.designsystem.TuduButtonStyle
 import com.hyder.tudu.core.designsystem.TuduChip
 import com.hyder.tudu.core.designsystem.TuduChipStyle
-import com.hyder.tudu.core.designsystem.TuduMatteCard
-import com.hyder.tudu.core.designsystem.TuduSegmentedSwitcher
 import com.hyder.tudu.core.designsystem.TuduTab
 import com.hyder.tudu.core.designsystem.TuduTheme
-import com.hyder.tudu.core.designsystem.TuduTopUtilityBar
 import com.hyder.tudu.core.designsystem.liquidGlassSurface
 import com.hyder.tudu.core.designsystem.rememberDockScrollCollapseState
-import com.hyder.tudu.core.designsystem.tabular
+import com.hyder.tudu.data.CORE_SPEND_CATEGORIES
 import com.hyder.tudu.feature.focus.BlockEndDecisionSheet
 import com.hyder.tudu.feature.focus.FocusScreen
 import com.hyder.tudu.feature.focus.FocusTimerDockTray
-import com.hyder.tudu.feature.focus.FocusViewModel
+import com.hyder.tudu.feature.settings.RawNotificationLogSheet
 import com.hyder.tudu.feature.settings.SettingsSheet
-import com.hyder.tudu.feature.settings.SettingsViewModel
+import com.hyder.tudu.feature.spend.BudgetCustomizationSheet
+import com.hyder.tudu.feature.spend.MonthEndSettlementSheet
+import com.hyder.tudu.feature.spend.PendingInboxSheet
+import com.hyder.tudu.feature.spend.SpendComposerTray
+import com.hyder.tudu.feature.spend.SpendLedgerScreen
+import com.hyder.tudu.feature.spend.SpendStatsScreen
+import com.hyder.tudu.feature.spend.SpendTabMode
+import com.hyder.tudu.feature.spend.SpendTopBar
+import com.hyder.tudu.feature.spend.TransactionArchiveSheet
+import com.hyder.tudu.feature.spend.TransactionDetailSheet
 import com.hyder.tudu.feature.tasks.TaskArchiveSheet
 import com.hyder.tudu.feature.tasks.TaskComposerTray
 import com.hyder.tudu.feature.tasks.TasksScreen
-import com.hyder.tudu.feature.tasks.TasksViewModel
 import com.hyder.tudu.shared.AppHaptics
 import com.hyder.tudu.shared.BlockEndAction
+import com.hyder.tudu.shared.BlockStatus
 import com.hyder.tudu.shared.HapticCue
 import kotlinx.coroutines.delay
-
-private enum class SpendMode(val label: String) {
-    LEDGER("Ledger"),
-    STATS("Stats"),
-}
 
 private enum class DockTrayMode {
     NONE,
     TASK_COMPOSER,
     TIMER_CONTROLS,
-    SPEND_PLACEHOLDER,
+    SPEND_COMPOSER,
 }
 
 @Composable
@@ -80,28 +88,30 @@ fun TuduApp(
 ) {
     val tasksViewModel = controller.tasksViewModel
     val focusViewModel = controller.focusViewModel
+    val spendViewModel = controller.spendViewModel
     val settingsViewModel = controller.settingsViewModel
     val dependencies = controller.dependencies
 
     val tasksState by tasksViewModel.uiState.collectAsState()
     val focusState by focusViewModel.uiState.collectAsState()
+    val spendState by spendViewModel.uiState.collectAsState()
     val settingsState by settingsViewModel.uiState.collectAsState()
 
     var selectedTab by remember { mutableStateOf(TuduTab.TASKS) }
-    var spendMode by remember { mutableStateOf(SpendMode.LEDGER) }
     var dockDetent by remember { mutableStateOf(DockDetent.COLLAPSED) }
     var dockTrayMode by remember { mutableStateOf(DockTrayMode.NONE) }
     var showSettingsSheet by remember { mutableStateOf(false) }
 
     val scrollCollapse = rememberDockScrollCollapseState()
 
-    // Auto-dismiss quiet status banners cleanly
-    val activeBanner = tasksState.statusBanner ?: focusState.infoBanner
+    // Auto-dismiss quiet status banners cleanly across all 3 tabs
+    val activeBanner = tasksState.statusBanner ?: focusState.infoBanner ?: spendState.statusBanner
     LaunchedEffect(activeBanner) {
         if (activeBanner != null) {
             delay(2800L)
             tasksViewModel.dismissStatusBanner()
             focusViewModel.dismissInfoBanner()
+            spendViewModel.dismissStatusBanner()
         }
     }
 
@@ -203,24 +213,92 @@ fun TuduApp(
                     onDismissDailySummary = { focusViewModel.dismissDailySummary() },
                 )
 
-                TuduTab.SPEND -> SpendPlaceholderScreen(
-                    spendMode = spendMode,
-                    onSpendModeChange = {
-                        haptics?.perform(HapticCue.SEGMENT_TICK)
-                        spendMode = it
-                    },
-                    onOpenSettings = {
-                        haptics?.perform(HapticCue.CONFIRM)
-                        showSettingsSheet = true
-                    },
-                )
+                TuduTab.SPEND -> {
+                    when (spendState.tabMode) {
+                        SpendTabMode.LEDGER -> SpendLedgerScreen(
+                            state = spendState,
+                            haptics = haptics,
+                            onSelectTabMode = { mode ->
+                                spendViewModel.setTabMode(mode)
+                                if (mode == SpendTabMode.STATS && dockTrayMode == DockTrayMode.SPEND_COMPOSER) {
+                                    dockDetent = DockDetent.COLLAPSED
+                                    dockTrayMode = DockTrayMode.NONE
+                                }
+                            },
+                            onSelectHorizon = { spendViewModel.setHorizon(it) },
+                            onShiftMonth = { spendViewModel.shiftMonth(it) },
+                            onOpenInbox = { spendViewModel.openInboxSheet() },
+                            onOpenSettings = {
+                                haptics?.perform(HapticCue.CONFIRM)
+                                showSettingsSheet = true
+                            },
+                            onOpenBudgetSheet = { spendViewModel.openBudgetSheet() },
+                            onRaiseBudgetToRecommended = { spendViewModel.raiseBudgetToRecommended() },
+                            onLockBudgetForMonth = { spendViewModel.lockBudgetForMonth() },
+                            onDismissOverrunPrompt = { spendViewModel.dismissOverrunPrompt() },
+                            onOpenSettlementSheet = { spendViewModel.openSettlementSheet() },
+                            onClearCategoryFilter = { spendViewModel.filterLedgerByCategory(null) },
+                            onTransactionClick = { spendViewModel.openTransactionDetail(it) },
+                            onToggleExcludedDrawer = { spendViewModel.toggleExcludedDrawer() },
+                            onRestoreExcludedTransaction = {
+                                spendViewModel.toggleExcludeTransaction(it.idBytes, false)
+                            },
+                            onOpenArchive = { spendViewModel.openArchiveSheet() },
+                            onQuickLogClick = {
+                                haptics?.perform(HapticCue.GESTURE_THRESHOLD)
+                                dockTrayMode = DockTrayMode.SPEND_COMPOSER
+                                dockDetent = DockDetent.HALF
+                            },
+                        )
+
+                        SpendTabMode.STATS -> Column(modifier = Modifier.fillMaxSize()) {
+                            SpendTopBar(
+                                tabMode = spendState.tabMode,
+                                selectedMonthKey = spendState.selectedMonthKey,
+                                pendingCount = spendState.pendingCount,
+                                haptics = haptics,
+                                onSelectTabMode = { spendViewModel.setTabMode(it) },
+                                onShiftMonth = { spendViewModel.shiftMonth(it) },
+                                onOpenInbox = { spendViewModel.openInboxSheet() },
+                                onOpenSettings = {
+                                    haptics?.perform(HapticCue.CONFIRM)
+                                    showSettingsSheet = true
+                                },
+                            )
+                            SpendStatsScreen(
+                                stats = spendState.statsResult,
+                                monthKey = spendState.selectedMonthKey,
+                                bankedSavingsYtdMinor = spendState.bankedSavingsYtdMinor,
+                                includeExcluded = spendState.statsIncludeExcluded,
+                                showLastMonthCurve = spendState.statsShowLastMonth,
+                                showAllCategories = spendState.statsShowAllCategories,
+                                isLoading = spendState.statsLoading,
+                                onToggleIncludeExcluded = { spendViewModel.setStatsIncludeExcluded(it) },
+                                onToggleShowLastMonth = { spendViewModel.toggleStatsLastMonth() },
+                                onToggleShowAllCategories = { spendViewModel.toggleStatsShowAllCategories() },
+                                onCategoryClick = { spendViewModel.filterLedgerByCategory(it) },
+                                onMerchantClick = { spendViewModel.openStatsMerchantRuleEditor(it) },
+                                onSettleMonthClick = if (spendState.showMonthEndSettlementPrompt && spendState.previousMonthKey != null) {
+                                    { spendViewModel.openSettlementSheet() }
+                                } else {
+                                    null
+                                },
+                                modifier = Modifier.weight(1f).fillMaxWidth(),
+                            )
+                        }
+                    }
+                }
             }
 
             // Floating Non-Blocking 4-Second Undo Pill OR Quiet Status Pill above the dock
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = if (focusState.activeTimerMiniBar != null) 204.dp else 148.dp, start = 16.dp, end = 16.dp),
+                    .padding(
+                        bottom = if (focusState.activeTimerMiniBar != null) 204.dp else 148.dp,
+                        start = 16.dp,
+                        end = 16.dp,
+                    ),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -282,7 +360,7 @@ fun TuduApp(
             // Unified Bottom-Anchored Concentric Liquid Glass Dock (Across All Tabs)
             val hasExpandableTray = selectedTab == TuduTab.TASKS ||
                 focusState.activeBlock != null ||
-                (selectedTab == TuduTab.SPEND && spendMode == SpendMode.LEDGER)
+                (selectedTab == TuduTab.SPEND && spendState.tabMode == SpendTabMode.LEDGER)
 
             ConcentricLiquidGlassDock(
                 selectedTab = selectedTab,
@@ -304,8 +382,11 @@ fun TuduApp(
                                 tasksViewModel.openNewTaskComposer()
                                 DockTrayMode.TASK_COMPOSER
                             }
+                            selectedTab == TuduTab.SPEND && spendState.tabMode == SpendTabMode.LEDGER -> {
+                                DockTrayMode.SPEND_COMPOSER
+                            }
                             focusState.activeBlock != null -> DockTrayMode.TIMER_CONTROLS
-                            else -> DockTrayMode.SPEND_PLACEHOLDER
+                            else -> DockTrayMode.NONE
                         }
                     }
                     dockDetent = next
@@ -336,7 +417,7 @@ fun TuduApp(
                 },
                 quickAddPlaceholder = when (selectedTab) {
                     TuduTab.TASKS -> "Add task..."
-                    TuduTab.SPEND -> if (spendMode == SpendMode.LEDGER) "Log CAD expense..." else null
+                    TuduTab.SPEND -> if (spendState.tabMode == SpendTabMode.LEDGER) "Log CAD expense..." else null
                     TuduTab.FOCUS -> null
                 },
                 onQuickAddClick = {
@@ -348,8 +429,10 @@ fun TuduApp(
                             dockDetent = DockDetent.HALF
                         }
                         TuduTab.SPEND -> {
-                            dockTrayMode = DockTrayMode.SPEND_PLACEHOLDER
-                            dockDetent = DockDetent.HALF
+                            if (spendState.tabMode == SpendTabMode.LEDGER) {
+                                dockTrayMode = DockTrayMode.SPEND_COMPOSER
+                                dockDetent = DockDetent.HALF
+                            }
                         }
                         TuduTab.FOCUS -> Unit
                     }
@@ -379,6 +462,7 @@ fun TuduApp(
                                     dockTrayMode = DockTrayMode.NONE
                                 },
                             )
+
                             DockTrayMode.TIMER_CONTROLS -> {
                                 val active = focusState.activeBlock
                                 if (active != null) {
@@ -391,8 +475,10 @@ fun TuduApp(
                                             )
                                         },
                                         onDoneEarly = {
-                                            if (active.status == com.hyder.tudu.shared.BlockStatus.OVERTIME) {
-                                                focusViewModel.applyBlockEndAction(BlockEndAction.CompleteAndAdvance(skipNextBreak = false))
+                                            if (active.status == BlockStatus.OVERTIME) {
+                                                focusViewModel.applyBlockEndAction(
+                                                    BlockEndAction.CompleteAndAdvance(skipNextBreak = false),
+                                                )
                                             } else {
                                                 focusViewModel.completeActiveBlockEarly()
                                             }
@@ -405,26 +491,29 @@ fun TuduApp(
                                     )
                                 }
                             }
-                            DockTrayMode.SPEND_PLACEHOLDER, DockTrayMode.NONE -> {
-                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    BasicText(
-                                        text = "Quick CAD Expense (Phase 4)",
-                                        style = AppTheme.typography.titleLg.copy(color = colors.textPrimary),
+
+                            DockTrayMode.SPEND_COMPOSER -> SpendComposerTray(
+                                detent = currentDetent,
+                                onExpandToFull = { dockDetent = DockDetent.FULL },
+                                onSubmit = { merchantName, amountMinor, category, notes, isExcludedLarge ->
+                                    haptics?.perform(HapticCue.CONFIRM)
+                                    spendViewModel.logQuickExpense(
+                                        merchantName = merchantName,
+                                        amountMinor = amountMinor,
+                                        category = category,
+                                        notes = notes,
+                                        isExcludedLarge = isExcludedLarge,
                                     )
-                                    BasicText(
-                                        text = "Tab 3 Spend Ledger, Pending Inbox, and CIBC/Wallet capture ship in Phase 4.",
-                                        style = AppTheme.typography.bodyMd.copy(color = colors.textSecondary),
-                                    )
-                                    TuduButton(
-                                        text = "Close",
-                                        style = TuduButtonStyle.SECONDARY_GLASS,
-                                        onClick = {
-                                            dockDetent = DockDetent.COLLAPSED
-                                            dockTrayMode = DockTrayMode.NONE
-                                        },
-                                    )
-                                }
-                            }
+                                    dockDetent = DockDetent.COLLAPSED
+                                    dockTrayMode = DockTrayMode.NONE
+                                },
+                                onCancel = {
+                                    dockDetent = DockDetent.COLLAPSED
+                                    dockTrayMode = DockTrayMode.NONE
+                                },
+                            )
+
+                            DockTrayMode.NONE -> Unit
                         }
                     }
                 } else {
@@ -450,7 +539,7 @@ fun TuduApp(
                 }
             }
 
-            // Midnight Auto-Archive & Calibration Sheet
+            // Tab 1 Midnight Auto-Archive Sheet
             if (tasksState.showArchiveSheet) {
                 TaskArchiveSheet(
                     localArchivedTasks = tasksState.archivedTasksLocal,
@@ -461,6 +550,152 @@ fun TuduApp(
                     remoteError = tasksState.remoteArchiveError,
                     onLoadMoreRemote = { tasksViewModel.loadNextRemoteArchivePage() },
                     onClose = { tasksViewModel.closeArchiveSheet() },
+                )
+            }
+
+            // Tab 3 Pending Inbox & Duplicate Review Sheet
+            if (spendState.showInboxSheet) {
+                PendingInboxSheet(
+                    pendingCount = spendState.pendingCount,
+                    reviewPairs = spendState.reviewPairs,
+                    pendingItems = spendState.pendingItems,
+                    onApproveAll = {
+                        haptics?.perform(HapticCue.CONFIRM)
+                        spendViewModel.approveAllPending()
+                    },
+                    onRefresh = { spendViewModel.refreshInbox() },
+                    onMergePair = {
+                        haptics?.perform(HapticCue.CONFIRM)
+                        spendViewModel.mergeReviewPair(it)
+                    },
+                    onKeepBothPair = {
+                        haptics?.perform(HapticCue.SEGMENT_TICK)
+                        spendViewModel.keepBothReviewPair(it)
+                    },
+                    onDismissPair = {
+                        haptics?.perform(HapticCue.SEGMENT_TICK)
+                        spendViewModel.dismissReviewPair(it)
+                    },
+                    onApproveItem = { idBytes, category, isExcludedLarge, saveRule ->
+                        haptics?.perform(HapticCue.CONFIRM)
+                        spendViewModel.approvePendingItem(idBytes, category, isExcludedLarge, saveRule)
+                    },
+                    onDismissItem = { idBytes ->
+                        haptics?.perform(HapticCue.SEGMENT_TICK)
+                        spendViewModel.dismissPendingItem(idBytes)
+                    },
+                    onClose = { spendViewModel.closeInboxSheet() },
+                )
+            }
+
+            // Tab 3 Transaction Detail & Multi-Category Splits Sheet
+            spendState.selectedTransaction?.let { selectedTx ->
+                TransactionDetailSheet(
+                    item = selectedTx,
+                    onSaveEdits = { txIdBytes, merchantName, category, notes, isExcludedLarge, saveRule ->
+                        haptics?.perform(HapticCue.CONFIRM)
+                        spendViewModel.saveTransactionEdits(
+                            txIdBytes = txIdBytes,
+                            merchantName = merchantName,
+                            category = category,
+                            notes = notes,
+                            isExcludedLarge = isExcludedLarge,
+                            saveMerchantRule = saveRule,
+                        )
+                    },
+                    onSaveSplits = { txIdBytes, splits ->
+                        haptics?.perform(HapticCue.CONFIRM)
+                        spendViewModel.saveTransactionSplits(txIdBytes, splits)
+                    },
+                    onUnmerge = { pairOrTxId ->
+                        haptics?.perform(HapticCue.SEGMENT_TICK)
+                        spendViewModel.unmergeTransaction(pairOrTxId)
+                    },
+                    onDelete = { txIdBytes ->
+                        haptics?.perform(HapticCue.REJECT)
+                        spendViewModel.deleteTransaction(txIdBytes)
+                    },
+                    onClose = { spendViewModel.closeTransactionDetail() },
+                )
+            }
+
+            // Tab 3 Per-Month Budget Customization & Active Days Sheet
+            if (spendState.showBudgetSheet) {
+                BudgetCustomizationSheet(
+                    monthKey = spendState.selectedMonthKey,
+                    currentBudgetMinor = spendState.monthlyBudgetMinor,
+                    currentActiveDaysMask = spendState.activeDaysMask,
+                    currentModeWire = spendState.budgetModeWire,
+                    isOverrun = spendState.isOverrun,
+                    overrunMinor = spendState.overrunMinor,
+                    recommendedBudgetMinor = spendState.recommendedBudgetMinor,
+                    budgetLocked = spendState.budgetLocked,
+                    onSave = { budgetMinor, activeDaysMask, modeWire ->
+                        haptics?.perform(HapticCue.CONFIRM)
+                        spendViewModel.saveBudgetCustomization(budgetMinor, activeDaysMask, modeWire)
+                    },
+                    onRaiseToRecommended = {
+                        haptics?.perform(HapticCue.CONFIRM)
+                        spendViewModel.raiseBudgetToRecommended()
+                    },
+                    onLockBudget = {
+                        haptics?.perform(HapticCue.SEGMENT_TICK)
+                        spendViewModel.lockBudgetForMonth()
+                    },
+                    onClose = { spendViewModel.closeBudgetSheet() },
+                )
+            }
+
+            // Tab 3 Month-End Settlement Sheet
+            if (spendState.showSettlementSheet) {
+                val settleMonthKey = spendState.previousMonthKey ?: spendState.selectedMonthKey
+                val settleBudget = if (spendState.previousMonthKey != null) {
+                    spendState.previousMonthBudgetMinor
+                } else {
+                    spendState.monthlyBudgetMinor
+                }
+                val settleOperatingSpend = if (spendState.previousMonthKey != null) {
+                    spendState.previousMonthOperatingSpendMinor
+                } else {
+                    spendState.monthOperatingSpentMinor
+                }
+                val settleVariance = if (spendState.previousMonthKey != null) {
+                    spendState.previousMonthNetVarianceMinor
+                } else {
+                    spendState.monthlyBudgetMinor - spendState.monthOperatingSpentMinor
+                }
+                MonthEndSettlementSheet(
+                    monthKey = settleMonthKey,
+                    budgetMinor = settleBudget,
+                    operatingSpendMinor = settleOperatingSpend,
+                    netVarianceMinor = settleVariance,
+                    currentBankedYtdMinor = spendState.bankedSavingsYtdMinor,
+                    onConfirmSettle = { rolloverMinor, bankedMinor ->
+                        haptics?.perform(HapticCue.CONFIRM)
+                        spendViewModel.settleMonth(rolloverMinor, bankedMinor)
+                    },
+                    onClose = { spendViewModel.closeSettlementSheet() },
+                )
+            }
+
+            // Tab 3 >90d Transaction Archive Sheet
+            if (spendState.showArchiveSheet) {
+                TransactionArchiveSheet(
+                    archiveState = spendState.archiveState,
+                    onLoadOlder = { spendViewModel.loadNextArchivePage() },
+                    onClose = { spendViewModel.closeArchiveSheet() },
+                )
+            }
+
+            // Tab 3 Quick Merchant Category Rule Editor Overlay (launched from Stats Top Merchants)
+            spendState.selectedStatsMerchantForRuleEdit?.let { merchantName ->
+                MerchantCategoryRuleEditorSheet(
+                    merchantName = merchantName,
+                    onSaveRule = { chosenCategory ->
+                        haptics?.perform(HapticCue.CONFIRM)
+                        spendViewModel.saveMerchantCategoryRule(merchantName, chosenCategory)
+                    },
+                    onClose = { spendViewModel.openStatsMerchantRuleEditor(null) },
                 )
             }
 
@@ -477,84 +712,148 @@ fun TuduApp(
                     onSelectLateStartThreshold = { settingsViewModel.setLateStartThreshold(it) },
                     onSelectLateStartDefaultAction = { settingsViewModel.setLateStartDefaultAction(it) },
                     onSelectDefaultBreak = { settingsViewModel.setDefaultBreakMinutes(it) },
+                    onSelectDefaultBudgetMode = { settingsViewModel.setDefaultBudgetMode(it) },
+                    onToggleDefaultActiveDay = { settingsViewModel.toggleDefaultActiveDay(it) },
+                    onLargePurchaseThresholdInputChange = { settingsViewModel.onLargePurchaseThresholdInput(it) },
+                    onSaveLargePurchaseThreshold = { settingsViewModel.setLargePurchaseThreshold(it) },
+                    onAddIgnoreKeyword = { settingsViewModel.addIgnoreKeyword(it) },
+                    onRemoveIgnoreKeyword = { settingsViewModel.removeIgnoreKeyword(it) },
+                    onAddPaymentInstrument = { label, last4, kind ->
+                        settingsViewModel.addPaymentInstrument(label, last4, kind)
+                    },
+                    onRemovePaymentInstrument = { settingsViewModel.removePaymentInstrument(it) },
+                    onImportCibcCsv = { settingsViewModel.importCibcCsv() },
+                    onOpenRawNotificationLog = { settingsViewModel.openRawNotificationLog() },
                     onServerUrlChange = { settingsViewModel.onServerBaseUrlInput(it) },
                     onApiTokenChange = { settingsViewModel.onApiTokenInput(it) },
                     onSaveCredentials = { settingsViewModel.saveServerCredentials() },
                     onClearToken = { settingsViewModel.clearStoredToken() },
                     onTestHealth = { settingsViewModel.testServerHealth() },
                     onSyncNow = { settingsViewModel.triggerManualSync() },
+                    onOpenAppInfoSettings = { settingsViewModel.openAppInfoSettings() },
                     onRequestNotifications = { settingsViewModel.requestNotificationsPermission() },
                     onOpenExactAlarms = { settingsViewModel.openExactAlarmSettings() },
                     onOpenBatteryOptimization = { settingsViewModel.openBatteryOptimizationSettings() },
                     onOpenNotificationAccess = { settingsViewModel.openNotificationAccessSettings() },
+                    onResetRedactedCount = { settingsViewModel.resetRedactedNotificationCount() },
                     onClose = { showSettingsSheet = false },
+                )
+            }
+
+            // Raw Notification Capture Log Sheet (layers cleanly above SettingsSheet)
+            if (settingsState.showRawLogSheet) {
+                RawNotificationLogSheet(
+                    entries = settingsState.rawLogEntries,
+                    isLoading = settingsState.rawLogLoading,
+                    onRefresh = { settingsViewModel.refreshRawNotificationLog() },
+                    onFlushOutbox = { settingsViewModel.flushNotificationOutbox() },
+                    onClose = { settingsViewModel.closeRawNotificationLog() },
                 )
             }
         }
     }
 }
 
-/**
- * Clean Phase 4 placeholder surface for Tab 3 (Spend).
- */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SpendPlaceholderScreen(
-    spendMode: SpendMode,
-    onSpendModeChange: (SpendMode) -> Unit,
-    onOpenSettings: () -> Unit,
+private fun MerchantCategoryRuleEditorSheet(
+    merchantName: String,
+    onSaveRule: (String) -> Unit,
+    onClose: () -> Unit,
 ) {
     val colors = AppTheme.colors
-    Column(modifier = Modifier.fillMaxSize()) {
-        TuduTopUtilityBar(
-            title = "Spend",
-            onSettingsClick = onOpenSettings,
-            leadingContent = {
-                TuduSegmentedSwitcher(
-                    options = SpendMode.entries,
-                    selectedOption = spendMode,
-                    onSelect = onSpendModeChange,
-                    labelFor = { it.label },
-                    modifier = Modifier.fillMaxWidth(0.46f),
-                )
-            },
-            trailingActions = {
-                TuduChip(
-                    text = "Phase 4",
-                    style = TuduChipStyle.GLASS_PILL,
-                    dotColor = colors.accentPrimary,
-                )
-            },
-        )
-        LazyColumn(
-            modifier = Modifier.weight(1f).fillMaxWidth(),
-            contentPadding = PaddingValues(
-                start = AppTheme.spacing.pageHorizontal,
-                end = AppTheme.spacing.pageHorizontal,
-                top = 12.dp,
-                bottom = 220.dp,
+    val backState = rememberNavigationEventState(NavigationEventInfo.None)
+    NavigationBackHandler(
+        state = backState,
+        isBackEnabled = true,
+        onBackCompleted = onClose,
+    )
+
+    var selectedCategory by remember(merchantName) { mutableStateOf(CORE_SPEND_CATEGORIES.first()) }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(colors.bgOuter.copy(alpha = 0.72f))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClose,
             ),
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .liquidGlassSurface(
+                    shape = AppTheme.shapes.sheetTop,
+                    baseColor = colors.bgSurface1.copy(alpha = 0.96f),
+                    rimColor = colors.borderGlassRim,
+                )
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {},
+                )
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            item {
-                TuduMatteCard(containerColor = colors.bgSurface1) {
+            Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Box(
+                    modifier = Modifier
+                        .width(36.dp)
+                        .height(4.dp)
+                        .clip(CircleShape)
+                        .background(colors.textMuted.copy(alpha = 0.40f), CircleShape),
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
                     BasicText(
-                        text = if (spendMode == SpendMode.LEDGER) "$0.00 CAD" else "Spend Stats Ready",
-                        style = AppTheme.typography.displayLg.tabular().copy(color = colors.financeSafe),
+                        text = "Merchant Category Rule",
+                        style = AppTheme.typography.headlineSm.copy(color = colors.textPrimary),
                     )
-                    Spacer(modifier = Modifier.height(6.dp))
                     BasicText(
-                        text = "Integer-cent BudgetEngine & Room 3 90-day cache are active. Full Spend Ledger, Pending Inbox, CIBC/Wallet capture, and Stats ship in Phase 4.",
-                        style = AppTheme.typography.bodyMd.copy(color = colors.textSecondary),
+                        text = "Always classify $merchantName as:",
+                        style = AppTheme.typography.bodySm.copy(color = colors.textSecondary),
                     )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TuduChip(text = "Safe", dotColor = colors.financeSafe)
-                        TuduChip(text = "Warn", dotColor = colors.financeWarn)
-                        TuduChip(text = "Over", dotColor = colors.financeOver)
-                        TuduChip(text = "Banked", dotColor = colors.financeBanked)
-                    }
+                }
+                TuduButton(
+                    text = "Cancel",
+                    style = TuduButtonStyle.GHOST,
+                    onClick = onClose,
+                )
+            }
+
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                CORE_SPEND_CATEGORIES.forEach { category ->
+                    val isSelected = selectedCategory == category
+                    TuduChip(
+                        text = category,
+                        style = if (isSelected) TuduChipStyle.GLASS_PILL else TuduChipStyle.NEUTRAL,
+                        onClick = { selectedCategory = category },
+                    )
                 }
             }
+
+            Spacer(modifier = Modifier.height(4.dp))
+
+            TuduButton(
+                text = "Save Rule · $selectedCategory",
+                style = TuduButtonStyle.PRIMARY_MONOCHROME,
+                onClick = { onSaveRule(selectedCategory) },
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
     }
 }

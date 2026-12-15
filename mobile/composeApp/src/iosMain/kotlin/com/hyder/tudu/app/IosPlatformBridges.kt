@@ -2,6 +2,7 @@ package com.hyder.tudu.app
 
 import androidx.compose.ui.window.ComposeUIViewController
 import com.hyder.tudu.data.FocusRepository
+import com.hyder.tudu.data.SpendRepository
 import com.hyder.tudu.data.TaskRepository
 import com.hyder.tudu.data.local.IosDatabaseFactory
 import com.hyder.tudu.data.local.RoomSyncLocalStore
@@ -32,9 +33,16 @@ fun MainViewController(): UIViewController {
     val reminderBridge = IosTaskReminderBridgeStub()
     val syncTrigger = IosSyncTriggerStub()
     val haptics = IosPlatformHapticsStub()
+    val clockUtcMs = { (NSDate().timeIntervalSince1970 * 1000.0).toLong() }
     val dependencies = TuduAppDependencies(
         taskRepository = TaskRepository(db, localStore, reminderBridge, syncTrigger),
         focusRepository = FocusRepository(db, localStore, syncTrigger),
+        spendRepository = SpendRepository(
+            db = db,
+            localStore = localStore,
+            syncTrigger = syncTrigger,
+            clockUtcMs = clockUtcMs,
+        ),
         haptics = haptics,
         liveTimerBridge = IosLiveTimerBridgeStub(),
         reminderBridge = reminderBridge,
@@ -43,7 +51,9 @@ fun MainViewController(): UIViewController {
         preferencesStore = InMemoryPreferencesStore(),
         permissionsBridge = IosPlatformPermissionsBridgeStub(),
         syncTrigger = syncTrigger,
-        clockUtcMs = { (NSDate().timeIntervalSince1970 * 1000.0).toLong() },
+        ingestSource = IosTransactionIngestSourceStub(),
+        csvFilePicker = IosCsvFilePickerBridgeStub(),
+        clockUtcMs = clockUtcMs,
     )
     val controller = TuduAppController(dependencies = dependencies)
     return ComposeUIViewController {

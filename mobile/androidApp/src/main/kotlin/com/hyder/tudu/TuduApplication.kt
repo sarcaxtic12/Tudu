@@ -3,19 +3,23 @@ package com.hyder.tudu
 import android.app.Application
 import android.os.Build
 import android.provider.Settings
+import com.hyder.tudu.app.AndroidCsvFilePickerBridge
 import com.hyder.tudu.app.AndroidKeystoreTokenStore
 import com.hyder.tudu.app.AndroidLiveTimerBridge
 import com.hyder.tudu.app.AndroidPermissionsBridge
 import com.hyder.tudu.app.AndroidPreferencesStore
 import com.hyder.tudu.app.AndroidSyncTrigger
+import com.hyder.tudu.app.AndroidTransactionIngestSource
 import com.hyder.tudu.app.TuduAppController
 import com.hyder.tudu.app.TuduAppDependencies
 import com.hyder.tudu.data.FocusRepository
+import com.hyder.tudu.data.SpendRepository
 import com.hyder.tudu.data.TaskRepository
 import com.hyder.tudu.data.local.AndroidDatabaseFactory
 import com.hyder.tudu.data.local.RoomSyncLocalStore
 import com.hyder.tudu.data.local.TuduDatabase
 import com.hyder.tudu.service.AndroidTaskReminderBridge
+import com.hyder.tudu.shared.Temporal
 import com.hyder.tudu.shared.sync.ArchiveDomain
 import com.hyder.tudu.shared.sync.ArchivePager
 import com.hyder.tudu.shared.sync.TuduSyncApiClient
@@ -25,6 +29,9 @@ import java.util.TimeZone
 class TuduApplication : Application() {
 
     lateinit var database: TuduDatabase
+        private set
+
+    lateinit var csvFilePickerBridge: AndroidCsvFilePickerBridge
         private set
 
     lateinit var appDependencies: TuduAppDependencies
@@ -46,6 +53,10 @@ class TuduApplication : Application() {
         val reminderBridge = AndroidTaskReminderBridge(this)
         val permissionsBridge = AndroidPermissionsBridge(this)
         val syncTrigger = AndroidSyncTrigger(this, localStore, tokenStore, preferencesStore)
+        val ingestSource = AndroidTransactionIngestSource(this, preferencesStore)
+        csvFilePickerBridge = AndroidCsvFilePickerBridge()
+
+        val sharedSpendApiClient = TuduSyncApiClient(endpointProvider = tokenStore, tokenStore = tokenStore)
 
         val taskRepository = TaskRepository(
             db = database,
@@ -58,10 +69,24 @@ class TuduApplication : Application() {
             localStore = localStore,
             syncTrigger = syncTrigger,
         )
+        val spendRepository = SpendRepository(
+            db = database,
+            localStore = localStore,
+            apiClientProvider = {
+                if (tokenStore.getBaseUrl().isNullOrBlank() || tokenStore.getApiToken().isNullOrBlank()) {
+                    null
+                } else {
+                    sharedSpendApiClient
+                }
+            },
+            syncTrigger = syncTrigger,
+            clockUtcMs = { System.currentTimeMillis() },
+        )
 
         appDependencies = TuduAppDependencies(
             taskRepository = taskRepository,
             focusRepository = focusRepository,
+            spendRepository = spendRepository,
             liveTimerBridge = liveTimerBridge,
             reminderBridge = reminderBridge,
             tokenStore = tokenStore,
@@ -80,6 +105,25 @@ class TuduApplication : Application() {
                     )
                 }
             },
+            transactionArchivePagerFactory = {
+                if (tokenStore.getBaseUrl().isNullOrBlank() || tokenStore.getApiToken().isNullOrBlank()) {
+                    null
+                } else {
+                    val today = Temporal.computeLogicalDate(
+                        epochMs = System.currentTimeMillis(),
+                        tzIana = TimeZone.getDefault().id,
+                        cutoffHour = preferencesStore.load().logicalDayCutoffHour,
+                    )
+                    val floorDate = Temporal.addDays(today, -90)
+                    ArchivePager(
+                        api = TuduSyncApiClient(endpointProvider = tokenStore, tokenStore = tokenStore),
+                        domain = ArchiveDomain.TRANSACTIONS,
+                        initialCursorDate = floorDate,
+                    )
+                }
+            },
+            ingestSource = ingestSource,
+            csvFilePicker = csvFilePickerBridge,
             healthClientFactory = {
                 if (tokenStore.getBaseUrl().isNullOrBlank()) {
                     null

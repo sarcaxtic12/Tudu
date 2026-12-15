@@ -8,14 +8,34 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import com.hyder.tudu.app.AndroidCsvFilePickerBridge
 import com.hyder.tudu.app.AndroidPlatformHaptics
 import com.hyder.tudu.app.TuduApp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+
+    private var pendingCsvResultCallback: ((Result<String>?) -> Unit)? = null
 
     private val notificationPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ ->
             (application as TuduApplication).appController.settingsViewModel.refreshPermissions()
+        }
+
+    private val openCsvDocumentLauncher =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            val callback = pendingCsvResultCallback
+            pendingCsvResultCallback = null
+            if (uri == null) {
+                callback?.invoke(null)
+                return@registerForActivityResult
+            }
+            val app = application as TuduApplication
+            app.appController.scope.launch(Dispatchers.IO) {
+                val result = AndroidCsvFilePickerBridge.readCsvTextFromUri(app, uri)
+                callback?.invoke(result)
+            }
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -28,9 +48,17 @@ class MainActivity : ComponentActivity() {
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
 
+        val app = application as TuduApplication
+        app.csvFilePickerBridge.attach(owner = this) { onResult ->
+            pendingCsvResultCallback = onResult
+            openCsvDocumentLauncher.launch(
+                arrayOf("text/csv", "text/comma-separated-values", "text/plain", "*/*"),
+            )
+        }
+
         val supportsGlassBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
         val haptics = AndroidPlatformHaptics { window?.decorView }
-        val controller = (application as TuduApplication).appController
+        val controller = app.appController
 
         setContent {
             TuduApp(
@@ -49,5 +77,11 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         (application as TuduApplication).appController.onAppBackgrounded()
+    }
+
+    override fun onDestroy() {
+        pendingCsvResultCallback = null
+        (application as TuduApplication).csvFilePickerBridge.detach(owner = this)
+        super.onDestroy()
     }
 }
