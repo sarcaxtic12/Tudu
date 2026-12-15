@@ -214,7 +214,7 @@ fun TasksScreen(
             }
             if (state.todayTasks.isEmpty() && state.pinnedTasks.isEmpty()) {
                 item(key = "empty_today") {
-                    TuduMatteCard(containerColor = colors.bgSurfaceLow) {
+                    TuduMatteCard(containerColor = colors.bgSurface1) {
                         BasicText(
                             text = "Clear slate for today",
                             style = AppTheme.typography.titleMd.copy(color = colors.textPrimary),
@@ -292,7 +292,7 @@ fun TasksScreen(
                     val interactionSource = remember { MutableInteractionSource() }
                     Row(
                         modifier = Modifier
-                            .defaultMinSize(minHeight = 44.dp)
+                            .defaultMinSize(minHeight = AppTheme.spacing.minTouchTarget)
                             .clip(AppTheme.shapes.pill)
                             .background(colors.bgSurfaceLow, AppTheme.shapes.pill)
                             .border(1.dp, colors.borderHairline, AppTheme.shapes.pill)
@@ -426,7 +426,7 @@ private fun PinnedPriorityTaskCard(
     val completedSubs = task.subtasks.count { it.completed }
 
     TuduMatteCard(
-        containerColor = colors.bgSurfaceLow,
+        containerColor = colors.bgSurface1,
         accentRailColor = colors.priorityPin,
         modifier = Modifier
             .fillMaxWidth()
@@ -575,7 +575,7 @@ private fun GroupedTaskMatteCard(
 ) {
     val colors = AppTheme.colors
     TuduMatteCard(
-        containerColor = colors.bgSurfaceLow,
+        containerColor = colors.bgSurface1,
         contentPadding = 0.dp,
     ) {
         tasks.forEachIndexed { index, task ->
@@ -797,12 +797,13 @@ private fun SubtaskChecklist(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .defaultMinSize(minHeight = 44.dp)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
                         onClick = { onToggleSubtask(st.id) },
                     )
-                    .padding(vertical = 2.dp),
+                    .padding(vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
@@ -846,7 +847,7 @@ private fun TaskCheckRing(
     val interactionSource = remember { MutableInteractionSource() }
     Box(
         modifier = Modifier
-            .size(32.dp)
+            .size(AppTheme.spacing.minTouchTarget)
             .pillPressFeedback(interactionSource)
             .clickable(
                 interactionSource = interactionSource,

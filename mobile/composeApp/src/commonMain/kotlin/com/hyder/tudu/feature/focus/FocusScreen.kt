@@ -41,6 +41,9 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.navigationevent.NavigationEventInfo
+import androidx.navigationevent.compose.NavigationBackHandler
+import androidx.navigationevent.compose.rememberNavigationEventState
 import com.hyder.tudu.core.designsystem.AppTheme
 import com.hyder.tudu.core.designsystem.TuduButton
 import com.hyder.tudu.core.designsystem.TuduButtonStyle
@@ -374,7 +377,7 @@ fun FocusScreen(
                         val interactionSource = remember { MutableInteractionSource() }
                         Row(
                             modifier = Modifier
-                                .defaultMinSize(minHeight = 44.dp)
+                                .defaultMinSize(minHeight = AppTheme.spacing.minTouchTarget)
                                 .clip(AppTheme.shapes.pill)
                                 .background(colors.bgSurfaceLow, AppTheme.shapes.pill)
                                 .border(1.dp, colors.borderHairline, AppTheme.shapes.pill)
@@ -507,7 +510,7 @@ private fun FocusHeroCard(
                 )
             }
         } else {
-            val isOvertime = active.status == BlockStatus.OVERTIME
+            val isOvertime = active.status == BlockStatus.OVERTIME || active.overtimeSec > 0L
             val isPaused = active.status == BlockStatus.PAUSED
             val clockText = if (isOvertime) {
                 TaskLifecycleEngine.formatTimerClock(active.overtimeSec, isOvertime = true)
@@ -625,7 +628,7 @@ private fun ScheduleDecisionBanner(
         Spacer(modifier = Modifier.height(4.dp))
         BasicText(
             text = subtitle,
-            style = AppTheme.typography.bodySm.copy(color = colors.textSecondary),
+            style = AppTheme.typography.bodySm.tabular().copy(color = colors.textSecondary),
         )
         Spacer(modifier = Modifier.height(10.dp))
         Row(
@@ -1038,6 +1041,13 @@ private fun WorkWindowEditorSheet(
     var endMin by remember { mutableIntStateOf(initialEndMinute) }
     var breakMin by remember { mutableIntStateOf(initialBreakMinutes) }
 
+    val backState = rememberNavigationEventState(NavigationEventInfo.None)
+    NavigationBackHandler(
+        state = backState,
+        isBackEnabled = true,
+        onBackCompleted = onDismiss,
+    )
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -1167,6 +1177,12 @@ private fun PullTasksPickerSheet(
 ) {
     val colors = AppTheme.colors
     val pinned = openTasks.filter { it.isPinned }
+    val backState = rememberNavigationEventState(NavigationEventInfo.None)
+    NavigationBackHandler(
+        state = backState,
+        isBackEnabled = true,
+        onBackCompleted = onDismiss,
+    )
     Box(
         modifier = Modifier
             .fillMaxSize()

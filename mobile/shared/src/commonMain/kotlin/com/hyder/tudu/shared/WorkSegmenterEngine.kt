@@ -240,15 +240,25 @@ object WorkSegmenterEngine {
                 )
             }
             OverflowResolution.DEFER -> {
-                // Defer trailing lowest-priority work blocks until schedule fits within window_end
+                // Defer lowest-priority (highest priority integer, tie-breaking later in timeline) work blocks until schedule fits
                 val mutable = state.blocks.toMutableList()
                 val deferred = state.deferredTaskIds.toMutableList()
                 while ((mutable.lastOrNull()?.endMinuteOfDay ?: state.config.window.startMinuteOfDay) > state.config.window.endMinuteOfDay) {
-                    val lastWorkIdx = mutable.indexOfLast { it.kind == SegmentKind.WORK }
-                    if (lastWorkIdx < 0) break
-                    val removed = mutable.removeAt(lastWorkIdx)
+                    val lowestPriorityWorkIdx = mutable.indices
+                        .filter { mutable[it].kind == SegmentKind.WORK }
+                        .maxWithOrNull(compareBy<Int>({ mutable[it].priority }, { it }))
+                        ?: break
+                    val removed = mutable.removeAt(lowestPriorityWorkIdx)
                     removed.taskId?.let { if (it !in deferred) deferred.add(it) }
-                    // Remove trailing orphan break if any
+                    // Clean up adjacent orphan break (leading, trailing, or consecutive duplicate break)
+                    if (lowestPriorityWorkIdx < mutable.size && mutable[lowestPriorityWorkIdx].kind == SegmentKind.BREAK) {
+                        mutable.removeAt(lowestPriorityWorkIdx)
+                    } else if (lowestPriorityWorkIdx - 1 >= 0 && mutable[lowestPriorityWorkIdx - 1].kind == SegmentKind.BREAK) {
+                        mutable.removeAt(lowestPriorityWorkIdx - 1)
+                    }
+                    if (mutable.firstOrNull()?.kind == SegmentKind.BREAK) {
+                        mutable.removeAt(0)
+                    }
                     if (mutable.lastOrNull()?.kind == SegmentKind.BREAK) {
                         mutable.removeAt(mutable.lastIndex)
                     }
@@ -487,7 +497,12 @@ object WorkSegmenterEngine {
             }
             is BlockEndAction.CompleteAndAdvance -> {
                 val reason = if (block.overtimeSec > 0L) TerminationReason.COMPLETED_OVERTIME else TerminationReason.COMPLETED_ON_TIME
-                val completed = block.copy(status = BlockStatus.COMPLETED, terminationReason = reason)
+                val overtimeMin = if (block.overtimeSec > 0L) ((block.overtimeSec + 59L) / 60L).toInt() else 0
+                val completed = block.copy(
+                    status = BlockStatus.COMPLETED,
+                    terminationReason = reason,
+                    endMinuteOfDay = block.endMinuteOfDay + overtimeMin,
+                )
                 val mutable = state.blocks.toMutableList().apply { this[idx] = completed }
                 var nextStartIdx = idx + 1
                 if (action.skipNextBreak && nextStartIdx < mutable.size && mutable[nextStartIdx].kind == SegmentKind.BREAK) {
@@ -511,12 +526,13 @@ object WorkSegmenterEngine {
             is BlockEndAction.ResizeNext -> {
                 val nextWorkIdx = ((idx + 1) until state.blocks.size).firstOrNull { state.blocks[it].kind == SegmentKind.WORK }
                 if (nextWorkIdx == null) {
-                    state.copy(activePrompt = null)
+                    state
                 } else {
                     val clamped = max(state.config.minWorkBlockMinutes, action.newMinutes)
                     val mutable = state.blocks.toMutableList()
                     mutable[nextWorkIdx] = mutable[nextWorkIdx].copy(plannedSec = clamped * 60L)
-                    state.copy(blocks = rippleDownstreamFrom(mutable, idx), activePrompt = null)
+                    // Keep BlockEndDecision prompt active so user can still decide on the current overtime block
+                    state.copy(blocks = rippleDownstreamFrom(mutable, idx))
                 }
             }
             BlockEndAction.EndSessionEarly -> {
@@ -709,7 +725,7 @@ object WorkSegmenterEngine {
 
     /**
      * Merges trailing small slivers (<= thresholdMinutes, default 10m) back into the
-     * preceding work block for the same task (or immediately preceding work block if none).
+     * preceding work block for the SAME task so distinct short tasks are never erased.
      */
     private fun mergeSmallTails(
         slices: List<WorkSlice>,
@@ -718,11 +734,10 @@ object WorkSegmenterEngine {
         if (slices.size <= 1 || thresholdMinutes <= 0) return slices
         val result = mutableListOf<WorkSlice>()
         for (slice in slices) {
-            if (slice.minutes <= thresholdMinutes && result.isNotEmpty()) {
-                val sameTaskIdx = result.indexOfLast { it.taskId == slice.taskId }
-                val targetIdx = if (sameTaskIdx >= 0) sameTaskIdx else result.lastIndex
-                val target = result[targetIdx]
-                result[targetIdx] = target.copy(minutes = target.minutes + slice.minutes)
+            val sameTaskIdx = result.indexOfLast { it.taskId == slice.taskId }
+            if (slice.minutes <= thresholdMinutes && sameTaskIdx >= 0) {
+                val target = result[sameTaskIdx]
+                result[sameTaskIdx] = target.copy(minutes = target.minutes + slice.minutes)
             } else {
                 result.add(slice)
             }

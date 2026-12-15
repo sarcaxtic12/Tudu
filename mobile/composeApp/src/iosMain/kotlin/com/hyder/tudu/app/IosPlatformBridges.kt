@@ -21,17 +21,20 @@ import platform.UIKit.UIViewController
 
 /**
  * Compilable iOS foundation stubs so future iOS builds require zero refactoring in commonMain.
+ * Database and [TuduAppController] are hoisted outside ComposeUIViewController so root
+ * recompositions never leak SQLite connections or reset ViewModel state.
  */
-fun MainViewController(): UIViewController = ComposeUIViewController {
+fun MainViewController(): UIViewController {
     val db = IosDatabaseFactory.create()
     val localStore = RoomSyncLocalStore(db, defaultClientId = "ios-stub")
     val tokenStore = IosSecureTokenStoreStub()
     val reminderBridge = IosTaskReminderBridgeStub()
     val syncTrigger = IosSyncTriggerStub()
+    val haptics = IosPlatformHapticsStub()
     val dependencies = TuduAppDependencies(
         taskRepository = TaskRepository(db, localStore, reminderBridge, syncTrigger),
         focusRepository = FocusRepository(db, localStore, syncTrigger),
-        haptics = IosPlatformHapticsStub(),
+        haptics = haptics,
         liveTimerBridge = IosLiveTimerBridgeStub(),
         reminderBridge = reminderBridge,
         tokenStore = tokenStore,
@@ -41,7 +44,10 @@ fun MainViewController(): UIViewController = ComposeUIViewController {
         syncTrigger = syncTrigger,
         clockUtcMs = { (NSDate().timeIntervalSince1970 * 1000.0).toLong() },
     )
-    TuduApp(dependencies = dependencies)
+    val controller = TuduAppController(dependencies = dependencies)
+    return ComposeUIViewController {
+        TuduApp(controller = controller, haptics = haptics)
+    }
 }
 
 class IosPlatformHapticsStub : AppHaptics {

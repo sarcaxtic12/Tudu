@@ -29,6 +29,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.navigationevent.NavigationEventInfo
+import androidx.navigationevent.compose.NavigationBackHandler
+import androidx.navigationevent.compose.rememberNavigationEventState
 import com.hyder.tudu.core.designsystem.AppTheme
 import com.hyder.tudu.core.designsystem.ThemePolarity
 import com.hyder.tudu.core.designsystem.TuduButton
@@ -73,6 +76,12 @@ fun SettingsSheet(
     onClose: () -> Unit,
 ) {
     val colors = AppTheme.colors
+    val backState = rememberNavigationEventState(NavigationEventInfo.None)
+    NavigationBackHandler(
+        state = backState,
+        isBackEnabled = true,
+        onBackCompleted = onClose,
+    )
 
     LaunchedEffect(Unit) {
         onRefreshPermissions()

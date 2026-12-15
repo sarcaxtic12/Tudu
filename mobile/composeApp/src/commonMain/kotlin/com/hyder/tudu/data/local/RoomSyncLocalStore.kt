@@ -309,6 +309,8 @@ class RoomSyncLocalStore(
                 for (r in results) {
                     db.syncOutboxDao().markAcked(UuidV7.parseToBytes(r.mutationId))
                     val entityBytes = UuidV7.parseToBytes(r.entityId)
+                    // Guard: do NOT mark synced if a newer local mutation for this entity is still pending
+                    if (db.syncOutboxDao().countUnackedForEntity(entityBytes) > 0) continue
                     when (r.entityType) {
                         "task" -> db.taskDao().markSynced(entityBytes, r.serverSeq)
                         "focus_segment" -> db.focusDao().markSegmentSynced(entityBytes, r.serverSeq)
@@ -447,6 +449,8 @@ class RoomSyncLocalStore(
         val idStr = obj.str("id") ?: return
         if (!UuidV7.isValid(idStr)) return
         val idBytes = UuidV7.parseToBytes(idStr)
+        // Guard: preserve unpushed local-first mutations rather than clobbering them during a concurrent pull
+        if (db.syncOutboxDao().countUnackedForEntity(idBytes) > 0) return
         val seq = obj.lng("server_seq") ?: fallbackSeq
 
         when (entityType) {

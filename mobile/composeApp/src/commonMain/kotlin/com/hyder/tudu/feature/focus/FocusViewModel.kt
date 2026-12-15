@@ -11,6 +11,7 @@ import com.hyder.tudu.shared.BlockStatus
 import com.hyder.tudu.shared.BreakOverride
 import com.hyder.tudu.shared.EarlyCompletionResolution
 import com.hyder.tudu.shared.ExtendScheduleMode
+import com.hyder.tudu.shared.FocusPauseEntry
 import com.hyder.tudu.shared.LateStartDefaultAction
 import com.hyder.tudu.shared.LateStartResolution
 import com.hyder.tudu.shared.LiveTimerAction
@@ -40,10 +41,21 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
+data class PendingBlockPersist(
+    val completedBlock: ScheduledBlock,
+    val pauses: List<FocusPauseEntry>,
+    val startedAtUtc: Long,
+    val endedAtUtc: Long,
+    val overrideReason: TerminationReason? = null,
+    val skippedBreak: ScheduledBlock? = null,
+    val linkedTaskOffer: LinkedTaskCompletionOffer? = null,
+)
+
 data class UndoDecisionState(
     val label: String,
     val previousSession: SegmenterSessionState,
     val previousActiveStartedAtUtc: Long?,
+    val pendingPersist: PendingBlockPersist? = null,
 )
 
 data class LinkedTaskCompletionOffer(
@@ -99,10 +111,19 @@ data class FocusUiState(
             return session.blocks.drop(activeIdx + 1).firstOrNull { it.status == BlockStatus.UPCOMING }
         }
 
+    val nextWorkBlockAfterActive: ScheduledBlock?
+        get() {
+            val activeIdx = session.activeBlockIndex
+            val startIdx = if (activeIdx >= 0) activeIdx + 1 else 0
+            return session.blocks.drop(startIdx).firstOrNull {
+                it.kind == SegmentKind.WORK && it.status == BlockStatus.UPCOMING
+            }
+        }
+
     val activeTimerMiniBar: ActiveTimerMiniBarState?
         get() {
             val block = activeBlock ?: return null
-            val isOvertime = block.status == BlockStatus.OVERTIME
+            val isOvertime = block.status == BlockStatus.OVERTIME || (block.status == BlockStatus.PAUSED && block.overtimeSec > 0L)
             val isPaused = block.status == BlockStatus.PAUSED
             val formatted = if (isOvertime) {
                 TaskLifecycleEngine.formatTimerClock(block.overtimeSec, isOvertime = true)
@@ -137,9 +158,12 @@ class FocusViewModel(
     private var cutoffHour: Int = preferencesStore?.load()?.logicalDayCutoffHour ?: Temporal.DEFAULT_CUTOFF_HOUR
     private var lateStartDefaultAction: LateStartDefaultAction =
         preferencesStore?.load()?.lateStartDefaultAction ?: LateStartDefaultAction.ASK
+    private var observedLogicalDate: String = currentTodayLogicalDate()
     private var activeBlockStartedAtUtc: Long? = null
+    private var lastWallClockTickUtcMs: Long? = null
+    private var dynamicBlockSeq: Long = 0L
     private var tickerJob: Job? = null
-    private var undoDismissJob: Job? = null
+    private var undoCommitJob: Job? = null
     private var summaryObserveJob: Job? = null
 
     private val _uiState = MutableStateFlow(initialState())
@@ -176,7 +200,7 @@ class FocusViewModel(
         return FocusUiState(
             session = SegmenterSessionState(config = config, blocks = emptyList()),
             dailySummary = DailySessionSummary(
-                logicalDate = currentTodayLogicalDate(),
+                logicalDate = observedLogicalDate,
                 totalActiveFocusSec = 0L,
                 totalOvertimeSec = 0L,
                 totalPlannedFocusSec = 0L,
@@ -191,6 +215,7 @@ class FocusViewModel(
     private fun observeDailySummary() {
         summaryObserveJob?.cancel()
         val logicalDate = currentTodayLogicalDate()
+        observedLogicalDate = logicalDate
         summaryObserveJob = scope.launch {
             focusRepository.observeSegmentsForLogicalDate(logicalDate).collect { segments ->
                 val summary = FocusRepository.computeDailySummary(logicalDate, segments)
@@ -198,6 +223,36 @@ class FocusViewModel(
             }
         }
     }
+
+    /**
+     * Re-subscribes daily summary observer when the logical day rolls past cutoff (default 04:00).
+     */
+    fun refreshLogicalDay() {
+        val today = currentTodayLogicalDate()
+        if (today != observedLogicalDate) {
+            observeDailySummary()
+        }
+    }
+
+    /**
+     * Resyncs active block elapsed time against real wall-clock delta after returning from Doze/background.
+     */
+    fun resyncWallClockElapsed() {
+        val active = _uiState.value.activeBlock ?: return
+        if (active.status == BlockStatus.PAUSED) return
+        val last = lastWallClockTickUtcMs ?: return
+        val now = clockUtcMs()
+        val elapsedSec = ((now - last) / 1000L).coerceAtLeast(0L)
+        if (elapsedSec > 0L) {
+            lastWallClockTickUtcMs = last + elapsedSec * 1000L
+            advanceTimerBy(elapsedSec)
+        }
+    }
+
+    private fun canRebuildFullSchedule(session: SegmenterSessionState): Boolean =
+        session.activeBlock == null && session.blocks.none {
+            it.status == BlockStatus.COMPLETED || it.status == BlockStatus.SKIPPED
+        }
 
     fun applySettingsUpdate(
         newCutoffHour: Int,
@@ -213,7 +268,7 @@ class FocusViewModel(
             lateStartSilentThresholdMinutes = newLateStartThresholdMin.coerceIn(0, 30),
             defaultBreakMinutes = newDefaultBreakMin.coerceIn(1, 30),
         )
-        if (current.session.activeBlock == null && current.queuedTasks.isNotEmpty()) {
+        if (canRebuildFullSchedule(current.session) && current.queuedTasks.isNotEmpty()) {
             val rebuilt = WorkSegmenterEngine.buildSchedule(updatedConfig, current.queuedTasks)
             _uiState.update { it.copy(session = rebuilt) }
         } else {
@@ -243,7 +298,7 @@ class FocusViewModel(
             window = WorkWindow(safeStart, safeEnd),
             defaultBreakMinutes = safeBreak,
         )
-        val nextSession = if (current.session.activeBlock == null && current.queuedTasks.isNotEmpty()) {
+        val nextSession = if (canRebuildFullSchedule(current.session) && current.queuedTasks.isNotEmpty()) {
             WorkSegmenterEngine.buildSchedule(updatedConfig, current.queuedTasks)
         } else {
             current.session.copy(config = updatedConfig)
@@ -259,7 +314,7 @@ class FocusViewModel(
             ScheduleMode.ROUND_ROBIN
         }
         val nextConfig = current.session.config.copy(mode = nextMode)
-        val nextSession = if (current.session.activeBlock == null && current.queuedTasks.isNotEmpty()) {
+        val nextSession = if (canRebuildFullSchedule(current.session) && current.queuedTasks.isNotEmpty()) {
             WorkSegmenterEngine.buildSchedule(nextConfig, current.queuedTasks)
         } else {
             current.session.copy(config = nextConfig)
@@ -267,9 +322,6 @@ class FocusViewModel(
         _uiState.update { it.copy(session = nextSession) }
     }
 
-    /**
-     * Queues a Tab 1 task into the Focus schedule (without disrupting an active block).
-     */
     fun queueTask(task: TaskItem) {
         val minutes = ((task.estimatedSec ?: 1800) / 60).coerceIn(5, 240)
         val input = SegmenterTaskInput(
@@ -279,13 +331,15 @@ class FocusViewModel(
             priority = task.priority.value,
         )
         val current = _uiState.value
-        if (current.queuedTasks.any { it.taskId == task.id } && current.session.blocks.any { it.taskId == task.id && it.status == BlockStatus.UPCOMING }) {
+        if (current.queuedTasks.any { it.taskId == task.id } &&
+            current.session.blocks.any { it.taskId == task.id && it.status == BlockStatus.UPCOMING }
+        ) {
             _uiState.update { it.copy(infoBanner = "\"${task.title}\" is already in today's schedule") }
             return
         }
 
         val updatedQueue = current.queuedTasks.filterNot { it.taskId == task.id } + input
-        if (current.session.activeBlock == null && current.session.blocks.none { it.status == BlockStatus.COMPLETED }) {
+        if (canRebuildFullSchedule(current.session)) {
             val built = WorkSegmenterEngine.buildSchedule(current.session.config, updatedQueue)
             _uiState.update {
                 it.copy(
@@ -296,7 +350,6 @@ class FocusViewModel(
                 )
             }
         } else {
-            // Append cleanly to remaining schedule while session is already underway
             val lastEnd = current.session.blocks.lastOrNull()?.endMinuteOfDay ?: current.session.config.window.startMinuteOfDay
             val defaultBreak = current.session.config.defaultBreakMinutes
             val appended = mutableListOf<ScheduledBlock>()
@@ -304,7 +357,7 @@ class FocusViewModel(
             if (current.session.blocks.isNotEmpty() && defaultBreak > 0) {
                 appended.add(
                     ScheduledBlock(
-                        id = "break-add-${clockUtcMs()}",
+                        id = "break-add-${++dynamicBlockSeq}",
                         kind = SegmentKind.BREAK,
                         taskId = null,
                         title = "${defaultBreak}m Break · Auto",
@@ -317,7 +370,7 @@ class FocusViewModel(
             }
             appended.add(
                 ScheduledBlock(
-                    id = "work-add-${clockUtcMs()}-${task.id}",
+                    id = "work-add-${++dynamicBlockSeq}-${task.id}",
                     kind = SegmentKind.WORK,
                     taskId = task.id,
                     title = task.title,
@@ -338,9 +391,6 @@ class FocusViewModel(
         }
     }
 
-    /**
-     * One-tap "Start Focus" from Tab 1: ensures task is at front of queue/schedule and starts immediately.
-     */
     fun startFocusOnTask(task: TaskItem) {
         val current = _uiState.value
         val minutes = ((task.estimatedSec ?: 1800) / 60).coerceIn(5, 240)
@@ -350,41 +400,41 @@ class FocusViewModel(
             estimatedMinutes = minutes,
             priority = task.priority.value,
         )
-        if (current.session.activeBlock == null) {
+        if (canRebuildFullSchedule(current.session)) {
             val updatedQueue = listOf(input) + current.queuedTasks.filterNot { it.taskId == task.id }
             val built = WorkSegmenterEngine.buildSchedule(current.session.config, updatedQueue)
             _uiState.update { it.copy(queuedTasks = updatedQueue, session = built) }
             startSessionOrNextBlock(evaluateLateStart = false)
         } else {
             queueTask(task)
+            if (current.session.activeBlock == null) {
+                startSessionOrNextBlock(evaluateLateStart = false)
+            }
         }
     }
 
     fun pullTasksIntoSchedule(tasks: List<TaskItem>) {
         if (tasks.isEmpty()) return
-        val inputs = tasks.map { t ->
-            SegmenterTaskInput(
-                taskId = t.id,
-                title = t.title,
-                estimatedMinutes = ((t.estimatedSec ?: 1800) / 60).coerceIn(5, 240),
-                priority = t.priority.value,
-            )
-        }
         val current = _uiState.value
-        val merged = (current.queuedTasks + inputs).distinctBy { it.taskId }
-        val built = if (current.session.activeBlock == null && current.session.blocks.none { it.status == BlockStatus.COMPLETED }) {
-            WorkSegmenterEngine.buildSchedule(current.session.config, merged)
+        if (canRebuildFullSchedule(current.session)) {
+            val inputs = tasks.map { t ->
+                SegmenterTaskInput(
+                    taskId = t.id,
+                    title = t.title,
+                    estimatedMinutes = ((t.estimatedSec ?: 1800) / 60).coerceIn(5, 240),
+                    priority = t.priority.value,
+                )
+            }
+            val merged = (current.queuedTasks + inputs).distinctBy { it.taskId }
+            val built = WorkSegmenterEngine.buildSchedule(current.session.config, merged)
+            _uiState.update {
+                it.copy(
+                    queuedTasks = merged,
+                    session = built,
+                    showPullTasksSheet = false,
+                )
+            }
         } else {
-            current.session
-        }
-        _uiState.update {
-            it.copy(
-                queuedTasks = merged,
-                session = built,
-                showPullTasksSheet = false,
-            )
-        }
-        if (current.session.activeBlock != null || current.session.blocks.any { it.status == BlockStatus.COMPLETED }) {
             tasks.forEach { queueTask(it) }
         }
     }
@@ -433,6 +483,7 @@ class FocusViewModel(
         val started = WorkSegmenterEngine.startNextUpcomingBlock(nextSession)
         val now = clockUtcMs()
         activeBlockStartedAtUtc = now
+        lastWallClockTickUtcMs = now
         _uiState.update { it.copy(session = started, showDailySummary = false) }
         onBlockActivated(started.activeBlock, now)
         ensureTickerRunning()
@@ -445,6 +496,7 @@ class FocusViewModel(
         val started = WorkSegmenterEngine.startNextUpcomingBlock(resolved)
         val now = clockUtcMs()
         activeBlockStartedAtUtc = now
+        lastWallClockTickUtcMs = now
         _uiState.update { it.copy(session = started, showDailySummary = false) }
         onBlockActivated(started.activeBlock, now)
         ensureTickerRunning()
@@ -456,8 +508,10 @@ class FocusViewModel(
         val active = current.activeBlock ?: return
         val now = clockUtcMs()
         val updated = if (active.status == BlockStatus.PAUSED) {
+            lastWallClockTickUtcMs = now
             WorkSegmenterEngine.resumeActiveBlock(current.session, resumedAtUtc = now)
         } else {
+            lastWallClockTickUtcMs = null
             WorkSegmenterEngine.pauseActiveBlock(current.session, pausedAtUtc = now, reasonTag = reasonTag)
         }
         _uiState.update { it.copy(session = updated) }
@@ -484,14 +538,25 @@ class FocusViewModel(
     }
 
     fun applyBlockEndAction(action: BlockEndAction) {
-        val beforeSession = _uiState.value.session
-        val beforeActive = beforeSession.activeBlock ?: return
+        // Flush any prior un-undone decision before applying a new one
+        flushPendingCommit()
+
+        val rawBeforeSession = _uiState.value.session
+        val beforeActive = rawBeforeSession.activeBlock ?: return
         val beforeStartedAt = activeBlockStartedAtUtc ?: clockUtcMs()
         val now = clockUtcMs()
 
-        val afterSession = WorkSegmenterEngine.applyBlockEndAction(beforeSession, action)
+        // If completing while currently paused, close the open pause cleanly so pausedTotalSec is exact
+        val sessionForAction = if (beforeActive.status == BlockStatus.PAUSED &&
+            (action is BlockEndAction.CompleteAndAdvance || action is BlockEndAction.EndSessionEarly)
+        ) {
+            closeOpenPauseIfAny(rawBeforeSession, beforeActive.id, now)
+        } else {
+            rawBeforeSession
+        }
 
-        // Capture undo snapshot for non-blocking 4-second Undo pill
+        val afterSession = WorkSegmenterEngine.applyBlockEndAction(sessionForAction, action)
+
         val undoLabel = when (action) {
             is BlockEndAction.Extend -> "Extended +${action.addMinutes}m"
             BlockEndAction.KeepGoingStopwatch -> "Stopwatch mode"
@@ -500,45 +565,42 @@ class FocusViewModel(
             BlockEndAction.EndSessionEarly -> "Ended session early"
         }
 
-        // Persist finished block(s) to Room + sync_outbox when completing or ending early
         val finishedNow = action is BlockEndAction.CompleteAndAdvance || action is BlockEndAction.EndSessionEarly
-        if (finishedNow) {
+        val pendingPersist = if (finishedNow) {
             val completedBlock = afterSession.blocks.firstOrNull { it.id == beforeActive.id } ?: beforeActive
             val pausesForBlock = afterSession.pauses.filter { it.blockId == beforeActive.id }
-            persistBlockAsync(
-                block = completedBlock,
+            val skippedBreak = if (action is BlockEndAction.CompleteAndAdvance && action.skipNextBreak) {
+                val activeIdx = sessionForAction.activeBlockIndex
+                afterSession.blocks.getOrNull(activeIdx + 1)
+                    ?.takeIf { it.kind == SegmentKind.BREAK && it.status == BlockStatus.SKIPPED }
+            } else {
+                null
+            }
+            val offer = computeLinkedTaskCompletionOffer(completedBlock, afterSession)
+            PendingBlockPersist(
+                completedBlock = completedBlock,
                 pauses = pausesForBlock,
                 startedAtUtc = beforeStartedAt,
                 endedAtUtc = now,
+                skippedBreak = skippedBreak,
+                linkedTaskOffer = offer,
             )
-
-            // If user skipped the next break, persist that skipped break segment for daily summary accuracy
-            if (action is BlockEndAction.CompleteAndAdvance && action.skipNextBreak) {
-                val activeIdx = beforeSession.activeBlockIndex
-                val skippedBreak = afterSession.blocks.getOrNull(activeIdx + 1)
-                    ?.takeIf { it.kind == SegmentKind.BREAK && it.status == BlockStatus.SKIPPED }
-                if (skippedBreak != null) {
-                    persistBlockAsync(
-                        block = skippedBreak,
-                        pauses = emptyList(),
-                        startedAtUtc = now,
-                        endedAtUtc = now,
-                        overrideReason = TerminationReason.SKIPPED,
-                    )
-                }
-            }
-
-            maybeOfferLinkedTaskCompletion(completedBlock, afterSession)
+        } else {
+            null
         }
 
         val nextActive = afterSession.activeBlock
         if (nextActive != null && nextActive.id != beforeActive.id) {
             activeBlockStartedAtUtc = now
+            lastWallClockTickUtcMs = now
             onBlockActivated(nextActive, now)
         } else if (nextActive == null) {
             activeBlockStartedAtUtc = null
+            lastWallClockTickUtcMs = null
             stopTicker()
             liveTimerBridge?.stop()
+        } else {
+            lastWallClockTickUtcMs = now
         }
 
         val sessionEnded = nextActive == null && afterSession.blocks.none { it.status == BlockStatus.UPCOMING }
@@ -548,22 +610,36 @@ class FocusViewModel(
                 showDailySummary = sessionEnded || action is BlockEndAction.EndSessionEarly,
                 undoDecision = UndoDecisionState(
                     label = undoLabel,
-                    previousSession = beforeSession,
+                    previousSession = rawBeforeSession,
                     previousActiveStartedAtUtc = beforeStartedAt,
+                    pendingPersist = pendingPersist,
                 ),
             )
         }
-        scheduleUndoAutoDismiss()
+
+        if (enableRealtimeTicker) {
+            scheduleUndoCommitWindow()
+        } else {
+            // In deterministic non-realtime tests, keep pendingPersist reversible while undoDecision is visible,
+            // or allow explicit flushPendingCommit() — if there is no realtime timer, commit immediately ONLY
+            // when a subsequent action or flushPendingCommit() runs so Undo stays 100% side-effect-free!
+        }
+
         if (nextActive != null && nextActive.status != BlockStatus.PAUSED) {
             ensureTickerRunning()
         }
         syncLiveTimerNotification()
     }
 
+    /**
+     * Reverts the latest Block-End decision within the 4-second Undo window with ZERO
+     * duplicate Room/outbox persistence.
+     */
     fun undoLastDecision() {
         val undo = _uiState.value.undoDecision ?: return
-        undoDismissJob?.cancel()
+        undoCommitJob?.cancel()
         activeBlockStartedAtUtc = undo.previousActiveStartedAtUtc
+        lastWallClockTickUtcMs = if (undo.previousSession.activeBlock?.status != BlockStatus.PAUSED) clockUtcMs() else null
         _uiState.update {
             it.copy(
                 session = undo.previousSession,
@@ -577,13 +653,60 @@ class FocusViewModel(
         syncLiveTimerNotification()
     }
 
+    /**
+     * Commits any deferred Block-End persistence immediately (called when 4s Undo window expires,
+     * before a subsequent decision, or when app transitions to background).
+     */
+    fun flushPendingCommit() {
+        undoCommitJob?.cancel()
+        val undo = _uiState.value.undoDecision ?: return
+        val pending = undo.pendingPersist
+        _uiState.update {
+            it.copy(
+                undoDecision = null,
+                linkedTaskCompletionOffer = pending?.linkedTaskOffer ?: it.linkedTaskCompletionOffer,
+            )
+        }
+        if (pending != null) {
+            persistBlockAsync(
+                block = pending.completedBlock,
+                pauses = pending.pauses,
+                startedAtUtc = pending.startedAtUtc,
+                endedAtUtc = pending.endedAtUtc,
+                overrideReason = pending.overrideReason,
+            )
+            pending.skippedBreak?.let { skipped ->
+                persistBlockAsync(
+                    block = skipped,
+                    pauses = emptyList(),
+                    startedAtUtc = pending.endedAtUtc,
+                    endedAtUtc = pending.endedAtUtc,
+                    overrideReason = TerminationReason.SKIPPED,
+                )
+            }
+        }
+    }
+
     fun completeActiveBlockEarly() {
+        flushPendingCommit()
         val current = _uiState.value
         val active = current.activeBlock ?: return
         val startedAt = activeBlockStartedAtUtc ?: clockUtcMs()
         val now = clockUtcMs()
 
-        val updated = WorkSegmenterEngine.completeActiveBlockEarly(current.session)
+        // If block was already in overtime (even if paused), finish via CompleteAndAdvance as COMPLETED_OVERTIME
+        if (active.status == BlockStatus.OVERTIME || active.overtimeSec > 0L) {
+            applyBlockEndAction(BlockEndAction.CompleteAndAdvance(skipNextBreak = false))
+            return
+        }
+
+        val sessionClosed = if (active.status == BlockStatus.PAUSED) {
+            closeOpenPauseIfAny(current.session, active.id, now)
+        } else {
+            current.session
+        }
+
+        val updated = WorkSegmenterEngine.completeActiveBlockEarly(sessionClosed)
         val completedBlock = updated.blocks.firstOrNull { it.id == active.id } ?: active
         val pausesForBlock = updated.pauses.filter { it.blockId == active.id }
         persistBlockAsync(
@@ -597,13 +720,15 @@ class FocusViewModel(
         stopTicker()
         liveTimerBridge?.stop()
         activeBlockStartedAtUtc = null
-        maybeOfferLinkedTaskCompletion(completedBlock, updated)
+        lastWallClockTickUtcMs = null
 
+        val offer = computeLinkedTaskCompletionOffer(completedBlock, updated)
         val noMoreUpcoming = updated.blocks.none { it.status == BlockStatus.UPCOMING }
         _uiState.update {
             it.copy(
                 session = updated,
                 showDailySummary = noMoreUpcoming && updated.activePrompt == null,
+                linkedTaskCompletionOffer = offer ?: it.linkedTaskCompletionOffer,
             )
         }
     }
@@ -614,6 +739,7 @@ class FocusViewModel(
         val now = clockUtcMs()
         if (nextActive != null) {
             activeBlockStartedAtUtc = now
+            lastWallClockTickUtcMs = now
             onBlockActivated(nextActive, now)
             ensureTickerRunning()
         }
@@ -707,17 +833,45 @@ class FocusViewModel(
     }
 
     /**
-     * Deterministic tick entry point (called every 1s by the coroutine loop or directly in JVM unit tests).
+     * Advances the active timer by [elapsedSec].
+     * Only pushes Live Update FGS notification updates on state transitions (e.g. entering overtime)
+     * rather than thrashing AlarmManager/FGS every 1 second while the OS chronometer counts natively.
      */
     fun advanceTimerBy(elapsedSec: Long) {
         if (elapsedSec <= 0L) return
         val current = _uiState.value
-        val active = current.activeBlock ?: return
-        if (active.status == BlockStatus.PAUSED) return
+        val beforeActive = current.activeBlock ?: return
+        if (beforeActive.status == BlockStatus.PAUSED) return
 
         val next = WorkSegmenterEngine.tick(current.session, elapsedSec)
+        val afterActive = next.activeBlock
         _uiState.update { it.copy(session = next) }
-        syncLiveTimerNotification()
+
+        val crossedIntoOvertime = beforeActive.status != BlockStatus.OVERTIME && afterActive?.status == BlockStatus.OVERTIME
+        if (crossedIntoOvertime) {
+            syncLiveTimerNotification()
+        }
+    }
+
+    private fun closeOpenPauseIfAny(
+        session: SegmenterSessionState,
+        blockId: String,
+        nowUtc: Long,
+    ): SegmenterSessionState {
+        val openIdx = session.pauses.indexOfLast { it.blockId == blockId && it.resumedAtUtc == null }
+        if (openIdx < 0) return session
+        val closedPause = session.pauses[openIdx].copy(resumedAtUtc = nowUtc)
+        val updatedPauses = session.pauses.toMutableList().apply { this[openIdx] = closedPause }
+        val blockIdx = session.blocks.indexOfFirst { it.id == blockId }
+        val updatedBlocks = if (blockIdx >= 0) {
+            val b = session.blocks[blockIdx]
+            session.blocks.toMutableList().apply {
+                this[blockIdx] = b.copy(pausedTotalSec = b.pausedTotalSec + closedPause.durationSec)
+            }
+        } else {
+            session.blocks
+        }
+        return session.copy(blocks = updatedBlocks, pauses = updatedPauses)
     }
 
     private fun onBlockActivated(block: ScheduledBlock?, startedAtUtc: Long) {
@@ -727,29 +881,27 @@ class FocusViewModel(
         }
     }
 
-    private fun maybeOfferLinkedTaskCompletion(completedBlock: ScheduledBlock, afterSession: SegmenterSessionState) {
-        if (completedBlock.kind != SegmentKind.WORK) return
-        val taskId = completedBlock.taskId ?: return
+    private fun computeLinkedTaskCompletionOffer(
+        completedBlock: ScheduledBlock,
+        afterSession: SegmenterSessionState,
+    ): LinkedTaskCompletionOffer? {
+        if (completedBlock.kind != SegmentKind.WORK) return null
+        val taskId = completedBlock.taskId ?: return null
         val hasMoreWorkForTask = afterSession.blocks.any {
             it.kind == SegmentKind.WORK &&
                 it.taskId == taskId &&
                 (it.status == BlockStatus.UPCOMING || it.status == BlockStatus.ACTIVE || it.status == BlockStatus.PAUSED)
         }
-        if (!hasMoreWorkForTask) {
-            _uiState.update {
-                it.copy(
-                    linkedTaskCompletionOffer = LinkedTaskCompletionOffer(
-                        taskId = taskId,
-                        taskTitle = completedBlock.title,
-                    ),
-                )
-            }
+        return if (!hasMoreWorkForTask) {
+            LinkedTaskCompletionOffer(taskId = taskId, taskTitle = completedBlock.title)
+        } else {
+            null
         }
     }
 
     private fun persistBlockAsync(
         block: ScheduledBlock,
-        pauses: List<com.hyder.tudu.shared.FocusPauseEntry>,
+        pauses: List<FocusPauseEntry>,
         startedAtUtc: Long,
         endedAtUtc: Long,
         overrideReason: TerminationReason? = null,
@@ -770,6 +922,7 @@ class FocusViewModel(
     private fun ensureTickerRunning() {
         if (!enableRealtimeTicker) return
         if (tickerJob?.isActive == true) return
+        lastWallClockTickUtcMs = clockUtcMs()
         tickerJob = scope.launch {
             while (isActive) {
                 delay(1000L)
@@ -777,7 +930,11 @@ class FocusViewModel(
                 if (active == null || active.status == BlockStatus.PAUSED) {
                     break
                 }
-                advanceTimerBy(1L)
+                val now = clockUtcMs()
+                val last = lastWallClockTickUtcMs ?: now
+                val deltaSec = ((now - last) / 1000L).coerceAtLeast(1L)
+                lastWallClockTickUtcMs = last + deltaSec * 1000L
+                advanceTimerBy(deltaSec)
             }
         }
     }
@@ -787,12 +944,11 @@ class FocusViewModel(
         tickerJob = null
     }
 
-    private fun scheduleUndoAutoDismiss() {
-        undoDismissJob?.cancel()
-        if (!enableRealtimeTicker) return
-        undoDismissJob = scope.launch {
+    private fun scheduleUndoCommitWindow() {
+        undoCommitJob?.cancel()
+        undoCommitJob = scope.launch {
             delay(4000L)
-            _uiState.update { it.copy(undoDecision = null) }
+            flushPendingCommit()
         }
     }
 
@@ -813,7 +969,7 @@ class FocusViewModel(
                 totalSeconds = active.plannedSec,
                 elapsedSeconds = active.actualActiveSec,
                 remainingSeconds = active.remainingSec,
-                isOvertime = active.status == BlockStatus.OVERTIME,
+                isOvertime = active.status == BlockStatus.OVERTIME || active.overtimeSec > 0L,
                 overtimeSeconds = active.overtimeSec,
                 isPaused = active.status == BlockStatus.PAUSED,
                 isBreak = active.kind == SegmentKind.BREAK,

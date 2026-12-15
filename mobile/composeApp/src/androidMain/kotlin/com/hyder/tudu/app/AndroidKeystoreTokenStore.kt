@@ -53,10 +53,15 @@ class AndroidKeystoreTokenStore(
         }
     }
 
-    private fun getOrCreateKey(): SecretKey {
+    private fun getOrCreateKey(forceRegenerate: Boolean = false): SecretKey {
         val ks = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
-        val existing = ks.getKey(KEY_ALIAS, null) as? SecretKey
-        if (existing != null) return existing
+        if (forceRegenerate) {
+            runCatching { ks.deleteEntry(KEY_ALIAS) }
+        } else {
+            val existing = runCatching { ks.getKey(KEY_ALIAS, null) as? SecretKey }.getOrNull()
+            if (existing != null) return existing
+            runCatching { ks.deleteEntry(KEY_ALIAS) }
+        }
 
         val keyGenerator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE_PROVIDER)
         val spec = KeyGenParameterSpec.Builder(
@@ -72,8 +77,17 @@ class AndroidKeystoreTokenStore(
     }
 
     private fun encrypt(plainText: String): String {
+        return try {
+            encryptWithKey(plainText, getOrCreateKey(forceRegenerate = false))
+        } catch (_: Exception) {
+            // Recover gracefully if Keystore key was permanently invalidated (e.g., lockscreen reset)
+            encryptWithKey(plainText, getOrCreateKey(forceRegenerate = true))
+        }
+    }
+
+    private fun encryptWithKey(plainText: String, key: SecretKey): String {
         val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
+        cipher.init(Cipher.ENCRYPT_MODE, key)
         val iv = cipher.iv
         val cipherBytes = cipher.doFinal(plainText.toByteArray(Charsets.UTF_8))
         val combined = ByteArray(1 + iv.size + cipherBytes.size)

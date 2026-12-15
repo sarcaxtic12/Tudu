@@ -60,6 +60,7 @@ private enum class AdjustChoice(val label: String) {
 fun BlockEndDecisionSheet(
     activeBlock: ScheduledBlock,
     nextBlock: ScheduledBlock?,
+    nextWorkBlock: ScheduledBlock?,
     remainingBreaksMinutes: Int,
     extendScheduleMode: ExtendScheduleMode,
     onExtendScheduleModeChange: (ExtendScheduleMode) -> Unit,
@@ -196,7 +197,7 @@ fun BlockEndDecisionSheet(
                     },
                 )
 
-                val nextPlannedMin = nextBlock?.plannedMinutes ?: 30
+                val nextWorkPlannedMin = nextWorkBlock?.plannedMinutes ?: 30
                 TuduDropdownPill(
                     label = "Adjust",
                     options = AdjustChoice.entries,
@@ -204,8 +205,8 @@ fun BlockEndDecisionSheet(
                     onSelect = { choice ->
                         when (choice) {
                             AdjustChoice.SKIP_BREAK -> onAction(BlockEndAction.CompleteAndAdvance(skipNextBreak = true))
-                            AdjustChoice.RESIZE_NEXT_SHORTER -> onAction(BlockEndAction.ResizeNext((nextPlannedMin - 10).coerceAtLeast(5)))
-                            AdjustChoice.RESIZE_NEXT_LONGER -> onAction(BlockEndAction.ResizeNext((nextPlannedMin + 10).coerceAtMost(120)))
+                            AdjustChoice.RESIZE_NEXT_SHORTER -> onAction(BlockEndAction.ResizeNext((nextWorkPlannedMin - 10).coerceAtLeast(5)))
+                            AdjustChoice.RESIZE_NEXT_LONGER -> onAction(BlockEndAction.ResizeNext((nextWorkPlannedMin + 10).coerceAtMost(120)))
                             AdjustChoice.END_SESSION_EARLY -> onAction(BlockEndAction.EndSessionEarly)
                         }
                     },

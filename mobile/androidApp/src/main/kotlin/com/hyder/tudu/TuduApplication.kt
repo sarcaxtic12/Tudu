@@ -2,11 +2,13 @@ package com.hyder.tudu
 
 import android.app.Application
 import android.os.Build
+import android.provider.Settings
 import com.hyder.tudu.app.AndroidKeystoreTokenStore
 import com.hyder.tudu.app.AndroidLiveTimerBridge
 import com.hyder.tudu.app.AndroidPermissionsBridge
 import com.hyder.tudu.app.AndroidPreferencesStore
 import com.hyder.tudu.app.AndroidSyncTrigger
+import com.hyder.tudu.app.TuduAppController
 import com.hyder.tudu.app.TuduAppDependencies
 import com.hyder.tudu.data.FocusRepository
 import com.hyder.tudu.data.TaskRepository
@@ -28,11 +30,14 @@ class TuduApplication : Application() {
     lateinit var appDependencies: TuduAppDependencies
         private set
 
+    lateinit var appController: TuduAppController
+        private set
+
     override fun onCreate() {
         super.onCreate()
         TuduWorkScheduler.scheduleBackgroundWork(this)
 
-        database = AndroidDatabaseFactory.create(this)
+        database = AndroidDatabaseFactory.getInstance(this)
         val clientId = "android-${Build.MODEL.lowercase().replace(Regex("[^a-z0-9]+"), "-")}"
         val localStore = RoomSyncLocalStore(database, defaultClientId = clientId)
         val tokenStore = AndroidKeystoreTokenStore(this)
@@ -64,13 +69,14 @@ class TuduApplication : Application() {
             preferencesStore = preferencesStore,
             permissionsBridge = permissionsBridge,
             syncTrigger = syncTrigger,
-            taskArchivePagerFactory = {
+            taskArchivePagerFactory = { floorDate ->
                 if (tokenStore.getBaseUrl().isNullOrBlank() || tokenStore.getApiToken().isNullOrBlank()) {
                     null
                 } else {
                     ArchivePager(
                         api = TuduSyncApiClient(endpointProvider = tokenStore, tokenStore = tokenStore),
                         domain = ArchiveDomain.TASKS,
+                        initialCursorDate = floorDate,
                     )
                 }
             },
@@ -83,6 +89,16 @@ class TuduApplication : Application() {
             },
             clockUtcMs = { System.currentTimeMillis() },
             tzIanaProvider = { TimeZone.getDefault().id },
+        )
+
+        val systemReducedMotion = runCatching {
+            Settings.Global.getFloat(contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+        }.getOrDefault(false)
+
+        // Retained across Activity configuration changes so active Focus sessions never reset
+        appController = TuduAppController(
+            dependencies = appDependencies,
+            systemReducedMotion = systemReducedMotion,
         )
     }
 }

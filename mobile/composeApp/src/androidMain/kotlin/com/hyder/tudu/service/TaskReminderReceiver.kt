@@ -9,11 +9,21 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import com.hyder.tudu.app.AndroidPreferencesStore
+import com.hyder.tudu.data.TaskRepository
+import com.hyder.tudu.data.local.AndroidDatabaseFactory
+import com.hyder.tudu.data.local.RoomSyncLocalStore
 import com.hyder.tudu.shared.TaskReminderAction
 import com.hyder.tudu.shared.TaskReminderBridge
+import com.hyder.tudu.sync.TuduWorkScheduler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.launch
+import java.util.TimeZone
 
 object TaskReminderActionBus {
     private val _actions = MutableSharedFlow<TaskReminderAction>(extraBufferCapacity = 16)
@@ -37,11 +47,45 @@ class TaskReminderReceiver : BroadcastReceiver() {
         when (intent.action) {
             ACTION_MARK_DONE -> {
                 nm.cancel(notifId)
-                TaskReminderActionBus.emit(TaskReminderAction.MarkDone(taskId))
+                // Persist directly to Room + sync_outbox via goAsync() so action succeeds even if UI is closed
+                val pendingResult = goAsync()
+                CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                    try {
+                        val appCtx = context.applicationContext
+                        val db = AndroidDatabaseFactory.getInstance(appCtx)
+                        val clientId = "android-${Build.MODEL.lowercase().replace(Regex("[^a-z0-9]+"), "-")}"
+                        val store = RoomSyncLocalStore(db, defaultClientId = clientId)
+                        val repo = TaskRepository(db, store, reminderBridge = AndroidTaskReminderBridge(appCtx))
+                        val cutoff = AndroidPreferencesStore(appCtx).load().logicalDayCutoffHour
+                        repo.toggleCompleted(
+                            taskId = taskId,
+                            nowUtc = System.currentTimeMillis(),
+                            tzIana = TimeZone.getDefault().id,
+                            cutoffHour = cutoff,
+                            forceComplete = true,
+                        )
+                        TuduWorkScheduler.requestImmediateSync(appCtx)
+                    } finally {
+                        pendingResult.finish()
+                    }
+                }
             }
             ACTION_SNOOZE_15M -> {
                 nm.cancel(notifId)
-                TaskReminderActionBus.emit(TaskReminderAction.Snooze15m(taskId))
+                val pendingResult = goAsync()
+                CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                    try {
+                        val appCtx = context.applicationContext
+                        val db = AndroidDatabaseFactory.getInstance(appCtx)
+                        val clientId = "android-${Build.MODEL.lowercase().replace(Regex("[^a-z0-9]+"), "-")}"
+                        val store = RoomSyncLocalStore(db, defaultClientId = clientId)
+                        val repo = TaskRepository(db, store, reminderBridge = AndroidTaskReminderBridge(appCtx))
+                        repo.snoozeReminder(taskId, snoozeMinutes = 15, nowUtc = System.currentTimeMillis())
+                        TuduWorkScheduler.requestImmediateSync(appCtx)
+                    } finally {
+                        pendingResult.finish()
+                    }
+                }
             }
             ACTION_FIRE_REMINDER -> {
                 val title = intent.getStringExtra(EXTRA_TASK_TITLE) ?: "Task Reminder"

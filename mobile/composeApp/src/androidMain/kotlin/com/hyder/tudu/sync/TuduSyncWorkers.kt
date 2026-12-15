@@ -13,6 +13,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.hyder.tudu.app.AndroidKeystoreTokenStore
+import com.hyder.tudu.app.AndroidPreferencesStore
 import com.hyder.tudu.data.local.AndroidDatabaseFactory
 import com.hyder.tudu.data.local.RoomSyncLocalStore
 import com.hyder.tudu.shared.Temporal
@@ -37,14 +38,16 @@ class TuduSyncWorker(
             return Result.success()
         }
 
-        val db = AndroidDatabaseFactory.create(applicationContext)
+        val db = AndroidDatabaseFactory.getInstance(applicationContext)
+        val prefs = AndroidPreferencesStore(applicationContext)
         val api = TuduSyncApiClient(endpointProvider = tokenStore, tokenStore = tokenStore)
         return try {
             val clientId = "android-${Build.MODEL.lowercase().replace(Regex("[^a-z0-9]+"), "-")}"
             val localStore = RoomSyncLocalStore(db, defaultClientId = clientId)
             val orchestrator = SyncOrchestrator(api = api, store = localStore)
             val nowUtc = System.currentTimeMillis()
-            val today = Temporal.computeLogicalDate(nowUtc, TimeZone.getDefault().id)
+            val cutoffHour = prefs.load().logicalDayCutoffHour
+            val today = Temporal.computeLogicalDate(nowUtc, TimeZone.getDefault().id, cutoffHour)
             orchestrator.syncNow(todayLogicalDate = today, nowUtc = nowUtc)
             Result.success()
         } catch (_: SyncAuthException) {
@@ -53,7 +56,6 @@ class TuduSyncWorker(
             Result.retry()
         } finally {
             api.close()
-            db.close()
         }
     }
 }
@@ -68,17 +70,17 @@ class TuduEvictionWorker(
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result {
-        val db = AndroidDatabaseFactory.create(applicationContext)
+        val db = AndroidDatabaseFactory.getInstance(applicationContext)
+        val prefs = AndroidPreferencesStore(applicationContext)
         return try {
             val clientId = "android-${Build.MODEL.lowercase().replace(Regex("[^a-z0-9]+"), "-")}"
             val localStore = RoomSyncLocalStore(db, defaultClientId = clientId)
-            val today = Temporal.computeLogicalDate(System.currentTimeMillis(), TimeZone.getDefault().id)
+            val cutoffHour = prefs.load().logicalDayCutoffHour
+            val today = Temporal.computeLogicalDate(System.currentTimeMillis(), TimeZone.getDefault().id, cutoffHour)
             localStore.runNightlyEviction(todayLogicalDate = today, retentionDays = 95)
             Result.success()
         } catch (_: Exception) {
             Result.retry()
-        } finally {
-            db.close()
         }
     }
 }

@@ -89,7 +89,7 @@ class TasksViewModel(
     private val repository: TaskRepository,
     private val preferencesStore: AppPreferencesStore? = null,
     private val reminderBridge: TaskReminderBridge? = null,
-    private val archivePagerProvider: (() -> ArchivePager?)? = null,
+    private val archivePagerProvider: ((String) -> ArchivePager?)? = null,
     private val scope: CoroutineScope,
     private val clockUtcMs: () -> Long,
     private val tzIanaProvider: () -> String = { Temporal.DEFAULT_TZ_IANA },
@@ -99,6 +99,7 @@ class TasksViewModel(
     private var customOrderIds: List<String> = preferencesStore?.load()?.taskOrderIds.orEmpty()
     private var allRawTasks: List<TaskItem> = emptyList()
     private var activePager: ArchivePager? = null
+    private var didApplyInitialDefaultExpand: Boolean = false
 
     private val _uiState = MutableStateFlow(
         TasksUiState(
@@ -313,11 +314,14 @@ class TasksViewModel(
     }
 
     fun openArchiveSheet() {
-        val pager = archivePagerProvider?.invoke()
+        activePager?.close()
+        val floorDate = Temporal.addDays(currentTodayLogicalDate(), -90)
+        val pager = archivePagerProvider?.invoke(floorDate)
         activePager = pager
         _uiState.update {
             it.copy(
                 showArchiveSheet = true,
+                remoteArchiveItems = emptyList(),
                 remoteArchiveHasMore = pager != null,
                 remoteArchiveOffline = false,
                 remoteArchiveError = null,
@@ -326,11 +330,14 @@ class TasksViewModel(
     }
 
     fun closeArchiveSheet() {
+        activePager?.close()
+        activePager = null
         _uiState.update { it.copy(showArchiveSheet = false) }
     }
 
     fun loadNextRemoteArchivePage() {
-        val pager = activePager ?: archivePagerProvider?.invoke()?.also { activePager = it }
+        val floorDate = Temporal.addDays(currentTodayLogicalDate(), -90)
+        val pager = activePager ?: archivePagerProvider?.invoke(floorDate)?.also { activePager = it }
         if (pager == null) {
             _uiState.update {
                 it.copy(
@@ -345,7 +352,11 @@ class TasksViewModel(
         _uiState.update { it.copy(remoteArchiveLoading = true, remoteArchiveError = null) }
         scope.launch {
             val page: ArchivePageState = pager.loadNextPage()
-            val mapped = page.items.mapNotNull { obj -> parseRemoteArchivedTask(obj) }
+            val localIds = _uiState.value.archivedTasksLocal.mapTo(HashSet()) { it.id }
+            val mapped = page.items
+                .mapNotNull { obj -> parseRemoteArchivedTask(obj) }
+                .filter { it.id !in localIds }
+                .distinctBy { it.id }
             _uiState.update {
                 it.copy(
                     remoteArchiveItems = mapped,
@@ -441,9 +452,10 @@ class TasksViewModel(
             labelPrefix = summaryPrefix,
         )
 
-        // Default expand the first pinned task with subtasks on initial load so it matches Stitch calm layout
+        // Default expand the first pinned task with subtasks ONCE on initial load so collapsing it stays collapsed
         val currentExpanded = _uiState.value.expandedTaskIds
-        val effectiveExpanded = if (currentExpanded.isEmpty() && pinned.isNotEmpty() && pinned.first().subtasks.isNotEmpty()) {
+        val effectiveExpanded = if (!didApplyInitialDefaultExpand && pinned.isNotEmpty() && pinned.first().subtasks.isNotEmpty()) {
+            didApplyInitialDefaultExpand = true
             setOf(pinned.first().id)
         } else {
             currentExpanded
@@ -469,6 +481,8 @@ class TasksViewModel(
 
     private fun parseRemoteArchivedTask(obj: JsonObject): RemoteArchivedTaskItem? {
         val id = (obj["id"] as? JsonPrimitive)?.contentOrNull ?: return null
+        val status = (obj["status"] as? JsonPrimitive)?.contentOrNull
+        if (status == TaskLifecycleEngine.STATUS_OPEN) return null
         val title = (obj["title"] as? JsonPrimitive)?.contentOrNull ?: "Untitled"
         val completedDate = (obj["completed_logical_date"] as? JsonPrimitive)?.contentOrNull
             ?: (obj["created_logical_date"] as? JsonPrimitive)?.contentOrNull

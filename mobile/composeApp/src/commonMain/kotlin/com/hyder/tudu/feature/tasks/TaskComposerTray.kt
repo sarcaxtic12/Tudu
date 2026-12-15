@@ -74,6 +74,9 @@ fun TaskComposerTray(
 
     var newSubtaskTitle by remember { mutableStateOf("") }
     var newTagInput by remember { mutableStateOf("") }
+    var selectedReminderPresetMin by remember(draft.id) {
+        mutableStateOf<Int?>(if (draft.reminderAtUtc != null) 60 else null)
+    }
 
     Column(
         modifier = Modifier
@@ -243,7 +246,7 @@ fun TaskComposerTray(
                         )
                         Box(
                             modifier = Modifier
-                                .size(28.dp)
+                                .size(44.dp)
                                 .clickable(
                                     interactionSource = remember { MutableInteractionSource() },
                                     indication = null,
@@ -367,6 +370,28 @@ fun TaskComposerTray(
                     modifier = Modifier.fillMaxWidth(),
                     compactRectangular = true,
                 )
+                if (currentFreq == RecurrenceFrequency.WEEKLY) {
+                    val selectedDays = draft.recurrence?.daysOfWeek.orEmpty()
+                    val dayLabels = listOf(0 to "Sun", 1 to "Mon", 2 to "Tue", 3 to "Wed", 4 to "Thu", 5 to "Fri", 6 to "Sat")
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        dayLabels.forEach { (dayIdx, label) ->
+                            val isSelected = dayIdx in selectedDays
+                            TuduChip(
+                                text = label,
+                                style = if (isSelected) TuduChipStyle.GLASS_PILL else TuduChipStyle.NEUTRAL,
+                                onClick = {
+                                    val nextDays = if (isSelected) selectedDays - dayIdx else selectedDays + dayIdx
+                                    onDraftChange { cur ->
+                                        cur.copy(recurrence = RecurrenceRule(RecurrenceFrequency.WEEKLY, nextDays))
+                                    }
+                                },
+                            )
+                        }
+                    }
+                }
             }
 
             // Persistent OS Reminder presets
@@ -383,14 +408,19 @@ fun TaskComposerTray(
                     TuduChip(
                         text = "Off",
                         style = if (!hasReminder) TuduChipStyle.GLASS_PILL else TuduChipStyle.NEUTRAL,
-                        onClick = { onDraftChange { it.copy(reminderAtUtc = null) } },
+                        onClick = {
+                            selectedReminderPresetMin = null
+                            onDraftChange { it.copy(reminderAtUtc = null) }
+                        },
                     )
                     listOf(15 to "In 15m", 60 to "In 1h", 180 to "In 3h").forEach { (mins, label) ->
+                        val isPresetActive = hasReminder && selectedReminderPresetMin == mins
                         TuduChip(
                             text = label,
-                            style = if (hasReminder) TuduChipStyle.PRIORITY_PIN else TuduChipStyle.NEUTRAL,
+                            style = if (isPresetActive) TuduChipStyle.PRIORITY_PIN else TuduChipStyle.NEUTRAL,
                             leadingGlyph = TuduIconGlyph.BELL,
                             onClick = {
+                                selectedReminderPresetMin = mins
                                 onDraftChange { it.copy(reminderAtUtc = nowUtcProvider() + mins * 60_000L) }
                             },
                         )

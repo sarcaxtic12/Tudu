@@ -55,6 +55,7 @@ import com.hyder.tudu.feature.tasks.TaskArchiveSheet
 import com.hyder.tudu.feature.tasks.TaskComposerTray
 import com.hyder.tudu.feature.tasks.TasksScreen
 import com.hyder.tudu.feature.tasks.TasksViewModel
+import com.hyder.tudu.shared.AppHaptics
 import com.hyder.tudu.shared.BlockEndAction
 import com.hyder.tudu.shared.HapticCue
 import kotlinx.coroutines.delay
@@ -73,59 +74,14 @@ private enum class DockTrayMode {
 
 @Composable
 fun TuduApp(
-    dependencies: TuduAppDependencies,
-    systemReducedMotion: Boolean = false,
+    controller: TuduAppController,
+    haptics: AppHaptics? = controller.dependencies.haptics,
     supportsGlassBlur: Boolean = true,
 ) {
-    val scope = rememberCoroutineScope()
-    val haptics = dependencies.haptics
-
-    val tasksViewModel = remember(dependencies) {
-        TasksViewModel(
-            repository = dependencies.taskRepository,
-            preferencesStore = dependencies.preferencesStore,
-            reminderBridge = dependencies.reminderBridge,
-            archivePagerProvider = dependencies.taskArchivePagerFactory,
-            scope = scope,
-            clockUtcMs = dependencies.clockUtcMs,
-            tzIanaProvider = dependencies.tzIanaProvider,
-            initialCutoffHour = dependencies.preferencesStore?.load()?.logicalDayCutoffHour ?: 4,
-        )
-    }
-
-    val focusViewModel = remember(dependencies) {
-        FocusViewModel(
-            focusRepository = dependencies.focusRepository,
-            taskRepository = dependencies.taskRepository,
-            liveTimerBridge = dependencies.liveTimerBridge,
-            preferencesStore = dependencies.preferencesStore,
-            scope = scope,
-            clockUtcMs = dependencies.clockUtcMs,
-            tzIanaProvider = dependencies.tzIanaProvider,
-        )
-    }
-
-    val settingsViewModel = remember(dependencies) {
-        SettingsViewModel(
-            preferencesStore = dependencies.preferencesStore,
-            tokenStore = dependencies.tokenStore,
-            endpointProvider = dependencies.endpointProvider,
-            permissionsBridge = dependencies.permissionsBridge,
-            syncTrigger = dependencies.syncTrigger,
-            healthClientFactory = dependencies.healthClientFactory,
-            scope = scope,
-            systemReducedMotion = systemReducedMotion,
-            onPreferencesApplied = { snapshot ->
-                tasksViewModel.updateCutoffHour(snapshot.logicalDayCutoffHour)
-                focusViewModel.applySettingsUpdate(
-                    newCutoffHour = snapshot.logicalDayCutoffHour,
-                    newLateStartThresholdMin = snapshot.lateStartSilentThresholdMinutes,
-                    newLateStartDefaultAction = snapshot.lateStartDefaultAction,
-                    newDefaultBreakMin = snapshot.defaultBreakMinutes,
-                )
-            },
-        )
-    }
+    val tasksViewModel = controller.tasksViewModel
+    val focusViewModel = controller.focusViewModel
+    val settingsViewModel = controller.settingsViewModel
+    val dependencies = controller.dependencies
 
     val tasksState by tasksViewModel.uiState.collectAsState()
     val focusState by focusViewModel.uiState.collectAsState()
@@ -482,6 +438,7 @@ fun TuduApp(
                     BlockEndDecisionSheet(
                         activeBlock = active,
                         nextBlock = focusState.nextBlockAfterActive,
+                        nextWorkBlock = focusState.nextWorkBlockAfterActive,
                         remainingBreaksMinutes = focusState.remainingBreaksMinutes,
                         extendScheduleMode = focusState.extendScheduleMode,
                         onExtendScheduleModeChange = { focusViewModel.setExtendScheduleMode(it) },

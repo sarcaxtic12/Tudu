@@ -48,6 +48,8 @@ class SettingsViewModel(
     systemReducedMotion: Boolean = false,
     private val onPreferencesApplied: (UserPreferencesSnapshot) -> Unit = {},
 ) {
+    private var explicitReducedMotionOverride: Boolean? = preferencesStore?.load()?.reducedMotionOverride
+
     private val _uiState = MutableStateFlow(loadInitialState(systemReducedMotion))
     val uiState: StateFlow<SettingsUiState> = _uiState.asStateFlow()
 
@@ -90,6 +92,7 @@ class SettingsViewModel(
     }
 
     fun setReducedMotion(enabled: Boolean) {
+        explicitReducedMotionOverride = enabled
         updateAndPersist { it.copy(reducedMotion = enabled) }
     }
 
@@ -255,7 +258,7 @@ class SettingsViewModel(
         val snapshot = existing.copy(
             themePolarityWire = next.polarity.name,
             highContrast = next.highContrast,
-            reducedMotionOverride = next.reducedMotion,
+            reducedMotionOverride = explicitReducedMotionOverride,
             reducedTransparency = next.reducedTransparency,
             logicalDayCutoffHour = next.logicalDayCutoffHour,
             lateStartSilentThresholdMinutes = next.lateStartSilentThresholdMinutes,

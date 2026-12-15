@@ -172,7 +172,7 @@ fun TuduChip(
 
     val clickableMod = if (onClick != null) {
         Modifier
-            .defaultMinSize(minHeight = 36.dp)
+            .defaultMinSize(minHeight = 44.dp)
             .pillPressFeedback(interactionSource)
             .clickable(
                 interactionSource = interactionSource,
@@ -485,7 +485,7 @@ fun <T> TuduDropdownPill(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .defaultMinSize(minHeight = 44.dp)
+                                .defaultMinSize(minHeight = AppTheme.spacing.minTouchTarget)
                                 .clip(AppTheme.shapes.subCard)
                                 .pillPressFeedback(itemInteraction)
                                 .clickable(

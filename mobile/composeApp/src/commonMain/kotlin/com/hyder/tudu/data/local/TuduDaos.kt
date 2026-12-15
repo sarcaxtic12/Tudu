@@ -159,6 +159,9 @@ interface SyncOutboxDao {
     @Query("SELECT COUNT(*) FROM sync_outbox")
     suspend fun countAll(): Int
 
+    @Query("SELECT COUNT(*) FROM sync_outbox WHERE entity_id = :entityId AND status != 'acked'")
+    suspend fun countUnackedForEntity(entityId: ByteArray): Int
+
     @Query("UPDATE sync_outbox SET status = 'acked', last_error = NULL WHERE mutation_id = :mutationId")
     suspend fun markAcked(mutationId: ByteArray)
 

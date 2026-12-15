@@ -53,11 +53,12 @@ class FocusTimerActionReceiver : BroadcastReceiver() {
             ACTION_KEEP_GOING -> FocusTimerActionBus.emit(LiveTimerAction.KEEP_GOING)
             ACTION_TOGGLE_PAUSE -> FocusTimerActionBus.emit(LiveTimerAction.TOGGLE_PAUSE)
             ACTION_BLOCK_END_ALARM -> {
-                // Ensure the service refreshes immediately into overtime count-up when exact alarm wakes Doze
+                // Only wake the foreground service if it is currently active (prevents ForegroundServiceDidNotStartInTimeException)
+                if (!FocusTimerForegroundService.isServiceRunning) return
                 val wakeIntent = Intent(context, FocusTimerForegroundService::class.java).apply {
                     action = FocusTimerForegroundService.CMD_ALARM_WAKE
                 }
-                runCatching {
+                val _ignored = runCatching {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                         context.startForegroundService(wakeIntent)
                     } else {
@@ -111,6 +112,7 @@ class FocusTimerForegroundService : Service() {
                 cancelBlockEndAlarm()
                 tickJob?.cancel()
                 hasRunningState = false
+                isServiceRunning = false
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
                 return START_NOT_STICKY
@@ -118,8 +120,15 @@ class FocusTimerForegroundService : Service() {
             CMD_ALARM_WAKE -> {
                 if (hasRunningState) {
                     postCurrentNotification(forceForeground = true)
+                    return START_STICKY
+                } else {
+                    // Always satisfy startForeground contract before stopping if started via startForegroundService
+                    postCurrentNotification(forceForeground = true)
+                    isServiceRunning = false
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                    return START_NOT_STICKY
                 }
-                return START_STICKY
             }
             CMD_UPDATE, null -> {
                 if (intent != null && intent.hasExtra(EXTRA_TITLE)) {
@@ -131,8 +140,12 @@ class FocusTimerForegroundService : Service() {
                     nextBlockLabel = intent.getStringExtra(EXTRA_NEXT_LABEL)
                     anchorRealtimeMs = SystemClock.elapsedRealtime()
                     hasRunningState = true
+                    isServiceRunning = true
                 }
                 if (!hasRunningState) {
+                    postCurrentNotification(forceForeground = true)
+                    isServiceRunning = false
+                    stopForeground(STOP_FOREGROUND_REMOVE)
                     stopSelf()
                     return START_NOT_STICKY
                 }
@@ -145,6 +158,7 @@ class FocusTimerForegroundService : Service() {
     }
 
     override fun onDestroy() {
+        isServiceRunning = false
         cancelBlockEndAlarm()
         serviceScope.cancel()
         super.onDestroy()
@@ -256,12 +270,12 @@ class FocusTimerForegroundService : Service() {
         // Android 16/17 (API 36+) Live Updates via Notification.ProgressStyle
         if (Build.VERSION.SDK_INT >= 36) {
             val activeColor = if (isOvertime) Color.parseColor("#F2BE71") else Color.parseColor("#D4DAE6")
-            val trackColor = Color.parseColor("#343538")
             val progressStyle = Notification.ProgressStyle()
+                .setStyledByProgress(true)
                 .setProgress(progressPermille)
                 .setProgressSegments(
                     listOf(
-                        Notification.ProgressStyle.Segment(1000).setColor(if (isOvertime) activeColor else trackColor),
+                        Notification.ProgressStyle.Segment(1000).setColor(activeColor),
                     ),
                 )
             val shortChip = when {
@@ -376,6 +390,10 @@ class FocusTimerForegroundService : Service() {
     }
 
     companion object {
+        @Volatile
+        var isServiceRunning: Boolean = false
+            private set
+
         const val CHANNEL_ID = "tudu_focus_live_timer"
         const val NOTIFICATION_ID = 4201
         const val CMD_UPDATE = "com.hyder.tudu.cmd.TIMER_UPDATE"
@@ -399,7 +417,7 @@ class FocusTimerForegroundService : Service() {
                 putExtra(EXTRA_IS_BREAK, snapshot.isBreak)
                 putExtra(EXTRA_NEXT_LABEL, snapshot.nextBlockLabel)
             }
-            runCatching {
+            val _ignored = runCatching {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     context.startForegroundService(intent)
                 } else {
@@ -409,10 +427,9 @@ class FocusTimerForegroundService : Service() {
         }
 
         fun stop(context: Context) {
-            val intent = Intent(context, FocusTimerForegroundService::class.java).apply {
-                action = CMD_STOP
-            }
-            runCatching { context.startService(intent) }
+            isServiceRunning = false
+            val intent = Intent(context, FocusTimerForegroundService::class.java)
+            val _ignored = runCatching { context.stopService(intent) }
         }
     }
 }

@@ -368,11 +368,36 @@ class Phase3TasksAndFocusViewModelTest {
             assertEquals(BlockStatus.OVERTIME, focusVm.uiState.value.activeBlock!!.status)
             assertTrue(focusVm.uiState.value.showBlockEndSheet)
 
-            // Complete & advance to break -> persists FocusSegment + FocusPause + offers marking taskA done in Tab 1
+            // Complete & advance -> Undo within window MUST NOT persist duplicate segment!
             focusVm.applyBlockEndAction(BlockEndAction.CompleteAndAdvance(skipNextBreak = false))
-            awaitCondition(description = "segment and pause persisted to Room") {
+            focusVm.undoLastDecision()
+            delay(80L)
+            assertEquals(0, db.focusDao().countSegments())
+            assertEquals(BlockStatus.OVERTIME, focusVm.uiState.value.activeBlock!!.status)
+
+            // Re-complete & flush pending commit -> persists FocusSegment + FocusPause ONCE + offers marking taskA done in Tab 1
+            focusVm.applyBlockEndAction(BlockEndAction.CompleteAndAdvance(skipNextBreak = false))
+            focusVm.flushPendingCommit()
+            awaitCondition(description = "segment and pause persisted to Room once") {
                 db.focusDao().countSegments() == 1 && db.focusDao().countPauses() == 1
             }
+
+            // Pulling multiple tasks mid-session assigns strictly unique LazyColumn keys
+            val taskC = taskRepo.saveTask(
+                TaskDraft(title = "Task C", priority = TaskPriority.NORMAL, estimatedMinutes = 15, dueLocalDate = "2026-12-14"),
+                nowUtc = nowUtc + 2000L,
+                tzIana = Temporal.DEFAULT_TZ_IANA,
+                cutoffHour = 4,
+            )
+            val taskD = taskRepo.saveTask(
+                TaskDraft(title = "Task D", priority = TaskPriority.NORMAL, estimatedMinutes = 15, dueLocalDate = "2026-12-14"),
+                nowUtc = nowUtc + 3000L,
+                tzIana = Temporal.DEFAULT_TZ_IANA,
+                cutoffHour = 4,
+            )
+            focusVm.pullTasksIntoSchedule(listOf(taskC, taskD))
+            val allBlockIds = focusVm.uiState.value.session.blocks.map { it.id }
+            assertEquals(allBlockIds.size, allBlockIds.distinct().size)
 
             assertEquals(1865L, taskRepo.getById(taskA.id)!!.actualFocusSec)
             assertTrue(taskRepo.getById(taskA.id)!!.hasFocusSessions)

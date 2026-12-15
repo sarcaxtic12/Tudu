@@ -158,4 +158,44 @@ class WorkSegmenterEngineTest {
         assertTrue(WorkSegmenterEngine.computeWorkBlockHeightDp(5) >= 68f)
         assertEquals(156f, WorkSegmenterEngine.computeWorkBlockHeightDp(300))
     }
+
+    @Test
+    fun preservesDistinctShortTasksDefersLowestPriorityAndRipplesOvertimeDownstream() {
+        // Distinct <= 10m tasks must NOT be absorbed into an unrelated preceding task
+        val distinctShort = WorkSegmenterEngine.buildSchedule(
+            config = SegmenterConfig(
+                window = WorkWindow(9 * 60, 12 * 60),
+                mode = ScheduleMode.FOCUS,
+                defaultBreakMinutes = 5,
+            ),
+            tasks = listOf(
+                SegmenterTaskInput("t1", "Quick Email", estimatedMinutes = 10, priority = 3),
+                SegmenterTaskInput("t2", "Standup Prep", estimatedMinutes = 10, priority = 1),
+            ),
+        )
+        assertEquals(listOf("t1", "t2"), distinctShort.blocks.filter { it.kind == SegmentKind.WORK }.map { it.taskId })
+
+        // Overflow DEFER removes lowest priority (priority = 4) even if placed before priority = 1
+        val overflow = WorkSegmenterEngine.buildSchedule(
+            config = SegmenterConfig(
+                window = WorkWindow(9 * 60, 10 * 60),
+                mode = ScheduleMode.FOCUS,
+                defaultBreakMinutes = 10,
+            ),
+            tasks = listOf(
+                SegmenterTaskInput("low", "Low Prio Task", estimatedMinutes = 40, priority = 4),
+                SegmenterTaskInput("high", "Pinned High Task", estimatedMinutes = 40, priority = 1),
+            ),
+        )
+        val deferred = WorkSegmenterEngine.applyOverflowResolution(overflow, OverflowResolution.DEFER)
+        assertEquals(listOf("low"), deferred.deferredTaskIds)
+        assertEquals(listOf("high"), deferred.blocks.filter { it.kind == SegmentKind.WORK }.map { it.taskId })
+
+        // Completing a block with 5m overtime ripples downstream timestamps forward by 5m
+        var live = WorkSegmenterEngine.startNextUpcomingBlock(distinctShort)
+        val origBreakStart = live.blocks[1].startMinuteOfDay
+        live = WorkSegmenterEngine.tick(live, elapsedSec = 10 * 60L + 5 * 60L) // 5m overtime
+        live = WorkSegmenterEngine.applyBlockEndAction(live, BlockEndAction.CompleteAndAdvance(skipNextBreak = false))
+        assertEquals(origBreakStart + 5, live.blocks[1].startMinuteOfDay)
+    }
 }

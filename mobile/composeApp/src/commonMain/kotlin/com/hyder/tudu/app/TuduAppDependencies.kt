@@ -31,7 +31,7 @@ data class TuduAppDependencies(
     val preferencesStore: AppPreferencesStore? = null,
     val permissionsBridge: PlatformPermissionsBridge? = null,
     val syncTrigger: SyncTrigger? = null,
-    val taskArchivePagerFactory: (() -> ArchivePager?) = { null },
+    val taskArchivePagerFactory: ((String) -> ArchivePager?) = { null },
     val healthClientFactory: (() -> TuduSyncApiClient?) = { null },
     val clockUtcMs: () -> Long,
     val tzIanaProvider: () -> String = { Temporal.DEFAULT_TZ_IANA },

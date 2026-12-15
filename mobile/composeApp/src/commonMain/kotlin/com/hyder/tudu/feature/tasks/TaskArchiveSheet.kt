@@ -27,6 +27,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
+import androidx.navigationevent.NavigationEventInfo
+import androidx.navigationevent.compose.NavigationBackHandler
+import androidx.navigationevent.compose.rememberNavigationEventState
 import com.hyder.tudu.core.designsystem.AppTheme
 import com.hyder.tudu.core.designsystem.TuduButton
 import com.hyder.tudu.core.designsystem.TuduButtonStyle
@@ -59,6 +62,13 @@ fun TaskArchiveSheet(
     onClose: () -> Unit,
 ) {
     val colors = AppTheme.colors
+    val backState = rememberNavigationEventState(NavigationEventInfo.None)
+    NavigationBackHandler(
+        state = backState,
+        isBackEnabled = true,
+        onBackCompleted = onClose,
+    )
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -143,7 +153,7 @@ fun TaskArchiveSheet(
                         }
                     }
                 } else {
-                    items(localArchivedTasks, key = { it.id }) { task ->
+                    items(localArchivedTasks, key = { "local_${it.id}" }) { task ->
                         ArchivedTaskCalibrationCard(task = task)
                     }
                 }
@@ -157,7 +167,7 @@ fun TaskArchiveSheet(
                             modifier = Modifier.padding(top = 8.dp),
                         )
                     }
-                    items(remoteItems, key = { it.id }) { remote ->
+                    items(remoteItems, key = { "remote_${it.id}" }) { remote ->
                         TuduMatteCard(containerColor = colors.bgSurfaceLow) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),

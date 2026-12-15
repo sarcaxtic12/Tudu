@@ -19,12 +19,27 @@ class ArchivePager(
     private val api: TuduSyncApiClient,
     private val domain: ArchiveDomain,
     private val pageSize: Int = 50,
+    private val initialCursorDate: String? = null,
 ) {
-    var state: ArchivePageState = ArchivePageState(domain = domain)
+    var state: ArchivePageState = ArchivePageState(
+        domain = domain,
+        nextCursor = initialCursorDate?.let { ArchiveCursorDto(logicalDate = it, id = MAX_UUID) },
+    )
         private set
 
     fun reset() {
-        state = ArchivePageState(domain = domain)
+        state = ArchivePageState(
+            domain = domain,
+            nextCursor = initialCursorDate?.let { ArchiveCursorDto(logicalDate = it, id = MAX_UUID) },
+        )
+    }
+
+    fun close() {
+        api.close()
+    }
+
+    private companion object {
+        const val MAX_UUID = "ffffffff-ffff-ffff-ffff-ffffffffffff"
     }
 
     suspend fun loadNextPage(): ArchivePageState {

@@ -38,6 +38,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -54,10 +55,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.NavigationBackHandler
@@ -153,11 +157,12 @@ fun ConcentricLiquidGlassDock(
     val scope = rememberCoroutineScope()
 
     val isImeVisible = WindowInsets.ime.getBottom(density) > 0
-    val navAlpha by animateFloatAsState(
+    val navAlphaState = animateFloatAsState(
         targetValue = if (isImeVisible || detent == DockDetent.FULL) 0f else 1f,
         animationSpec = motion.resolve(motion.effectsFast),
         label = "dockNavAlpha",
     )
+    val showNavPill by remember { derivedStateOf { navAlphaState.value > 0.01f } }
 
     val halfHeightDp = 280.dp
     val fullHeightDp = 500.dp
@@ -171,6 +176,7 @@ fun ConcentricLiquidGlassDock(
     }
 
     val trayHeightAnim = remember { Animatable(targetTrayPx) }
+    val isTrayExpanded by remember { derivedStateOf { trayHeightAnim.value > 2f } }
     var overdragPx by remember { mutableFloatStateOf(0f) }
 
     LaunchedEffect(targetTrayPx, motion.reducedMotion) {
@@ -226,12 +232,12 @@ fun ConcentricLiquidGlassDock(
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        // Grab handle for interruptible D0 / D1 / D2 pull-up detents
+        // Grab handle for interruptible D0 / D1 / D2 pull-up detents (36dp touch strip)
         if (expandedTrayContent != null) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(20.dp)
+                    .height(32.dp)
                     .draggable(
                         state = draggableState,
                         orientation = Orientation.Vertical,
@@ -282,13 +288,20 @@ fun ConcentricLiquidGlassDock(
             }
         }
 
-        // Expanded pull-up sheet content (D1 / D2)
-        if (expandedTrayContent != null && trayHeightAnim.value > 2f) {
-            val currentHeightDp: Dp = with(density) { trayHeightAnim.value.toDp() }
+        // Expanded pull-up sheet content (D1 / D2) — tray height deferred strictly to Layout phase
+        if (expandedTrayContent != null && isTrayExpanded) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(currentHeightDp)
+                    .layout { measurable, constraints ->
+                        val targetH = trayHeightAnim.value.roundToInt().coerceIn(0, constraints.maxHeight)
+                        val placeable = measurable.measure(
+                            constraints.copy(minHeight = targetH, maxHeight = targetH),
+                        )
+                        layout(placeable.width, targetH) {
+                            placeable.placeRelative(0, 0)
+                        }
+                    }
                     .padding(horizontal = 4.dp),
             ) {
                 expandedTrayContent(detent)
@@ -351,12 +364,12 @@ fun ConcentricLiquidGlassDock(
             }
         }
 
-        // Lower 3-Tab Concentric Pill-in-a-Pill Navigation Lens
-        if (navAlpha > 0.01f) {
+        // Lower 3-Tab Concentric Pill-in-a-Pill Navigation Lens (alpha deferred to Draw/graphicsLayer)
+        if (showNavPill) {
             ConcentricNavPill(
                 selectedTab = selectedTab,
                 onSelectTab = onSelectTab,
-                modifier = Modifier.graphicsLayer { alpha = navAlpha },
+                modifier = Modifier.graphicsLayer { alpha = navAlphaState.value },
             )
         }
     }
@@ -426,7 +439,7 @@ private fun ActiveTimerMiniBar(
         )
         Box(
             modifier = Modifier
-                .size(40.dp)
+                .size(AppTheme.spacing.minTouchTarget)
                 .pillPressFeedback(pauseInteraction)
                 .clickable(
                     interactionSource = pauseInteraction,
