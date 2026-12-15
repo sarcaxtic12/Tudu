@@ -17,7 +17,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.datetime.LocalDate
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -483,17 +482,6 @@ class TasksViewModel(
     }
 
     companion object {
-        private val SHORT_DAYS = arrayOf("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat")
-        private val SHORT_MONTHS = arrayOf(
-            "Jan", "Feb", "Mar", "Apr", "May", "Jun",
-            "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-        )
-
-        fun formatHeaderDate(isoDate: String): String = runCatching {
-            val d = LocalDate.parse(isoDate)
-            val dow = SHORT_DAYS[Temporal.dayOfWeekIndex(isoDate)]
-            val month = SHORT_MONTHS[d.month.ordinal]
-            "$dow, $month ${d.day}"
-        }.getOrDefault(isoDate)
+        fun formatHeaderDate(isoDate: String): String = Temporal.formatShortDate(isoDate)
     }
 }

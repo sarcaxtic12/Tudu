@@ -28,6 +28,28 @@ object Temporal {
     const val ACTIVE_DAYS_ALL = 0b1111111 // 127
 
     private val monthKeyRegex = Regex("^(\\d{4})-(\\d{2})$")
+    private val shortDays = arrayOf("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat")
+    private val shortMonths = arrayOf(
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+        "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    )
+
+    @OptIn(ExperimentalTime::class)
+    fun localMinuteOfDay(
+        epochMs: Long,
+        tzIana: String = DEFAULT_TZ_IANA,
+    ): Int {
+        val tz = resolveTimeZone(tzIana)
+        val local = Instant.fromEpochMilliseconds(epochMs).toLocalDateTime(tz)
+        return local.hour * 60 + local.minute
+    }
+
+    fun formatShortDate(isoDate: String): String = runCatching {
+        val d = LocalDate.parse(isoDate)
+        val dow = shortDays[dayOfWeekIndex(isoDate)]
+        val month = shortMonths[d.month.ordinal]
+        "$dow, $month ${d.day}"
+    }.getOrDefault(isoDate)
 
     @OptIn(ExperimentalTime::class)
     fun computeLogicalDate(

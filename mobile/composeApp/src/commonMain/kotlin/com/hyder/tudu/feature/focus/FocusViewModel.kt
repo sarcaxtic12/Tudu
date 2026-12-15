@@ -39,10 +39,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.datetime.TimeZone
-import kotlinx.datetime.toLocalDateTime
-import kotlin.time.ExperimentalTime
-import kotlin.time.Instant
 
 data class UndoDecisionState(
     val label: String,
@@ -829,10 +825,6 @@ class FocusViewModel(
     private fun currentTodayLogicalDate(): String =
         Temporal.computeLogicalDate(clockUtcMs(), tzIanaProvider(), cutoffHour)
 
-    @OptIn(ExperimentalTime::class)
-    private fun currentMinuteOfDay(): Int {
-        val tz = runCatching { TimeZone.of(tzIanaProvider()) }.getOrDefault(TimeZone.of(Temporal.DEFAULT_TZ_IANA))
-        val local = Instant.fromEpochMilliseconds(clockUtcMs()).toLocalDateTime(tz)
-        return local.hour * 60 + local.minute
-    }
+    private fun currentMinuteOfDay(): Int =
+        Temporal.localMinuteOfDay(clockUtcMs(), tzIanaProvider())
 }

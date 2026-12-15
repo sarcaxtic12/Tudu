@@ -119,8 +119,9 @@ class AndroidPreferencesStore(
         prefs.edit().apply {
             putString(KEY_POLARITY, snapshot.themePolarityWire)
             putBoolean(KEY_HIGH_CONTRAST, snapshot.highContrast)
-            if (snapshot.reducedMotionOverride != null) {
-                putBoolean(KEY_REDUCED_MOTION, snapshot.reducedMotionOverride)
+            val reducedMotionOverride = snapshot.reducedMotionOverride
+            if (reducedMotionOverride != null) {
+                putBoolean(KEY_REDUCED_MOTION, reducedMotionOverride)
             } else {
                 remove(KEY_REDUCED_MOTION)
             }
@@ -253,7 +254,7 @@ class AndroidSyncTrigger(
             val summary = orchestrator.syncNow(todayLogicalDate = today, nowUtc = nowUtc)
             Result.success(
                 "Synced · pushed ${summary.pushedCount}, pulled ${summary.pulledCount}" +
-                    if (summary.bootstrapped) " (bootstrapped)" else "",
+                    if (summary.didBootstrap) " (bootstrapped)" else "",
             )
         } catch (e: Exception) {
             Result.failure(e)

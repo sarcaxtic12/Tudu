@@ -50,6 +50,10 @@ class TuduSyncApiClient(
     private val tokenStore: SecureTokenStore,
     engine: HttpClientEngine? = null,
 ) {
+    constructor(
+        endpointProvider: ServerEndpointProvider,
+        tokenStore: SecureTokenStore,
+    ) : this(endpointProvider, tokenStore, null)
     private val jsonFormat = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true

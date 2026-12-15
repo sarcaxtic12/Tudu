@@ -16,7 +16,6 @@ import com.hyder.tudu.shared.BlockEndAction
 import com.hyder.tudu.shared.BlockStatus
 import com.hyder.tudu.shared.BreakOverride
 import com.hyder.tudu.shared.EarlyCompletionResolution
-import com.hyder.tudu.shared.ExtendScheduleMode
 import com.hyder.tudu.shared.LateStartDefaultAction
 import com.hyder.tudu.shared.LateStartResolution
 import com.hyder.tudu.shared.LiveTimerAction
@@ -35,13 +34,15 @@ import com.hyder.tudu.shared.TaskReminderAction
 import com.hyder.tudu.shared.TaskReminderBridge
 import com.hyder.tudu.shared.TaskSubtask
 import com.hyder.tudu.shared.Temporal
-import com.hyder.tudu.shared.UuidV7
 import com.hyder.tudu.shared.sync.MutableServerEndpointProvider
-import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.test.advanceUntilIdle
-import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.runBlocking
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -103,7 +104,6 @@ private class FakeCredentialStore : SecureTokenStore, MutableServerEndpointProvi
     override fun setBaseUrl(url: String) { this.url = url }
 }
 
-@OptIn(ExperimentalCoroutinesApi::class)
 class Phase3TasksAndFocusViewModelTest {
 
     private fun openTempDatabase(): Pair<TuduDatabase, File> {
@@ -116,9 +116,23 @@ class Phase3TasksAndFocusViewModelTest {
         return db to dir
     }
 
+    private suspend fun awaitCondition(
+        timeoutMs: Long = 3_000L,
+        description: String = "condition",
+        predicate: suspend () -> Boolean,
+    ) {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            if (predicate()) return
+            delay(20L)
+        }
+        assertTrue(predicate(), "Timed out waiting for: $description")
+    }
+
     @Test
-    fun taskMutationsPreserveImmutableFieldsAutoPinAndRollOverMidnightArchive() = runTest {
+    fun taskMutationsPreserveImmutableFieldsAutoPinAndRollOverMidnightArchive() = runBlocking {
         val (db, dir) = openTempDatabase()
+        val vmScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {
             val localStore = RoomSyncLocalStore(db, defaultClientId = "jvm-test")
             val reminders = FakeTaskReminderBridge()
@@ -131,12 +145,11 @@ class Phase3TasksAndFocusViewModelTest {
                 repository = taskRepo,
                 preferencesStore = prefs,
                 reminderBridge = reminders,
-                scope = backgroundScope,
+                scope = vmScope,
                 clockUtcMs = { nowUtc },
                 tzIanaProvider = { Temporal.DEFAULT_TZ_IANA },
                 initialCutoffHour = 4,
             )
-            advanceUntilIdle()
 
             // 1. Create a High-priority task with subtasks, tags, and OS reminder -> auto-pins
             vm.openNewTaskComposer()
@@ -156,9 +169,8 @@ class Phase3TasksAndFocusViewModelTest {
                 )
             }
             vm.saveComposerDraft()
-            advanceUntilIdle()
+            awaitCondition(description = "pinned task appears") { vm.uiState.value.pinnedTasks.size == 1 }
 
-            assertEquals(1, vm.uiState.value.pinnedTasks.size)
             val created = vm.uiState.value.pinnedTasks.first()
             assertEquals("2026-12-14", created.initialDueLocalDate)
             assertEquals(0, created.rescheduleCount)
@@ -167,7 +179,9 @@ class Phase3TasksAndFocusViewModelTest {
 
             // 2. Reschedule due date -> initial_due_local_date stays immutable, reschedule_count increments
             vm.rescheduleTask(created.id, "2026-12-15")
-            advanceUntilIdle()
+            awaitCondition(description = "reschedule persisted") {
+                taskRepo.getById(created.id)?.rescheduleCount == 1
+            }
             val rescheduled = taskRepo.getById(created.id)!!
             assertEquals("2026-12-14", rescheduled.initialDueLocalDate)
             assertEquals("2026-12-15", rescheduled.dueLocalDate)
@@ -175,55 +189,59 @@ class Phase3TasksAndFocusViewModelTest {
 
             // 3. Toggle subtask
             vm.toggleSubtask(created.id, "sub-1")
-            advanceUntilIdle()
-            assertTrue(taskRepo.getById(created.id)!!.subtasks.first { it.id == "sub-1" }.completed)
+            awaitCondition(description = "subtask toggled") {
+                taskRepo.getById(created.id)?.subtasks?.first { it.id == "sub-1" }?.completed == true
+            }
 
             // 4. Complete task today -> stays visible crossed-out in Today until 04:00 cutoff
             vm.toggleTaskCompleted(created.id)
-            advanceUntilIdle()
-            assertTrue(vm.uiState.value.pinnedTasks.isEmpty())
-            assertEquals(1, vm.uiState.value.todayTasks.count { it.id == created.id && it.isCompleted })
+            awaitCondition(description = "completed task moves to today completed") {
+                vm.uiState.value.pinnedTasks.isEmpty() &&
+                    vm.uiState.value.todayTasks.any { it.id == created.id && it.isCompleted }
+            }
             assertEquals(0, vm.uiState.value.archivedTasksLocal.size)
             assertTrue(reminders.cancelled.contains(created.id))
 
             // 5. Advance clock to 2026-12-15 03:30 EST (still logical date 2026-12-14 before 04:00 cutoff)
             nowUtc += (12L * 3600L + 1800L) * 1000L
             vm.refreshLogicalDay()
-            advanceUntilIdle()
+            delay(100L)
             assertEquals("2026-12-14", vm.uiState.value.todayLogicalDate)
             assertEquals(0, vm.uiState.value.archivedTasksLocal.size)
 
             // 6. Advance clock past 04:00 cutoff (2026-12-15 04:15 EST) -> auto-archives!
             nowUtc += 45L * 60L * 1000L
             vm.refreshLogicalDay()
-            advanceUntilIdle()
-            assertEquals("2026-12-15", vm.uiState.value.todayLogicalDate)
-            assertEquals(1, vm.uiState.value.archivedTasksLocal.size)
+            awaitCondition(description = "midnight archive transition") {
+                vm.uiState.value.todayLogicalDate == "2026-12-15" &&
+                    vm.uiState.value.archivedTasksLocal.size == 1
+            }
             assertEquals(TaskLifecycleEngine.STATUS_ARCHIVED, taskRepo.getById(created.id)!!.status)
         } finally {
+            vmScope.cancel()
             db.close()
             dir.deleteRecursively()
         }
     }
 
     @Test
-    fun recurringTaskRollsOverOverdueWhenMissedAndSpawnsNextOnCompletion() = runTest {
+    fun recurringTaskRollsOverOverdueWhenMissedAndSpawnsNextOnCompletion() = runBlocking {
         val (db, dir) = openTempDatabase()
+        val vmScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {
             val localStore = RoomSyncLocalStore(db, defaultClientId = "jvm-test")
             val reminders = FakeTaskReminderBridge()
             val taskRepo = TaskRepository(db, localStore, reminderBridge = reminders)
 
             // Logical date 2026-12-14
-            var nowUtc = 1797278400000L
+            val nowUtc = 1797278400000L
             val vm = TasksViewModel(
                 repository = taskRepo,
                 reminderBridge = reminders,
-                scope = backgroundScope,
+                scope = vmScope,
                 clockUtcMs = { nowUtc },
                 tzIanaProvider = { Temporal.DEFAULT_TZ_IANA },
             )
-            advanceUntilIdle()
 
             // Create daily recurring task due 2026-12-13 (missed yesterday!)
             vm.updateComposerDraft {
@@ -236,7 +254,9 @@ class Phase3TasksAndFocusViewModelTest {
                 )
             }
             vm.saveComposerDraft()
-            advanceUntilIdle()
+            awaitCondition(description = "overdue recurring task visible in Today") {
+                vm.uiState.value.todayTasks.isNotEmpty()
+            }
 
             // Missed recurring task stays open in Today marked Overdue and preserves recurrence rule
             val overdueItem = vm.uiState.value.todayTasks.first()
@@ -244,22 +264,25 @@ class Phase3TasksAndFocusViewModelTest {
             assertEquals(RecurrenceFrequency.DAILY, overdueItem.recurrence?.frequency)
 
             // Completing via OS reminder action marks it done AND spawns next day's instance (2026-12-15)
-            reminders.actionFlow.tryEmit(TaskReminderAction.MarkDone(overdueItem.id))
-            advanceUntilIdle()
+            reminders.actionFlow.emit(TaskReminderAction.MarkDone(overdueItem.id))
+            awaitCondition(description = "next recurring task spawned in upcoming") {
+                vm.uiState.value.upcomingTasks.any { it.title == "Daily Mobility" }
+            }
 
-            val nextRecurring = vm.uiState.value.upcomingTasks.firstOrNull { it.title == "Daily Mobility" }
-            assertNotNull(nextRecurring)
+            val nextRecurring = vm.uiState.value.upcomingTasks.first { it.title == "Daily Mobility" }
             assertEquals("2026-12-15", nextRecurring.dueLocalDate)
             assertEquals(RecurrenceFrequency.DAILY, nextRecurring.recurrence?.frequency)
         } finally {
+            vmScope.cancel()
             db.close()
             dir.deleteRecursively()
         }
     }
 
     @Test
-    fun focusViewModelLinksTab1FirstStartedOvertimeLiveUpdatesPersistenceAndUndo() = runTest {
+    fun focusViewModelLinksTab1FirstStartedOvertimeLiveUpdatesPersistenceAndUndo() = runBlocking {
         val (db, dir) = openTempDatabase()
+        val vmScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {
             val localStore = RoomSyncLocalStore(db, defaultClientId = "jvm-test")
             val taskRepo = TaskRepository(db, localStore)
@@ -271,7 +294,7 @@ class Phase3TasksAndFocusViewModelTest {
             val tasksVm = TasksViewModel(
                 repository = taskRepo,
                 preferencesStore = prefs,
-                scope = backgroundScope,
+                scope = vmScope,
                 clockUtcMs = { nowUtc },
             )
             val focusVm = FocusViewModel(
@@ -279,11 +302,10 @@ class Phase3TasksAndFocusViewModelTest {
                 taskRepository = taskRepo,
                 liveTimerBridge = timerBridge,
                 preferencesStore = prefs,
-                scope = backgroundScope,
+                scope = vmScope,
                 clockUtcMs = { nowUtc },
                 enableRealtimeTicker = false,
             )
-            advanceUntilIdle()
 
             // Create two tasks in Tab 1
             val taskA = taskRepo.saveTask(
@@ -298,15 +320,15 @@ class Phase3TasksAndFocusViewModelTest {
                 tzIana = Temporal.DEFAULT_TZ_IANA,
                 cutoffHour = 4,
             )
-            advanceUntilIdle()
 
             // Queue taskB then one-tap Start Focus on taskA
             focusVm.queueTask(taskB)
             focusVm.startFocusOnTask(taskA)
-            advanceUntilIdle()
 
             // Verify first_started_at_utc recorded on taskA
-            assertNotNull(taskRepo.getById(taskA.id)!!.firstStartedAtUtc)
+            awaitCondition(description = "first_started_at_utc recorded") {
+                taskRepo.getById(taskA.id)?.firstStartedAtUtc != null
+            }
             assertNotNull(focusVm.uiState.value.activeTimerMiniBar)
             assertEquals("Write Essay", focusVm.uiState.value.activeTimerMiniBar!!.blockTitle)
 
@@ -334,9 +356,10 @@ class Phase3TasksAndFocusViewModelTest {
             assertEquals("+01:05", focusVm.uiState.value.activeTimerMiniBar!!.formattedTime)
 
             // Lock-screen action +5m extends active block cleanly
-            timerBridge.actionFlow.tryEmit(LiveTimerAction.EXTEND_5M)
-            advanceUntilIdle()
-            assertEquals(BlockStatus.ACTIVE, focusVm.uiState.value.activeBlock!!.status)
+            timerBridge.actionFlow.emit(LiveTimerAction.EXTEND_5M)
+            awaitCondition(description = "lock-screen +5m action processed") {
+                focusVm.uiState.value.activeBlock?.status == BlockStatus.ACTIVE
+            }
             assertFalse(focusVm.uiState.value.showBlockEndSheet)
             assertNotNull(focusVm.uiState.value.undoDecision)
 
@@ -347,29 +370,32 @@ class Phase3TasksAndFocusViewModelTest {
 
             // Complete & advance to break -> persists FocusSegment + FocusPause + offers marking taskA done in Tab 1
             focusVm.applyBlockEndAction(BlockEndAction.CompleteAndAdvance(skipNextBreak = false))
-            advanceUntilIdle()
+            awaitCondition(description = "segment and pause persisted to Room") {
+                db.focusDao().countSegments() == 1 && db.focusDao().countPauses() == 1
+            }
 
-            assertEquals(1, db.focusDao().countSegments())
-            assertEquals(1, db.focusDao().countPauses())
             assertEquals(1865L, taskRepo.getById(taskA.id)!!.actualFocusSec)
             assertTrue(taskRepo.getById(taskA.id)!!.hasFocusSessions)
             assertEquals(taskA.id, focusVm.uiState.value.linkedTaskCompletionOffer?.taskId)
 
             // Confirming completion marks taskA completed in Tab 1!
             focusVm.confirmCompleteLinkedTask { id -> tasksVm.completeTaskFromExternal(id) }
-            advanceUntilIdle()
-            assertEquals(TaskLifecycleEngine.STATUS_COMPLETED, taskRepo.getById(taskA.id)!!.status)
-            assertTrue(focusVm.uiState.value.dailySummary.hasData)
+            awaitCondition(description = "linked task marked completed in Tab 1") {
+                taskRepo.getById(taskA.id)?.status == TaskLifecycleEngine.STATUS_COMPLETED &&
+                    focusVm.uiState.value.dailySummary.hasData
+            }
             assertEquals(1865L, focusVm.uiState.value.dailySummary.totalActiveFocusSec)
         } finally {
+            vmScope.cancel()
             db.close()
             dir.deleteRecursively()
         }
     }
 
     @Test
-    fun focusDynamicScheduleIntelligenceHandlesOverflowLateStartEarlyReclaimAndSettingsSync() = runTest {
+    fun focusDynamicScheduleIntelligenceHandlesOverflowLateStartEarlyReclaimAndSettingsSync() = runBlocking {
         val (db, dir) = openTempDatabase()
+        val vmScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {
             val localStore = RoomSyncLocalStore(db, defaultClientId = "jvm-test")
             val taskRepo = TaskRepository(db, localStore)
@@ -382,7 +408,7 @@ class Phase3TasksAndFocusViewModelTest {
                 focusRepository = focusRepo,
                 taskRepository = taskRepo,
                 preferencesStore = prefs,
-                scope = backgroundScope,
+                scope = vmScope,
                 clockUtcMs = { nowUtc },
                 enableRealtimeTicker = false,
             )
@@ -393,7 +419,7 @@ class Phase3TasksAndFocusViewModelTest {
                 permissionsBridge = null,
                 syncTrigger = null,
                 healthClientFactory = { null },
-                scope = backgroundScope,
+                scope = vmScope,
                 onPreferencesApplied = { snap ->
                     focusVm.applySettingsUpdate(
                         snap.logicalDayCutoffHour,
@@ -422,7 +448,6 @@ class Phase3TasksAndFocusViewModelTest {
             // Complete active block early -> opens EarlyCompletion prompt -> Bank Buffer
             focusVm.advanceTimerBy(300L)
             focusVm.completeActiveBlockEarly()
-            advanceUntilIdle()
             assertTrue(focusVm.uiState.value.session.activePrompt is SegmenterPrompt.EarlyCompletion)
             focusVm.resolveEarlyCompletion(EarlyCompletionResolution.BANK_BUFFER)
             assertTrue(focusVm.uiState.value.session.bankedBufferSec > 0L)
@@ -439,6 +464,7 @@ class Phase3TasksAndFocusViewModelTest {
             assertEquals("https://tudu.example.ts.net:10000", creds.getBaseUrl())
             assertTrue(settingsVm.uiState.value.hasStoredToken)
         } finally {
+            vmScope.cancel()
             db.close()
             dir.deleteRecursively()
         }
