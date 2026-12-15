@@ -32,7 +32,6 @@ import com.hyder.tudu.core.designsystem.TuduChip
 import com.hyder.tudu.core.designsystem.TuduChipStyle
 import com.hyder.tudu.core.designsystem.TuduSwitch
 import com.hyder.tudu.core.designsystem.TuduTextField
-import com.hyder.tudu.core.designsystem.tabular
 import com.hyder.tudu.data.CORE_SPEND_CATEGORIES
 
 /**

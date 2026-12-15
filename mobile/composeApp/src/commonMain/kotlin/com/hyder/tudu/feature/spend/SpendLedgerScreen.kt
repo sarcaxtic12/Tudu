@@ -79,7 +79,6 @@ fun SpendTopBar(
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val colors = AppTheme.colors
     TuduTopUtilityBar(
         title = "Spend",
         onSettingsClick = onOpenSettings,

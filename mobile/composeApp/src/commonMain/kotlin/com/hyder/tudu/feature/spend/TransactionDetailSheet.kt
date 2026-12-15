@@ -1,7 +1,6 @@
 package com.hyder.tudu.feature.spend
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -324,7 +323,7 @@ fun TransactionDetailSheet(
                             text = "+ Add Split",
                             style = TuduChipStyle.GLASS_PILL,
                             onClick = {
-                                val nextAmount = if (splitRows.isEmpty()) {
+                                if (splitRows.isEmpty()) {
                                     val firstHalf = totalTargetMinor / 2L
                                     val secondHalf = totalTargetMinor - firstHalf
                                     val k1 = nextSplitKey++
@@ -332,18 +331,17 @@ fun TransactionDetailSheet(
                                     splitRows.add(SplitDraftRow(k1, selectedCategory, formatMinorAsInputString(firstHalf)))
                                     val altCat = CORE_SPEND_CATEGORIES.firstOrNull { it != selectedCategory } ?: "Other"
                                     splitRows.add(SplitDraftRow(k2, altCat, formatMinorAsInputString(secondHalf)))
-                                    return@TuduChip
                                 } else {
-                                    remainingMinor.coerceAtLeast(0L)
+                                    val nextAmount = remainingMinor.coerceAtLeast(0L)
+                                    val key = nextSplitKey++
+                                    splitRows.add(
+                                        SplitDraftRow(
+                                            key = key,
+                                            category = "Other",
+                                            amountInput = if (nextAmount > 0L) formatMinorAsInputString(nextAmount) else "",
+                                        ),
+                                    )
                                 }
-                                val key = nextSplitKey++
-                                splitRows.add(
-                                    SplitDraftRow(
-                                        key = key,
-                                        category = "Other",
-                                        amountInput = if (nextAmount > 0L) formatMinorAsInputString(nextAmount) else "",
-                                    ),
-                                )
                             },
                         )
                     }
