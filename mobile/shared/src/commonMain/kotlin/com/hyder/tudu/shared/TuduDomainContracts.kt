@@ -1,5 +1,7 @@
 package com.hyder.tudu.shared
 
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlin.math.abs
 
 /**
@@ -97,9 +99,114 @@ interface AppHaptics {
     fun perform(cue: HapticCue)
 }
 
+enum class LiveTimerAction {
+    TAKE_BREAK,
+    EXTEND_5M,
+    KEEP_GOING,
+    TOGGLE_PAUSE,
+}
+
+data class LiveTimerSnapshot(
+    val blockTitle: String,
+    val totalSeconds: Long,
+    val elapsedSeconds: Long,
+    val remainingSeconds: Long,
+    val isOvertime: Boolean,
+    val overtimeSeconds: Long = 0L,
+    val isPaused: Boolean = false,
+    val isBreak: Boolean = false,
+    val nextBlockLabel: String? = null,
+)
+
 interface LiveTimerBridge {
     fun startOrUpdate(blockTitle: String, remainingSeconds: Long, isOvertime: Boolean)
+
+    fun startOrUpdate(snapshot: LiveTimerSnapshot) {
+        startOrUpdate(
+            blockTitle = snapshot.blockTitle,
+            remainingSeconds = if (snapshot.isOvertime) snapshot.overtimeSeconds else snapshot.remainingSeconds,
+            isOvertime = snapshot.isOvertime,
+        )
+    }
+
     fun stop()
+
+    val actions: Flow<LiveTimerAction>
+        get() = emptyFlow()
+}
+
+sealed class TaskReminderAction {
+    data class MarkDone(val taskId: String) : TaskReminderAction()
+    data class Snooze15m(val taskId: String) : TaskReminderAction()
+}
+
+interface TaskReminderBridge {
+    fun scheduleReminder(
+        taskId: String,
+        title: String,
+        triggerAtUtcMs: Long,
+        isHighPriority: Boolean,
+    )
+
+    fun cancelReminder(taskId: String)
+
+    fun canScheduleExactAlarms(): Boolean = true
+
+    val actions: Flow<TaskReminderAction>
+        get() = emptyFlow()
+}
+
+data class OsPermissionsStatus(
+    val notificationsGranted: Boolean = true,
+    val exactAlarmsGranted: Boolean = true,
+    val batteryOptimizationIgnored: Boolean = false,
+    val promotedLiveUpdatesAllowed: Boolean = true,
+    val notificationListenerEnabled: Boolean = false,
+)
+
+interface PlatformPermissionsBridge {
+    fun getStatus(): OsPermissionsStatus
+    fun requestOrOpenNotifications()
+    fun openExactAlarmSettings()
+    fun openBatteryOptimizationSettings()
+    fun openNotificationAccessSettings()
+}
+
+enum class LateStartDefaultAction(val wireValue: String, val label: String) {
+    ASK("ASK", "Always Ask"),
+    SHIFT_WINDOW("SHIFT_WINDOW", "Push End Time"),
+    TRIM_BREAKS("TRIM_BREAKS", "Cut Breaks"),
+    SCALE_BLOCKS("SCALE_BLOCKS", "Trim Tasks"),
+    ;
+
+    companion object {
+        fun fromWire(raw: String?): LateStartDefaultAction =
+            entries.firstOrNull { it.wireValue == raw } ?: ASK
+    }
+}
+
+data class UserPreferencesSnapshot(
+    val themePolarityWire: String = "DARK", // SYSTEM | LIGHT | DARK
+    val highContrast: Boolean = false,
+    val reducedMotionOverride: Boolean? = null,
+    val reducedTransparency: Boolean = false,
+    val logicalDayCutoffHour: Int = Temporal.DEFAULT_CUTOFF_HOUR,
+    val lateStartSilentThresholdMinutes: Int = 5,
+    val lateStartDefaultAction: LateStartDefaultAction = LateStartDefaultAction.ASK,
+    val defaultBreakMinutes: Int = 10,
+    val workWindowStartMinute: Int = 9 * 60,
+    val workWindowEndMinute: Int = 17 * 60 + 30,
+    val taskOrderIds: List<String> = emptyList(),
+)
+
+interface AppPreferencesStore {
+    fun load(): UserPreferencesSnapshot
+    fun save(snapshot: UserPreferencesSnapshot)
+}
+
+interface SyncTrigger {
+    fun requestImmediateSync()
+    suspend fun runSyncNow(): Result<String>
 }
 
 data class RawCapturedNotification(

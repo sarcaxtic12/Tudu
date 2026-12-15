@@ -1,11 +1,88 @@
 package com.hyder.tudu
 
 import android.app.Application
+import android.os.Build
+import com.hyder.tudu.app.AndroidKeystoreTokenStore
+import com.hyder.tudu.app.AndroidLiveTimerBridge
+import com.hyder.tudu.app.AndroidPermissionsBridge
+import com.hyder.tudu.app.AndroidPreferencesStore
+import com.hyder.tudu.app.AndroidSyncTrigger
+import com.hyder.tudu.app.TuduAppDependencies
+import com.hyder.tudu.data.FocusRepository
+import com.hyder.tudu.data.TaskRepository
+import com.hyder.tudu.data.local.AndroidDatabaseFactory
+import com.hyder.tudu.data.local.RoomSyncLocalStore
+import com.hyder.tudu.data.local.TuduDatabase
+import com.hyder.tudu.service.AndroidTaskReminderBridge
+import com.hyder.tudu.shared.sync.ArchiveDomain
+import com.hyder.tudu.shared.sync.ArchivePager
+import com.hyder.tudu.shared.sync.TuduSyncApiClient
 import com.hyder.tudu.sync.TuduWorkScheduler
+import java.util.TimeZone
 
 class TuduApplication : Application() {
+
+    lateinit var database: TuduDatabase
+        private set
+
+    lateinit var appDependencies: TuduAppDependencies
+        private set
+
     override fun onCreate() {
         super.onCreate()
         TuduWorkScheduler.scheduleBackgroundWork(this)
+
+        database = AndroidDatabaseFactory.create(this)
+        val clientId = "android-${Build.MODEL.lowercase().replace(Regex("[^a-z0-9]+"), "-")}"
+        val localStore = RoomSyncLocalStore(database, defaultClientId = clientId)
+        val tokenStore = AndroidKeystoreTokenStore(this)
+        val preferencesStore = AndroidPreferencesStore(this)
+        val liveTimerBridge = AndroidLiveTimerBridge(this)
+        val reminderBridge = AndroidTaskReminderBridge(this)
+        val permissionsBridge = AndroidPermissionsBridge(this)
+        val syncTrigger = AndroidSyncTrigger(this, localStore, tokenStore, preferencesStore)
+
+        val taskRepository = TaskRepository(
+            db = database,
+            localStore = localStore,
+            reminderBridge = reminderBridge,
+            syncTrigger = syncTrigger,
+        )
+        val focusRepository = FocusRepository(
+            db = database,
+            localStore = localStore,
+            syncTrigger = syncTrigger,
+        )
+
+        appDependencies = TuduAppDependencies(
+            taskRepository = taskRepository,
+            focusRepository = focusRepository,
+            liveTimerBridge = liveTimerBridge,
+            reminderBridge = reminderBridge,
+            tokenStore = tokenStore,
+            endpointProvider = tokenStore,
+            preferencesStore = preferencesStore,
+            permissionsBridge = permissionsBridge,
+            syncTrigger = syncTrigger,
+            taskArchivePagerFactory = {
+                if (tokenStore.getBaseUrl().isNullOrBlank() || tokenStore.getApiToken().isNullOrBlank()) {
+                    null
+                } else {
+                    ArchivePager(
+                        api = TuduSyncApiClient(endpointProvider = tokenStore, tokenStore = tokenStore),
+                        domain = ArchiveDomain.TASKS,
+                    )
+                }
+            },
+            healthClientFactory = {
+                if (tokenStore.getBaseUrl().isNullOrBlank()) {
+                    null
+                } else {
+                    TuduSyncApiClient(endpointProvider = tokenStore, tokenStore = tokenStore)
+                }
+            },
+            clockUtcMs = { System.currentTimeMillis() },
+            tzIanaProvider = { TimeZone.getDefault().id },
+        )
     }
 }

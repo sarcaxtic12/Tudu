@@ -21,6 +21,9 @@ interface TaskDao {
     @Query("SELECT * FROM tasks WHERE deleted_at_utc IS NULL ORDER BY priority ASC, created_logical_date DESC, id DESC")
     fun observeActiveTasks(): Flow<List<TaskEntity>>
 
+    @Query("SELECT * FROM tasks WHERE deleted_at_utc IS NULL ORDER BY priority ASC, created_logical_date DESC, id DESC")
+    suspend fun listAllNonDeleted(): List<TaskEntity>
+
     @Query("SELECT COUNT(*) FROM tasks")
     suspend fun countAll(): Int
 
@@ -44,6 +47,18 @@ interface FocusDao {
 
     @Query("SELECT * FROM focus_segments WHERE id = :id LIMIT 1")
     suspend fun getSegmentById(id: ByteArray): FocusSegmentEntity?
+
+    @Query("SELECT * FROM focus_segments WHERE deleted_at_utc IS NULL AND logical_date = :logicalDate ORDER BY started_at_utc ASC")
+    fun observeSegmentsForLogicalDate(logicalDate: String): Flow<List<FocusSegmentEntity>>
+
+    @Query("SELECT * FROM focus_segments WHERE deleted_at_utc IS NULL AND segment_kind = 'work' AND task_id IS NOT NULL")
+    fun observeAllWorkSegmentsWithTask(): Flow<List<FocusSegmentEntity>>
+
+    @Query("SELECT * FROM focus_segments WHERE deleted_at_utc IS NULL AND task_id = :taskId")
+    suspend fun getSegmentsForTask(taskId: ByteArray): List<FocusSegmentEntity>
+
+    @Query("SELECT * FROM focus_pauses WHERE deleted_at_utc IS NULL AND logical_date = :logicalDate ORDER BY paused_at_utc ASC")
+    suspend fun getPausesForLogicalDate(logicalDate: String): List<FocusPauseEntity>
 
     @Query("SELECT COUNT(*) FROM focus_segments")
     suspend fun countSegments(): Int

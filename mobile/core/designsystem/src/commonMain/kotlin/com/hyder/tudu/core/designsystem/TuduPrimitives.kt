@@ -23,6 +23,9 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -32,13 +35,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -152,6 +158,7 @@ fun TuduChip(
     modifier: Modifier = Modifier,
     style: TuduChipStyle = TuduChipStyle.NEUTRAL,
     dotColor: Color? = null,
+    leadingGlyph: TuduIconGlyph? = null,
     onClick: (() -> Unit)? = null,
 ) {
     val colors = AppTheme.colors
@@ -187,7 +194,9 @@ fun TuduChip(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        if (dotColor != null) {
+        if (leadingGlyph != null) {
+            TuduIcon(glyph = leadingGlyph, tint = fg, size = 13.dp)
+        } else if (dotColor != null) {
             Box(
                 modifier = Modifier
                     .size(6.dp)
@@ -338,12 +347,73 @@ fun TuduSwitch(
 }
 
 @Composable
+fun TuduTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    modifier: Modifier = Modifier,
+    singleLine: Boolean = true,
+    maxLines: Int = if (singleLine) 1 else 4,
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    keyboardActions: KeyboardActions = KeyboardActions.Default,
+    visualTransformation: VisualTransformation = VisualTransformation.None,
+    trailingContent: (@Composable RowScope.() -> Unit)? = null,
+) {
+    val colors = AppTheme.colors
+    var focused by remember { mutableStateOf(false) }
+    val borderColor = if (focused) colors.borderGlassRim else colors.borderHairline
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 46.dp)
+            .clip(AppTheme.shapes.subCard)
+            .background(colors.bgSurface2.copy(alpha = 0.80f), AppTheme.shapes.subCard)
+            .border(1.dp, borderColor, AppTheme.shapes.subCard)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Box(modifier = Modifier.weight(1f)) {
+            if (value.isEmpty()) {
+                BasicText(
+                    text = placeholder,
+                    style = AppTheme.typography.bodyMd.copy(color = colors.textMuted),
+                    maxLines = maxLines,
+                )
+            }
+            BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                singleLine = singleLine,
+                maxLines = maxLines,
+                textStyle = AppTheme.typography.bodyMd.copy(color = colors.textPrimary),
+                cursorBrush = SolidColor(colors.textPrimary),
+                keyboardOptions = keyboardOptions,
+                keyboardActions = keyboardActions,
+                visualTransformation = visualTransformation,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onFocusChanged { focused = it.isFocused },
+            )
+        }
+        if (trailingContent != null) {
+            trailingContent()
+        }
+    }
+}
+
+@Composable
 fun <T> TuduDropdownPill(
     label: String,
     options: List<T>,
     optionLabel: (T) -> String,
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
+    openUpward: Boolean = false,
+    fillWidth: Boolean = false,
+    popoverWidth: Dp = 224.dp,
+    footerContent: (@Composable ColumnScope.() -> Unit)? = null,
 ) {
     val colors = AppTheme.colors
     val motion = AppTheme.motion
@@ -358,6 +428,7 @@ fun <T> TuduDropdownPill(
     Box(modifier = modifier) {
         Row(
             modifier = Modifier
+                .then(if (fillWidth) Modifier.fillMaxWidth() else Modifier)
                 .defaultMinSize(minHeight = AppTheme.spacing.minTouchTarget)
                 .liquidGlassSurface(
                     shape = AppTheme.shapes.pill,
@@ -371,14 +442,15 @@ fun <T> TuduDropdownPill(
                     role = Role.DropdownList,
                     onClick = { expanded = !expanded },
                 )
-                .padding(horizontal = 14.dp, vertical = 10.dp),
+                .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.Center,
         ) {
             BasicText(
                 text = label,
                 style = AppTheme.typography.labelLg.copy(color = colors.textPrimary),
             )
+            Spacer(modifier = Modifier.width(6.dp))
             TuduIcon(
                 glyph = TuduIconGlyph.CHEVRON_DOWN,
                 tint = colors.textSecondary,
@@ -388,19 +460,21 @@ fun <T> TuduDropdownPill(
         }
 
         if (expanded) {
-            val offsetY = with(LocalDensity.current) { 52.dp.roundToPx() }
+            val offsetY = with(LocalDensity.current) {
+                if (openUpward) (-56).dp.roundToPx() else 52.dp.roundToPx()
+            }
             Popup(
-                alignment = Alignment.TopStart,
+                alignment = if (openUpward) Alignment.BottomStart else Alignment.TopStart,
                 offset = IntOffset(0, offsetY),
                 onDismissRequest = { expanded = false },
                 properties = PopupProperties(focusable = true),
             ) {
                 Column(
                     modifier = Modifier
-                        .width(216.dp)
+                        .width(popoverWidth)
                         .liquidGlassSurface(
                             shape = AppTheme.shapes.popover,
-                            baseColor = colors.bgSurface2.copy(alpha = 0.92f),
+                            baseColor = colors.bgSurface2.copy(alpha = 0.94f),
                             rimColor = colors.borderGlassRim,
                         )
                         .padding(6.dp),
@@ -430,6 +504,16 @@ fun <T> TuduDropdownPill(
                                 style = AppTheme.typography.bodyMd.copy(color = colors.textPrimary),
                             )
                         }
+                    }
+                    if (footerContent != null) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp, horizontal = 6.dp)
+                                .height(1.dp)
+                                .background(colors.borderHairline),
+                        )
+                        footerContent()
                     }
                 }
             }

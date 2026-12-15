@@ -1,19 +1,47 @@
 package com.hyder.tudu.app
 
 import androidx.compose.ui.window.ComposeUIViewController
+import com.hyder.tudu.data.FocusRepository
+import com.hyder.tudu.data.TaskRepository
+import com.hyder.tudu.data.local.IosDatabaseFactory
+import com.hyder.tudu.data.local.RoomSyncLocalStore
 import com.hyder.tudu.shared.AppHaptics
 import com.hyder.tudu.shared.HapticCue
 import com.hyder.tudu.shared.LiveTimerBridge
+import com.hyder.tudu.shared.OsPermissionsStatus
+import com.hyder.tudu.shared.PlatformPermissionsBridge
 import com.hyder.tudu.shared.SecureTokenStore
+import com.hyder.tudu.shared.SyncTrigger
+import com.hyder.tudu.shared.TaskReminderBridge
 import com.hyder.tudu.shared.TransactionIngestSource
-import com.hyder.tudu.shared.sync.ServerEndpointProvider
+import com.hyder.tudu.shared.sync.MutableServerEndpointProvider
+import platform.Foundation.NSDate
+import platform.Foundation.timeIntervalSince1970
 import platform.UIKit.UIViewController
 
 /**
  * Compilable iOS foundation stubs so future iOS builds require zero refactoring in commonMain.
  */
 fun MainViewController(): UIViewController = ComposeUIViewController {
-    TuduApp(haptics = IosPlatformHapticsStub())
+    val db = IosDatabaseFactory.create()
+    val localStore = RoomSyncLocalStore(db, defaultClientId = "ios-stub")
+    val tokenStore = IosSecureTokenStoreStub()
+    val reminderBridge = IosTaskReminderBridgeStub()
+    val syncTrigger = IosSyncTriggerStub()
+    val dependencies = TuduAppDependencies(
+        taskRepository = TaskRepository(db, localStore, reminderBridge, syncTrigger),
+        focusRepository = FocusRepository(db, localStore, syncTrigger),
+        haptics = IosPlatformHapticsStub(),
+        liveTimerBridge = IosLiveTimerBridgeStub(),
+        reminderBridge = reminderBridge,
+        tokenStore = tokenStore,
+        endpointProvider = tokenStore,
+        preferencesStore = InMemoryPreferencesStore(),
+        permissionsBridge = IosPlatformPermissionsBridgeStub(),
+        syncTrigger = syncTrigger,
+        clockUtcMs = { (NSDate().timeIntervalSince1970 * 1000.0).toLong() },
+    )
+    TuduApp(dependencies = dependencies)
 }
 
 class IosPlatformHapticsStub : AppHaptics {
@@ -25,13 +53,34 @@ class IosLiveTimerBridgeStub : LiveTimerBridge {
     override fun stop() = Unit
 }
 
+class IosTaskReminderBridgeStub : TaskReminderBridge {
+    override fun scheduleReminder(taskId: String, title: String, triggerAtUtcMs: Long, isHighPriority: Boolean) = Unit
+    override fun cancelReminder(taskId: String) = Unit
+}
+
+class IosPlatformPermissionsBridgeStub : PlatformPermissionsBridge {
+    override fun getStatus(): OsPermissionsStatus = OsPermissionsStatus()
+    override fun requestOrOpenNotifications() = Unit
+    override fun openExactAlarmSettings() = Unit
+    override fun openBatteryOptimizationSettings() = Unit
+    override fun openNotificationAccessSettings() = Unit
+}
+
+class IosSyncTriggerStub : SyncTrigger {
+    override fun requestImmediateSync() = Unit
+    override suspend fun runSyncNow(): Result<String> = Result.success("iOS sync stub")
+}
+
 class IosTransactionIngestSourceStub : TransactionIngestSource {
     override fun isCaptureEnabled(): Boolean = false
 }
 
-class IosSecureTokenStoreStub : SecureTokenStore, ServerEndpointProvider {
-    override fun getApiToken(): String? = null
-    override fun setApiToken(token: String) = Unit
-    override fun clearApiToken() = Unit
-    override fun getBaseUrl(): String? = null
+class IosSecureTokenStoreStub : SecureTokenStore, MutableServerEndpointProvider {
+    private var token: String? = null
+    private var baseUrl: String? = null
+    override fun getApiToken(): String? = token
+    override fun setApiToken(token: String) { this.token = token }
+    override fun clearApiToken() { this.token = null }
+    override fun getBaseUrl(): String? = baseUrl
+    override fun setBaseUrl(url: String) { this.baseUrl = url }
 }

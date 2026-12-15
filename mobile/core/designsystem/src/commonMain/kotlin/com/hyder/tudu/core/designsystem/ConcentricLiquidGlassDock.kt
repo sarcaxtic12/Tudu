@@ -142,6 +142,7 @@ fun ConcentricLiquidGlassDock(
     activeTimer: ActiveTimerMiniBarState? = null,
     onToggleTimerPause: (() -> Unit)? = null,
     onActiveTimerClick: (() -> Unit)? = null,
+    onActiveTimerPullUp: (() -> Unit)? = null,
     quickAddPlaceholder: String? = null,
     onQuickAddClick: (() -> Unit)? = null,
     expandedTrayContent: (@Composable ColumnScope.(DockDetent) -> Unit)? = null,
@@ -158,8 +159,8 @@ fun ConcentricLiquidGlassDock(
         label = "dockNavAlpha",
     )
 
-    val halfHeightDp = 240.dp
-    val fullHeightDp = 460.dp
+    val halfHeightDp = 280.dp
+    val fullHeightDp = 500.dp
     val halfHeightPx = with(density) { halfHeightDp.toPx() }
     val fullHeightPx = with(density) { fullHeightDp.toPx() }
 
@@ -294,12 +295,40 @@ fun ConcentricLiquidGlassDock(
             }
         }
 
-        // Stacked Tray 1: Persistent Active Focus Timer Mini-Bar (visible on Tab 1 / Tab 2 when running)
+        // Stacked Tray 1: Persistent Active Focus Timer Mini-Bar (visible across all tabs when running)
         if (activeTimer != null && detent == DockDetent.COLLAPSED) {
             ActiveTimerMiniBar(
                 state = activeTimer,
                 onClick = { onActiveTimerClick?.invoke() },
                 onTogglePause = { onToggleTimerPause?.invoke() },
+                modifier = if (expandedTrayContent != null) {
+                    Modifier.draggable(
+                        state = draggableState,
+                        orientation = Orientation.Vertical,
+                        onDragStopped = { velocityY ->
+                            overdragPx = 0f
+                            val current = trayHeightAnim.value
+                            val nextDetent = when {
+                                velocityY < -600f -> DockDetent.HALF
+                                current > halfHeightPx * 0.35f -> DockDetent.HALF
+                                else -> DockDetent.COLLAPSED
+                            }
+                            if (nextDetent == DockDetent.HALF) {
+                                onActiveTimerPullUp?.invoke()
+                            }
+                            onDetentChange(nextDetent)
+                            val snapTarget = if (nextDetent == DockDetent.HALF) halfHeightPx else 0f
+                            scope.launch {
+                                trayHeightAnim.animateTo(
+                                    snapTarget,
+                                    animationSpec = motion.resolve(motion.spatialDefault),
+                                )
+                            }
+                        },
+                    )
+                } else {
+                    Modifier
+                },
             )
         }
 
@@ -338,6 +367,7 @@ private fun ActiveTimerMiniBar(
     state: ActiveTimerMiniBarState,
     onClick: () -> Unit,
     onTogglePause: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val colors = AppTheme.colors
     val rowInteraction = remember { MutableInteractionSource() }
@@ -346,7 +376,7 @@ private fun ActiveTimerMiniBar(
     val clampedProgress = state.progressFraction.coerceIn(0f, 1f)
 
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = AppTheme.spacing.minTouchTarget)
             .clip(AppTheme.shapes.subCard)

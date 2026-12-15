@@ -5,7 +5,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import com.hyder.tudu.shared.SecureTokenStore
-import com.hyder.tudu.shared.sync.ServerEndpointProvider
+import com.hyder.tudu.shared.sync.MutableServerEndpointProvider
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -19,7 +19,7 @@ import javax.crypto.spec.GCMParameterSpec
  */
 class AndroidKeystoreTokenStore(
     context: Context,
-) : SecureTokenStore, ServerEndpointProvider {
+) : SecureTokenStore, MutableServerEndpointProvider {
 
     private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
@@ -44,7 +44,7 @@ class AndroidKeystoreTokenStore(
     override fun getBaseUrl(): String? =
         prefs.getString(KEY_BASE_URL, null)?.trim()?.takeIf { it.isNotEmpty() }
 
-    fun setBaseUrl(url: String) {
+    override fun setBaseUrl(url: String) {
         val clean = url.trim().trimEnd('/')
         if (clean.isEmpty()) {
             prefs.edit().remove(KEY_BASE_URL).apply()

@@ -47,7 +47,32 @@ data class TaskEntity(
     @ColumnInfo(name = "deleted_at_utc") val deletedAtUtc: Long? = null,
 ) {
     override fun equals(other: Any?): Boolean =
-        this === other || (other is TaskEntity && id.contentEquals(other.id) && version == other.version && serverSeq == other.serverSeq && syncState == other.syncState && status == other.status && title == other.title)
+        this === other || (
+            other is TaskEntity &&
+                id.contentEquals(other.id) &&
+                recurrenceRuleId == other.recurrenceRuleId &&
+                title == other.title &&
+                priority == other.priority &&
+                status == other.status &&
+                estimatedSec == other.estimatedSec &&
+                initialDueLocalDate == other.initialDueLocalDate &&
+                dueLocalDate == other.dueLocalDate &&
+                rescheduleCount == other.rescheduleCount &&
+                reminderAtUtc == other.reminderAtUtc &&
+                notes == other.notes &&
+                subtasksJson == other.subtasksJson &&
+                tagsJson == other.tagsJson &&
+                createdAtUtc == other.createdAtUtc &&
+                createdTzIana == other.createdTzIana &&
+                createdLogicalDate == other.createdLogicalDate &&
+                firstStartedAtUtc == other.firstStartedAtUtc &&
+                completedAtUtc == other.completedAtUtc &&
+                completedLogicalDate == other.completedLogicalDate &&
+                version == other.version &&
+                serverSeq == other.serverSeq &&
+                syncState == other.syncState &&
+                deletedAtUtc == other.deletedAtUtc
+            )
 
     override fun hashCode(): Int = id.contentHashCode() * 31 + version
 }
@@ -82,7 +107,26 @@ data class FocusSegmentEntity(
     @ColumnInfo(name = "deleted_at_utc") val deletedAtUtc: Long? = null,
 ) {
     override fun equals(other: Any?): Boolean =
-        this === other || (other is FocusSegmentEntity && id.contentEquals(other.id) && version == other.version && serverSeq == other.serverSeq)
+        this === other || (
+            other is FocusSegmentEntity &&
+                id.contentEquals(other.id) &&
+                ((taskId == null && other.taskId == null) || (taskId != null && other.taskId != null && taskId.contentEquals(other.taskId))) &&
+                segmentKind == other.segmentKind &&
+                plannedSec == other.plannedSec &&
+                actualActiveSec == other.actualActiveSec &&
+                overtimeSec == other.overtimeSec &&
+                pausedTotalSec == other.pausedTotalSec &&
+                pauseCount == other.pauseCount &&
+                terminationReason == other.terminationReason &&
+                startedAtUtc == other.startedAtUtc &&
+                endedAtUtc == other.endedAtUtc &&
+                tzIana == other.tzIana &&
+                logicalDate == other.logicalDate &&
+                version == other.version &&
+                serverSeq == other.serverSeq &&
+                syncState == other.syncState &&
+                deletedAtUtc == other.deletedAtUtc
+            )
 
     override fun hashCode(): Int = id.contentHashCode() * 31 + version
 }

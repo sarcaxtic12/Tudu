@@ -11,6 +11,7 @@ import com.hyder.tudu.shared.sync.SyncBootstrapResponseDto
 import com.hyder.tudu.shared.sync.SyncCursorState
 import com.hyder.tudu.shared.sync.SyncLocalStore
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -58,49 +59,188 @@ class RoomSyncLocalStore(
     }
 
     /**
-     * Atomically commits a local Task upsert AND appends its UUIDv7 mutation to sync_outbox.
+     * Atomically commits a local Task upsert/delete AND appends its UUIDv7 mutation to sync_outbox,
+     * preserving immutable `initial_due_local_date` and `first_started_at_utc` and incrementing
+     * `reschedule_count` when `due_local_date` changes on an existing task.
      */
     suspend fun commitTaskWithOutbox(
         task: TaskEntity,
         nowUtc: Long,
+        op: String = "upsert",
         mutationId: ByteArray = UuidV7.generateBytes(nowUtc),
-    ) {
-        val payload = JsonObject(
-            buildMap {
-                put("title", JsonPrimitive(task.title))
-                put("priority", JsonPrimitive(task.priority))
-                put("status", JsonPrimitive(task.status))
-                task.estimatedSec?.let { put("estimated_sec", JsonPrimitive(it)) }
-                task.initialDueLocalDate?.let { put("initial_due_local_date", JsonPrimitive(it)) }
-                task.dueLocalDate?.let { put("due_local_date", JsonPrimitive(it)) }
-                put("reschedule_count", JsonPrimitive(task.rescheduleCount))
-                task.notes?.let { put("notes", JsonPrimitive(it)) }
-                put("created_at_utc", JsonPrimitive(task.createdAtUtc))
-                put("created_tz_iana", JsonPrimitive(task.createdTzIana))
-                put("created_logical_date", JsonPrimitive(task.createdLogicalDate))
-                task.completedAtUtc?.let { put("completed_at_utc", JsonPrimitive(it)) }
-                task.completedLogicalDate?.let { put("completed_logical_date", JsonPrimitive(it)) }
-            },
-        )
-        db.useWriterConnection { transactor ->
+    ): TaskEntity {
+        return db.useWriterConnection { transactor ->
             transactor.immediateTransaction {
-                db.taskDao().upsert(task.copy(syncState = "pending"))
+                val existing = db.taskDao().getById(task.id)
+                val effectiveInitialDue = existing?.initialDueLocalDate
+                    ?: task.initialDueLocalDate
+                    ?: task.dueLocalDate
+                val effectiveFirstStarted = existing?.firstStartedAtUtc ?: task.firstStartedAtUtc
+                val autoRescheduled = existing != null &&
+                    existing.dueLocalDate != null &&
+                    task.dueLocalDate != null &&
+                    existing.dueLocalDate != task.dueLocalDate &&
+                    task.rescheduleCount == existing.rescheduleCount
+                val effectiveRescheduleCount = if (autoRescheduled) {
+                    existing.rescheduleCount + 1
+                } else {
+                    maxOf(existing?.rescheduleCount ?: 0, task.rescheduleCount)
+                }
+                val nextVersion = if (existing != null) existing.version + 1 else task.version.coerceAtLeast(1)
+
+                val persisted = task.copy(
+                    initialDueLocalDate = effectiveInitialDue,
+                    firstStartedAtUtc = effectiveFirstStarted,
+                    rescheduleCount = effectiveRescheduleCount,
+                    version = nextVersion,
+                    syncState = "pending",
+                )
+
+                val payload = buildTaskOutboxPayload(persisted)
+                db.taskDao().upsert(persisted)
                 db.syncOutboxDao().enqueue(
                     SyncOutboxEntity(
                         mutationId = mutationId,
                         entityType = "task",
-                        entityId = task.id,
-                        op = "upsert",
+                        entityId = persisted.id,
+                        op = op,
                         occurredAtUtc = nowUtc,
-                        logicalDate = task.createdLogicalDate,
+                        logicalDate = persisted.createdLogicalDate,
                         payloadJson = payload.toString(),
                         status = "pending",
                         createdAtUtc = nowUtc,
                     ),
                 )
+                persisted
             }
         }
     }
+
+    /**
+     * Atomically commits a completed/ended FocusSegment + its FocusPauses to Room + sync_outbox,
+     * and sets `tasks.first_started_at_utc` on the linked task if not yet recorded.
+     */
+    suspend fun commitFocusSegmentAndPausesWithOutbox(
+        segment: FocusSegmentEntity,
+        pauses: List<FocusPauseEntity>,
+        nowUtc: Long,
+        segmentMutationId: ByteArray = UuidV7.generateBytes(nowUtc),
+    ) {
+        val segPayload = JsonObject(
+            buildMap {
+                segment.taskId?.let { put("task_id", JsonPrimitive(UuidV7.formatBytes(it))) }
+                put("segment_kind", JsonPrimitive(segment.segmentKind))
+                put("planned_sec", JsonPrimitive(segment.plannedSec))
+                put("actual_active_sec", JsonPrimitive(segment.actualActiveSec))
+                put("overtime_sec", JsonPrimitive(segment.overtimeSec))
+                put("paused_total_sec", JsonPrimitive(segment.pausedTotalSec))
+                put("pause_count", JsonPrimitive(segment.pauseCount))
+                segment.terminationReason?.let { put("termination_reason", JsonPrimitive(it)) }
+                put("started_at_utc", JsonPrimitive(segment.startedAtUtc))
+                segment.endedAtUtc?.let { put("ended_at_utc", JsonPrimitive(it)) }
+                put("tz_iana", JsonPrimitive(segment.tzIana))
+                put("logical_date", JsonPrimitive(segment.logicalDate))
+                segment.deletedAtUtc?.let { put("deleted_at_utc", JsonPrimitive(it)) }
+            },
+        )
+
+        db.useWriterConnection { transactor ->
+            transactor.immediateTransaction {
+                val persistedSeg = segment.copy(syncState = "pending")
+                db.focusDao().upsertSegment(persistedSeg)
+                db.syncOutboxDao().enqueue(
+                    SyncOutboxEntity(
+                        mutationId = segmentMutationId,
+                        entityType = "focus_segment",
+                        entityId = persistedSeg.id,
+                        op = "upsert",
+                        occurredAtUtc = nowUtc,
+                        logicalDate = persistedSeg.logicalDate,
+                        payloadJson = segPayload.toString(),
+                        status = "pending",
+                        createdAtUtc = nowUtc,
+                    ),
+                )
+
+                for ((index, pause) in pauses.withIndex()) {
+                    val persistedPause = pause.copy(syncState = "pending")
+                    val pausePayload = JsonObject(
+                        buildMap {
+                            put("segment_id", JsonPrimitive(UuidV7.formatBytes(persistedPause.segmentId)))
+                            put("paused_at_utc", JsonPrimitive(persistedPause.pausedAtUtc))
+                            persistedPause.resumedAtUtc?.let { put("resumed_at_utc", JsonPrimitive(it)) }
+                            persistedPause.reasonTag?.let { put("reason_tag", JsonPrimitive(it)) }
+                            persistedPause.deletedAtUtc?.let { put("deleted_at_utc", JsonPrimitive(it)) }
+                        },
+                    )
+                    db.focusDao().upsertPause(persistedPause)
+                    db.syncOutboxDao().enqueue(
+                        SyncOutboxEntity(
+                            mutationId = UuidV7.generateBytes(nowUtc + index + 1L),
+                            entityType = "focus_pause",
+                            entityId = persistedPause.id,
+                            op = "upsert",
+                            occurredAtUtc = nowUtc,
+                            logicalDate = persistedPause.logicalDate,
+                            payloadJson = pausePayload.toString(),
+                            status = "pending",
+                            createdAtUtc = nowUtc,
+                        ),
+                    )
+                }
+
+                val linkedTaskId = persistedSeg.taskId
+                if (linkedTaskId != null) {
+                    val linkedTask = db.taskDao().getById(linkedTaskId)
+                    if (linkedTask != null && linkedTask.firstStartedAtUtc == null) {
+                        val updatedTask = linkedTask.copy(
+                            firstStartedAtUtc = persistedSeg.startedAtUtc,
+                            version = linkedTask.version + 1,
+                            syncState = "pending",
+                        )
+                        db.taskDao().upsert(updatedTask)
+                        db.syncOutboxDao().enqueue(
+                            SyncOutboxEntity(
+                                mutationId = UuidV7.generateBytes(nowUtc + pauses.size + 2L),
+                                entityType = "task",
+                                entityId = updatedTask.id,
+                                op = "upsert",
+                                occurredAtUtc = nowUtc,
+                                logicalDate = updatedTask.createdLogicalDate,
+                                payloadJson = buildTaskOutboxPayload(updatedTask).toString(),
+                                status = "pending",
+                                createdAtUtc = nowUtc,
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun buildTaskOutboxPayload(task: TaskEntity): JsonObject = JsonObject(
+        buildMap {
+            put("recurrence_rule_id", task.recurrenceRuleId?.let { JsonPrimitive(it) } ?: JsonNull)
+            put("title", JsonPrimitive(task.title))
+            put("priority", JsonPrimitive(task.priority))
+            put("status", JsonPrimitive(task.status))
+            put("estimated_sec", task.estimatedSec?.let { JsonPrimitive(it) } ?: JsonNull)
+            task.initialDueLocalDate?.let { put("initial_due_local_date", JsonPrimitive(it)) }
+            put("due_local_date", task.dueLocalDate?.let { JsonPrimitive(it) } ?: JsonNull)
+            put("reschedule_count", JsonPrimitive(task.rescheduleCount))
+            put("reminder_at_utc", task.reminderAtUtc?.let { JsonPrimitive(it) } ?: JsonNull)
+            put("notes", task.notes?.let { JsonPrimitive(it) } ?: JsonNull)
+            put("subtasks_json", task.subtasksJson?.let { JsonPrimitive(it) } ?: JsonNull)
+            put("tags_json", task.tagsJson?.let { JsonPrimitive(it) } ?: JsonNull)
+            put("created_at_utc", JsonPrimitive(task.createdAtUtc))
+            put("created_tz_iana", JsonPrimitive(task.createdTzIana))
+            put("created_logical_date", JsonPrimitive(task.createdLogicalDate))
+            task.firstStartedAtUtc?.let { put("first_started_at_utc", JsonPrimitive(it)) }
+            put("completed_at_utc", task.completedAtUtc?.let { JsonPrimitive(it) } ?: JsonNull)
+            put("completed_logical_date", task.completedLogicalDate?.let { JsonPrimitive(it) } ?: JsonNull)
+            put("deleted_at_utc", task.deletedAtUtc?.let { JsonPrimitive(it) } ?: JsonNull)
+        },
+    )
 
     /**
      * Atomically commits a local Transaction upsert AND appends its UUIDv7 mutation to sync_outbox.

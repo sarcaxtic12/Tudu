@@ -37,6 +37,10 @@ interface ServerEndpointProvider {
     fun getBaseUrl(): String?
 }
 
+interface MutableServerEndpointProvider : ServerEndpointProvider {
+    fun setBaseUrl(url: String)
+}
+
 /**
  * Ktor HTTP client targeting the configurable Tailscale Funnel :10000 Tudu API
  * with fail-closed Bearer token authentication from [SecureTokenStore].
