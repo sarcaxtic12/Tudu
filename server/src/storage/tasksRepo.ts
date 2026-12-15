@@ -103,7 +103,8 @@ export class TasksRepo {
       input.due_local_date ??
       null;
 
-    const nextDue = input.due_local_date ?? existing?.due_local_date ?? null;
+    const nextDue =
+      input.due_local_date !== undefined ? input.due_local_date : (existing?.due_local_date ?? null);
     let rescheduleCount = input.reschedule_count ?? existing?.reschedule_count ?? 0;
     if (
       existing &&
@@ -157,7 +158,9 @@ export class TasksRepo {
       )
       .run(
         input.id,
-        input.recurrence_rule_id ?? existing?.recurrence_rule_id ?? null,
+        input.recurrence_rule_id !== undefined
+          ? input.recurrence_rule_id
+          : (existing?.recurrence_rule_id ?? null),
         input.title,
         input.priority ?? existing?.priority ?? 3,
         input.status ?? existing?.status ?? 'open',

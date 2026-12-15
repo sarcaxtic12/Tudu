@@ -45,6 +45,20 @@ enum class TuduIconGlyph {
     ARROW_RIGHT,
     SHIELD,
     CLOCK,
+    INBOX,
+    WALLET,
+    SPLIT,
+    MERGE,
+    UNMERGE,
+    EXCLUDE,
+    UPLOAD,
+    WARNING,
+    TREND_UP,
+    TREND_DOWN,
+    INFO,
+    RECEIPT,
+    BANK,
+    SAVINGS,
 }
 
 /**
@@ -303,6 +317,194 @@ fun TuduIcon(
                 drawCircle(color = tint, radius = w * 0.36f, style = stroke)
                 drawLine(tint, Offset(w * 0.50f, h * 0.50f), Offset(w * 0.50f, h * 0.30f), strokeWidth = stroke.width, cap = StrokeCap.Round)
                 drawLine(tint, Offset(w * 0.50f, h * 0.50f), Offset(w * 0.66f, h * 0.58f), strokeWidth = stroke.width, cap = StrokeCap.Round)
+            }
+            TuduIconGlyph.INBOX -> {
+                val tray = Path().apply {
+                    moveTo(w * 0.16f, h * 0.56f)
+                    lineTo(w * 0.16f, h * 0.80f)
+                    lineTo(w * 0.84f, h * 0.80f)
+                    lineTo(w * 0.84f, h * 0.56f)
+                }
+                drawPath(tray, color = tint, style = stroke)
+                drawLine(tint, Offset(w * 0.50f, h * 0.16f), Offset(w * 0.50f, h * 0.60f), strokeWidth = stroke.width, cap = StrokeCap.Round)
+                val arrow = Path().apply {
+                    moveTo(w * 0.34f, h * 0.44f)
+                    lineTo(w * 0.50f, h * 0.60f)
+                    lineTo(w * 0.66f, h * 0.44f)
+                }
+                drawPath(arrow, color = tint, style = stroke)
+            }
+            TuduIconGlyph.WALLET -> {
+                drawRoundRect(
+                    color = tint,
+                    topLeft = Offset(w * 0.14f, h * 0.24f),
+                    size = Size(w * 0.72f, h * 0.54f),
+                    cornerRadius = CornerRadius(w * 0.11f, w * 0.11f),
+                    style = stroke,
+                )
+                drawRoundRect(
+                    color = tint,
+                    topLeft = Offset(w * 0.58f, h * 0.43f),
+                    size = Size(w * 0.28f, h * 0.18f),
+                    cornerRadius = CornerRadius(w * 0.06f, w * 0.06f),
+                    style = stroke,
+                )
+                drawCircle(color = tint, radius = w * 0.045f, center = Offset(w * 0.68f, h * 0.52f))
+            }
+            TuduIconGlyph.SPLIT -> {
+                val leftBranch = Path().apply {
+                    moveTo(w * 0.50f, h * 0.84f)
+                    lineTo(w * 0.50f, h * 0.52f)
+                    lineTo(w * 0.24f, h * 0.24f)
+                }
+                drawPath(leftBranch, color = tint, style = stroke)
+                drawLine(tint, Offset(w * 0.50f, h * 0.52f), Offset(w * 0.76f, h * 0.24f), strokeWidth = stroke.width, cap = StrokeCap.Round)
+                val leftHead = Path().apply {
+                    moveTo(w * 0.24f, h * 0.40f)
+                    lineTo(w * 0.24f, h * 0.24f)
+                    lineTo(w * 0.40f, h * 0.24f)
+                }
+                drawPath(leftHead, color = tint, style = stroke)
+                val rightHead = Path().apply {
+                    moveTo(w * 0.60f, h * 0.24f)
+                    lineTo(w * 0.76f, h * 0.24f)
+                    lineTo(w * 0.76f, h * 0.40f)
+                }
+                drawPath(rightHead, color = tint, style = stroke)
+            }
+            TuduIconGlyph.MERGE -> {
+                val leftIn = Path().apply {
+                    moveTo(w * 0.24f, h * 0.20f)
+                    lineTo(w * 0.50f, h * 0.48f)
+                    lineTo(w * 0.50f, h * 0.82f)
+                }
+                drawPath(leftIn, color = tint, style = stroke)
+                drawLine(tint, Offset(w * 0.76f, h * 0.20f), Offset(w * 0.50f, h * 0.48f), strokeWidth = stroke.width, cap = StrokeCap.Round)
+                val head = Path().apply {
+                    moveTo(w * 0.36f, h * 0.68f)
+                    lineTo(w * 0.50f, h * 0.82f)
+                    lineTo(w * 0.64f, h * 0.68f)
+                }
+                drawPath(head, color = tint, style = stroke)
+            }
+            TuduIconGlyph.UNMERGE -> {
+                drawLine(tint, Offset(w * 0.50f, h * 0.84f), Offset(w * 0.50f, h * 0.66f), strokeWidth = stroke.width, cap = StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.40f, h * 0.50f), Offset(w * 0.20f, h * 0.24f), strokeWidth = stroke.width, cap = StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.60f, h * 0.50f), Offset(w * 0.80f, h * 0.24f), strokeWidth = stroke.width, cap = StrokeCap.Round)
+                val leftHead = Path().apply {
+                    moveTo(w * 0.20f, h * 0.40f)
+                    lineTo(w * 0.20f, h * 0.24f)
+                    lineTo(w * 0.36f, h * 0.24f)
+                }
+                drawPath(leftHead, color = tint, style = stroke)
+                val rightHead = Path().apply {
+                    moveTo(w * 0.64f, h * 0.24f)
+                    lineTo(w * 0.80f, h * 0.24f)
+                    lineTo(w * 0.80f, h * 0.40f)
+                }
+                drawPath(rightHead, color = tint, style = stroke)
+            }
+            TuduIconGlyph.EXCLUDE -> {
+                drawCircle(color = tint, radius = w * 0.36f, style = stroke)
+                drawLine(tint, Offset(w * 0.25f, h * 0.25f), Offset(w * 0.75f, h * 0.75f), strokeWidth = stroke.width, cap = StrokeCap.Round)
+            }
+            TuduIconGlyph.UPLOAD -> {
+                val tray = Path().apply {
+                    moveTo(w * 0.16f, h * 0.56f)
+                    lineTo(w * 0.16f, h * 0.80f)
+                    lineTo(w * 0.84f, h * 0.80f)
+                    lineTo(w * 0.84f, h * 0.56f)
+                }
+                drawPath(tray, color = tint, style = stroke)
+                drawLine(tint, Offset(w * 0.50f, h * 0.62f), Offset(w * 0.50f, h * 0.18f), strokeWidth = stroke.width, cap = StrokeCap.Round)
+                val arrow = Path().apply {
+                    moveTo(w * 0.34f, h * 0.34f)
+                    lineTo(w * 0.50f, h * 0.18f)
+                    lineTo(w * 0.66f, h * 0.34f)
+                }
+                drawPath(arrow, color = tint, style = stroke)
+            }
+            TuduIconGlyph.WARNING -> {
+                val tri = Path().apply {
+                    moveTo(w * 0.50f, h * 0.16f)
+                    lineTo(w * 0.86f, h * 0.80f)
+                    lineTo(w * 0.14f, h * 0.80f)
+                    close()
+                }
+                drawPath(tri, color = tint, style = stroke)
+                drawLine(tint, Offset(w * 0.50f, h * 0.38f), Offset(w * 0.50f, h * 0.56f), strokeWidth = stroke.width, cap = StrokeCap.Round)
+                drawCircle(color = tint, radius = w * 0.05f, center = Offset(w * 0.50f, h * 0.68f))
+            }
+            TuduIconGlyph.TREND_UP -> {
+                drawLine(tint, Offset(w * 0.50f, h * 0.78f), Offset(w * 0.50f, h * 0.22f), strokeWidth = stroke.width, cap = StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.28f, h * 0.44f), Offset(w * 0.50f, h * 0.22f), strokeWidth = stroke.width, cap = StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.72f, h * 0.44f), Offset(w * 0.50f, h * 0.22f), strokeWidth = stroke.width, cap = StrokeCap.Round)
+            }
+            TuduIconGlyph.TREND_DOWN -> {
+                drawLine(tint, Offset(w * 0.50f, h * 0.22f), Offset(w * 0.50f, h * 0.78f), strokeWidth = stroke.width, cap = StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.28f, h * 0.56f), Offset(w * 0.50f, h * 0.78f), strokeWidth = stroke.width, cap = StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.72f, h * 0.56f), Offset(w * 0.50f, h * 0.78f), strokeWidth = stroke.width, cap = StrokeCap.Round)
+            }
+            TuduIconGlyph.INFO -> {
+                drawCircle(color = tint, radius = w * 0.36f, style = stroke)
+                drawCircle(color = tint, radius = w * 0.05f, center = Offset(w * 0.50f, h * 0.34f))
+                drawLine(tint, Offset(w * 0.50f, h * 0.48f), Offset(w * 0.50f, h * 0.68f), strokeWidth = stroke.width, cap = StrokeCap.Round)
+            }
+            TuduIconGlyph.RECEIPT -> {
+                val receipt = Path().apply {
+                    moveTo(w * 0.22f, h * 0.16f)
+                    lineTo(w * 0.78f, h * 0.16f)
+                    lineTo(w * 0.78f, h * 0.84f)
+                    lineTo(w * 0.64f, h * 0.74f)
+                    lineTo(w * 0.50f, h * 0.84f)
+                    lineTo(w * 0.36f, h * 0.74f)
+                    lineTo(w * 0.22f, h * 0.84f)
+                    close()
+                }
+                drawPath(receipt, color = tint, style = stroke)
+                drawLine(tint, Offset(w * 0.36f, h * 0.38f), Offset(w * 0.64f, h * 0.38f), strokeWidth = stroke.width, cap = StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.36f, h * 0.54f), Offset(w * 0.56f, h * 0.54f), strokeWidth = stroke.width, cap = StrokeCap.Round)
+            }
+            TuduIconGlyph.BANK -> {
+                val roof = Path().apply {
+                    moveTo(w * 0.14f, h * 0.34f)
+                    lineTo(w * 0.50f, h * 0.16f)
+                    lineTo(w * 0.86f, h * 0.34f)
+                    close()
+                }
+                drawPath(roof, color = tint, style = stroke)
+                drawLine(tint, Offset(w * 0.26f, h * 0.44f), Offset(w * 0.26f, h * 0.70f), strokeWidth = stroke.width, cap = StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.50f, h * 0.44f), Offset(w * 0.50f, h * 0.70f), strokeWidth = stroke.width, cap = StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.74f, h * 0.44f), Offset(w * 0.74f, h * 0.70f), strokeWidth = stroke.width, cap = StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.14f, h * 0.82f), Offset(w * 0.86f, h * 0.82f), strokeWidth = stroke.width, cap = StrokeCap.Round)
+            }
+            TuduIconGlyph.SAVINGS -> {
+                drawOval(
+                    color = tint,
+                    topLeft = Offset(w * 0.20f, h * 0.18f),
+                    size = Size(w * 0.60f, h * 0.22f),
+                    style = stroke,
+                )
+                drawArc(
+                    color = tint,
+                    startAngle = 0f,
+                    sweepAngle = 180f,
+                    useCenter = false,
+                    topLeft = Offset(w * 0.20f, h * 0.36f),
+                    size = Size(w * 0.60f, h * 0.22f),
+                    style = stroke,
+                )
+                drawArc(
+                    color = tint,
+                    startAngle = 0f,
+                    sweepAngle = 180f,
+                    useCenter = false,
+                    topLeft = Offset(w * 0.20f, h * 0.54f),
+                    size = Size(w * 0.60f, h * 0.22f),
+                    style = stroke,
+                )
+                drawLine(tint, Offset(w * 0.20f, h * 0.29f), Offset(w * 0.20f, h * 0.65f), strokeWidth = stroke.width, cap = StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.80f, h * 0.29f), Offset(w * 0.80f, h * 0.65f), strokeWidth = stroke.width, cap = StrokeCap.Round)
             }
         }
     }

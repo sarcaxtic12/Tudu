@@ -368,3 +368,28 @@ data class SyncStateEntity(
     @ColumnInfo(name = "last_bootstrap_at_utc") val lastBootstrapAtUtc: Long? = null,
     @ColumnInfo(name = "retention_floor_date") val retentionFloorDate: String? = null,
 )
+
+/** Local-only durable outbox for raw Android financial notifications (CIBC & Google Wallet). */
+@Entity(tableName = "raw_notification_outbox")
+data class RawNotificationOutboxEntity(
+    @PrimaryKey
+    @ColumnInfo(name = "payload_sha256")
+    val payloadSha256: String,
+    @ColumnInfo(name = "package_name")
+    val packageName: String,
+    @ColumnInfo(name = "channel_id")
+    val channelId: String? = null,
+    val title: String,
+    val body: String,
+    @ColumnInfo(name = "posted_at_utc")
+    val postedAtUtc: Long,
+    @ColumnInfo(name = "tz_iana")
+    val tzIana: String = "America/Toronto",
+    val status: String = "pending", // pending | sent | failed
+    @ColumnInfo(name = "attempt_count")
+    val attemptCount: Int = 0,
+    @ColumnInfo(name = "last_error")
+    val lastError: String? = null,
+    @ColumnInfo(name = "created_at_utc")
+    val createdAtUtc: Long,
+)

@@ -99,6 +99,51 @@ interface SpendDao {
     @Query("DELETE FROM transaction_splits WHERE transaction_id = :txId")
     suspend fun deleteSplitsForTransaction(txId: ByteArray)
 
+    @Query("SELECT * FROM transactions WHERE deleted_at_utc IS NULL ORDER BY logical_date DESC, occurred_at_utc DESC")
+    fun observeActiveTransactions(): Flow<List<TransactionEntity>>
+
+    @Query("SELECT * FROM transactions WHERE deleted_at_utc IS NULL AND status = 'PENDING_INBOX' ORDER BY occurred_at_utc DESC")
+    fun observePendingInboxTransactions(): Flow<List<TransactionEntity>>
+
+    @Query("SELECT * FROM transactions WHERE id = :id LIMIT 1")
+    suspend fun getTransactionById(id: ByteArray): TransactionEntity?
+
+    @Query("SELECT * FROM transactions WHERE deleted_at_utc IS NULL AND logical_date LIKE :monthPrefix || '%' ORDER BY logical_date DESC, occurred_at_utc DESC")
+    suspend fun listActiveTransactionsForMonth(monthPrefix: String): List<TransactionEntity>
+
+    @Query("SELECT * FROM transaction_splits WHERE transaction_id = :txId ORDER BY id ASC")
+    fun observeSplitsForTransaction(txId: ByteArray): Flow<List<TransactionSplitEntity>>
+
+    @Query("SELECT * FROM transaction_splits WHERE transaction_id = :txId ORDER BY id ASC")
+    suspend fun getSplitsForTransaction(txId: ByteArray): List<TransactionSplitEntity>
+
+    @Query("SELECT * FROM transaction_splits ORDER BY id ASC")
+    fun observeAllSplits(): Flow<List<TransactionSplitEntity>>
+
+    @Query("SELECT * FROM transaction_splits WHERE logical_date LIKE :monthPrefix || '%' ORDER BY id ASC")
+    suspend fun listSplitsForMonth(monthPrefix: String): List<TransactionSplitEntity>
+
+    @Query("SELECT * FROM envelopes WHERE deleted_at_utc IS NULL AND archived_at_utc IS NULL ORDER BY name ASC")
+    fun observeActiveEnvelopes(): Flow<List<EnvelopeEntity>>
+
+    @Query("SELECT * FROM envelopes WHERE deleted_at_utc IS NULL AND archived_at_utc IS NULL ORDER BY name ASC")
+    suspend fun listActiveEnvelopes(): List<EnvelopeEntity>
+
+    @Query("SELECT * FROM envelopes WHERE id = :id LIMIT 1")
+    suspend fun getEnvelopeById(id: ByteArray): EnvelopeEntity?
+
+    @Query("SELECT * FROM budget_allocations WHERE deleted_at_utc IS NULL AND month_key = :monthKey")
+    fun observeBudgetAllocationsForMonth(monthKey: String): Flow<List<BudgetAllocationEntity>>
+
+    @Query("SELECT * FROM budget_allocations WHERE deleted_at_utc IS NULL")
+    fun observeAllActiveBudgetAllocations(): Flow<List<BudgetAllocationEntity>>
+
+    @Query("SELECT * FROM budget_allocations WHERE id = :id LIMIT 1")
+    suspend fun getBudgetAllocationById(id: ByteArray): BudgetAllocationEntity?
+
+    @Query("SELECT * FROM budget_allocations WHERE deleted_at_utc IS NULL AND month_key = :monthKey")
+    suspend fun getBudgetAllocationsForMonth(monthKey: String): List<BudgetAllocationEntity>
+
     @Query("SELECT COUNT(*) FROM transactions")
     suspend fun countTransactions(): Int
 
@@ -124,16 +169,31 @@ interface SpendDao {
 @Dao
 interface PinnedSyncDao {
     @Upsert
+    suspend fun upsertMerchantRule(rule: UserMerchantRuleEntity)
+
+    @Upsert
     suspend fun upsertMerchantRules(rules: List<UserMerchantRuleEntity>)
+
+    @Query("SELECT * FROM user_merchant_rules ORDER BY updated_at_utc DESC")
+    fun observeMerchantRules(): Flow<List<UserMerchantRuleEntity>>
+
+    @Query("SELECT * FROM user_merchant_rules ORDER BY updated_at_utc DESC")
+    suspend fun listMerchantRules(): List<UserMerchantRuleEntity>
 
     @Upsert
     suspend fun upsertBalanceCheckpoints(checkpoints: List<BalanceCheckpointEntity>)
+
+    @Upsert
+    suspend fun upsertMonthlyMetricRollup(rollup: MonthlyMetricRollupEntity)
 
     @Upsert
     suspend fun upsertMonthlyMetricRollups(rollups: List<MonthlyMetricRollupEntity>)
 
     @Query("SELECT * FROM balance_checkpoints")
     suspend fun listBalanceCheckpoints(): List<BalanceCheckpointEntity>
+
+    @Query("SELECT * FROM monthly_metric_rollups ORDER BY month_key DESC, metric_key ASC")
+    fun observeMonthlyMetricRollups(): Flow<List<MonthlyMetricRollupEntity>>
 
     @Query("SELECT * FROM monthly_metric_rollups")
     suspend fun listMonthlyMetricRollups(): List<MonthlyMetricRollupEntity>
@@ -143,6 +203,34 @@ interface PinnedSyncDao {
 
     @Upsert
     suspend fun upsertSyncState(state: SyncStateEntity)
+}
+
+@Dao
+interface RawNotificationOutboxDao {
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIgnore(entity: RawNotificationOutboxEntity): Long
+
+    @Query(
+        "SELECT * FROM raw_notification_outbox WHERE status IN ('pending', 'failed') AND attempt_count < :maxAttempts ORDER BY posted_at_utc ASC LIMIT :limit",
+    )
+    suspend fun getPendingBatch(limit: Int = 50, maxAttempts: Int = 8): List<RawNotificationOutboxEntity>
+
+    @Query("SELECT * FROM raw_notification_outbox ORDER BY posted_at_utc DESC LIMIT :limit")
+    suspend fun listRecent(limit: Int = 100): List<RawNotificationOutboxEntity>
+
+    @Query("SELECT * FROM raw_notification_outbox ORDER BY posted_at_utc DESC LIMIT :limit")
+    fun observeRecent(limit: Int = 100): Flow<List<RawNotificationOutboxEntity>>
+
+    @Query("UPDATE raw_notification_outbox SET status = 'sent', last_error = NULL WHERE payload_sha256 = :sha256")
+    suspend fun markSent(sha256: String)
+
+    @Query(
+        "UPDATE raw_notification_outbox SET status = 'failed', attempt_count = attempt_count + 1, last_error = :error WHERE payload_sha256 = :sha256",
+    )
+    suspend fun markFailed(sha256: String, error: String)
+
+    @Query("DELETE FROM raw_notification_outbox WHERE status = 'sent' AND created_at_utc < :beforeUtc")
+    suspend fun pruneSentBefore(beforeUtc: Long): Int
 }
 
 @Dao

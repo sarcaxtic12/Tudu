@@ -13,8 +13,10 @@ import android.view.View
 import com.hyder.tudu.data.local.RoomSyncLocalStore
 import com.hyder.tudu.service.FocusTimerActionBus
 import com.hyder.tudu.service.FocusTimerForegroundService
+import com.hyder.tudu.service.TuduNotificationListenerService
 import com.hyder.tudu.shared.AppHaptics
 import com.hyder.tudu.shared.AppPreferencesStore
+import com.hyder.tudu.shared.CsvFilePickerBridge
 import com.hyder.tudu.shared.HapticCue
 import com.hyder.tudu.shared.LateStartDefaultAction
 import com.hyder.tudu.shared.LiveTimerAction
@@ -29,8 +31,15 @@ import com.hyder.tudu.shared.UserPreferencesSnapshot
 import com.hyder.tudu.shared.sync.SyncOrchestrator
 import com.hyder.tudu.shared.sync.TuduSyncApiClient
 import com.hyder.tudu.sync.TuduWorkScheduler
+import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.serializer
+import kotlinx.serialization.json.Json
+import java.lang.ref.WeakReference
 import java.util.TimeZone
+import kotlin.coroutines.resume
 
 /**
  * Android 17 (API 29-37) tactile haptics wired directly to View.performHapticFeedback.
@@ -82,8 +91,32 @@ class AndroidLiveTimerBridge(
     }
 }
 
-class AndroidTransactionIngestSource : TransactionIngestSource {
-    override fun isCaptureEnabled(): Boolean = false
+class AndroidTransactionIngestSource(
+    private val context: Context,
+    private val preferencesStore: AndroidPreferencesStore,
+) : TransactionIngestSource {
+    private val appContext = context.applicationContext
+
+    override fun isCaptureEnabled(): Boolean {
+        val enabledListeners = runCatching {
+            Settings.Secure.getString(appContext.contentResolver, "enabled_notification_listeners").orEmpty()
+        }.getOrDefault("")
+        return enabledListeners.contains(appContext.packageName)
+    }
+
+    override fun getRedactedCount(): Int = preferencesStore.load().redactedNotificationCount
+
+    override fun resetRedactedCount() {
+        preferencesStore.resetRedactedNotificationCount()
+    }
+
+    override fun triggerFlush() {
+        TuduWorkScheduler.enqueueNotificationFlush(appContext)
+    }
+
+    override fun requestListenerRebind() {
+        TuduNotificationListenerService.requestRebind(appContext)
+    }
 }
 
 class AndroidPreferencesStore(
@@ -100,6 +133,24 @@ class AndroidPreferencesStore(
         val orderRaw = prefs.getString(KEY_TASK_ORDER, null).orEmpty()
         val orderIds = if (orderRaw.isBlank()) emptyList() else orderRaw.split(",").filter { it.isNotBlank() }
 
+        val ignoreKeywordsRaw = prefs.getString(KEY_IGNORE_KEYWORDS, null)
+        val ignoreKeywords = if (ignoreKeywordsRaw.isNullOrBlank()) {
+            emptyList()
+        } else {
+            runCatching {
+                json.decodeFromString(stringListSerializer, ignoreKeywordsRaw)
+            }.getOrElse {
+                ignoreKeywordsRaw.split("\n").map { it.trim() }.filter { it.isNotEmpty() }
+            }
+        }
+
+        val lockedBudgetMonths = prefs.getStringSet(KEY_LOCKED_BUDGET_MONTHS, emptySet())
+            ?.toSet()
+            ?: emptySet()
+        val settledMonths = prefs.getStringSet(KEY_SETTLED_MONTHS, emptySet())
+            ?.toSet()
+            ?: emptySet()
+
         return UserPreferencesSnapshot(
             themePolarityWire = prefs.getString(KEY_POLARITY, "DARK") ?: "DARK",
             highContrast = prefs.getBoolean(KEY_HIGH_CONTRAST, false),
@@ -112,32 +163,71 @@ class AndroidPreferencesStore(
             workWindowStartMinute = prefs.getInt(KEY_WINDOW_START, 9 * 60),
             workWindowEndMinute = prefs.getInt(KEY_WINDOW_END, 17 * 60 + 30),
             taskOrderIds = orderIds,
+            defaultActiveDaysMask = prefs.getInt(KEY_DEFAULT_ACTIVE_DAYS_MASK, Temporal.ACTIVE_DAYS_MON_FRI),
+            defaultBudgetModeWire = prefs.getString(KEY_DEFAULT_BUDGET_MODE, "MONTHLY") ?: "MONTHLY",
+            largePurchaseThresholdMinor = prefs.getLong(KEY_LARGE_PURCHASE_THRESHOLD_MINOR, 15_000L),
+            ignoreKeywords = ignoreKeywords,
+            paymentInstrumentsJson = prefs.getString(KEY_PAYMENT_INSTRUMENTS_JSON, "[]") ?: "[]",
+            lockedBudgetMonths = lockedBudgetMonths,
+            bankedSavingsYtdMinor = prefs.getLong(KEY_BANKED_SAVINGS_YTD_MINOR, 0L),
+            settledMonths = settledMonths,
+            redactedNotificationCount = prefs.getInt(KEY_REDACTED_NOTIFICATION_COUNT, 0),
         )
     }
 
     override fun save(snapshot: UserPreferencesSnapshot) {
-        prefs.edit().apply {
-            putString(KEY_POLARITY, snapshot.themePolarityWire)
-            putBoolean(KEY_HIGH_CONTRAST, snapshot.highContrast)
-            val reducedMotionOverride = snapshot.reducedMotionOverride
-            if (reducedMotionOverride != null) {
-                putBoolean(KEY_REDUCED_MOTION, reducedMotionOverride)
-            } else {
-                remove(KEY_REDUCED_MOTION)
+        synchronized(prefsLock) {
+            prefs.edit().apply {
+                putString(KEY_POLARITY, snapshot.themePolarityWire)
+                putBoolean(KEY_HIGH_CONTRAST, snapshot.highContrast)
+                val reducedMotionOverride = snapshot.reducedMotionOverride
+                if (reducedMotionOverride != null) {
+                    putBoolean(KEY_REDUCED_MOTION, reducedMotionOverride)
+                } else {
+                    remove(KEY_REDUCED_MOTION)
+                }
+                putBoolean(KEY_REDUCED_TRANSPARENCY, snapshot.reducedTransparency)
+                putInt(KEY_CUTOFF_HOUR, snapshot.logicalDayCutoffHour)
+                putInt(KEY_LATE_START_THRESHOLD, snapshot.lateStartSilentThresholdMinutes)
+                putString(KEY_LATE_START_ACTION, snapshot.lateStartDefaultAction.wireValue)
+                putInt(KEY_DEFAULT_BREAK, snapshot.defaultBreakMinutes)
+                putInt(KEY_WINDOW_START, snapshot.workWindowStartMinute)
+                putInt(KEY_WINDOW_END, snapshot.workWindowEndMinute)
+                putString(KEY_TASK_ORDER, snapshot.taskOrderIds.joinToString(","))
+                putInt(KEY_DEFAULT_ACTIVE_DAYS_MASK, snapshot.defaultActiveDaysMask)
+                putString(KEY_DEFAULT_BUDGET_MODE, snapshot.defaultBudgetModeWire)
+                putLong(KEY_LARGE_PURCHASE_THRESHOLD_MINOR, snapshot.largePurchaseThresholdMinor)
+                putString(
+                    KEY_IGNORE_KEYWORDS,
+                    json.encodeToString(stringListSerializer, snapshot.ignoreKeywords),
+                )
+                putString(KEY_PAYMENT_INSTRUMENTS_JSON, snapshot.paymentInstrumentsJson)
+                putStringSet(KEY_LOCKED_BUDGET_MONTHS, snapshot.lockedBudgetMonths.toSet())
+                putLong(KEY_BANKED_SAVINGS_YTD_MINOR, snapshot.bankedSavingsYtdMinor)
+                putStringSet(KEY_SETTLED_MONTHS, snapshot.settledMonths.toSet())
+                putInt(KEY_REDACTED_NOTIFICATION_COUNT, snapshot.redactedNotificationCount)
+                apply()
             }
-            putBoolean(KEY_REDUCED_TRANSPARENCY, snapshot.reducedTransparency)
-            putInt(KEY_CUTOFF_HOUR, snapshot.logicalDayCutoffHour)
-            putInt(KEY_LATE_START_THRESHOLD, snapshot.lateStartSilentThresholdMinutes)
-            putString(KEY_LATE_START_ACTION, snapshot.lateStartDefaultAction.wireValue)
-            putInt(KEY_DEFAULT_BREAK, snapshot.defaultBreakMinutes)
-            putInt(KEY_WINDOW_START, snapshot.workWindowStartMinute)
-            putInt(KEY_WINDOW_END, snapshot.workWindowEndMinute)
-            putString(KEY_TASK_ORDER, snapshot.taskOrderIds.joinToString(","))
-            apply()
+        }
+    }
+
+    fun incrementRedactedNotificationCount(): Int = synchronized(prefsLock) {
+        val next = prefs.getInt(KEY_REDACTED_NOTIFICATION_COUNT, 0) + 1
+        prefs.edit().putInt(KEY_REDACTED_NOTIFICATION_COUNT, next).apply()
+        next
+    }
+
+    fun resetRedactedNotificationCount() {
+        synchronized(prefsLock) {
+            prefs.edit().putInt(KEY_REDACTED_NOTIFICATION_COUNT, 0).apply()
         }
     }
 
     private companion object {
+        val prefsLock = Any()
+        val json = Json { ignoreUnknownKeys = true }
+        val stringListSerializer = ListSerializer(String.serializer())
+
         const val PREFS_NAME = "tudu_app_prefs"
         const val KEY_POLARITY = "theme_polarity"
         const val KEY_HIGH_CONTRAST = "high_contrast"
@@ -150,6 +240,114 @@ class AndroidPreferencesStore(
         const val KEY_WINDOW_START = "work_window_start_min"
         const val KEY_WINDOW_END = "work_window_end_min"
         const val KEY_TASK_ORDER = "task_order_ids"
+        const val KEY_DEFAULT_ACTIVE_DAYS_MASK = "default_active_days_mask"
+        const val KEY_DEFAULT_BUDGET_MODE = "default_budget_mode_wire"
+        const val KEY_LARGE_PURCHASE_THRESHOLD_MINOR = "large_purchase_threshold_minor"
+        const val KEY_IGNORE_KEYWORDS = "ignore_keywords_json"
+        const val KEY_PAYMENT_INSTRUMENTS_JSON = "payment_instruments_json"
+        const val KEY_LOCKED_BUDGET_MONTHS = "locked_budget_months"
+        const val KEY_BANKED_SAVINGS_YTD_MINOR = "banked_savings_ytd_minor"
+        const val KEY_SETTLED_MONTHS = "settled_months"
+        const val KEY_REDACTED_NOTIFICATION_COUNT = "redacted_notification_count"
+    }
+}
+
+/**
+ * Activity-backed CSV picker bridge wired from MainActivity via ActivityResultContracts.OpenDocument.
+ * Holds a detachable callback (and optional weak owner reference) so Process/Application-scoped
+ * dependencies never leak destroyed Activities across configuration changes.
+ */
+class AndroidCsvFilePickerBridge : CsvFilePickerBridge {
+    private val lock = Any()
+    private var ownerRef: WeakReference<Any>? = null
+    private var launcher: ((onResult: (Result<String>?) -> Unit) -> Unit)? = null
+    private var pendingContinuation: CancellableContinuation<Result<String>?>? = null
+
+    fun attach(
+        owner: Any? = null,
+        launcher: (onResult: (Result<String>?) -> Unit) -> Unit,
+    ) {
+        synchronized(lock) {
+            this.ownerRef = owner?.let { WeakReference(it) }
+            this.launcher = launcher
+        }
+    }
+
+    fun detach(owner: Any? = null) {
+        val toCancel: CancellableContinuation<Result<String>?>?
+        synchronized(lock) {
+            val currentOwner = ownerRef?.get()
+            if (owner != null && currentOwner != null && currentOwner !== owner) {
+                return
+            }
+            ownerRef = null
+            launcher = null
+            toCancel = pendingContinuation
+            pendingContinuation = null
+        }
+        if (toCancel != null && toCancel.isActive) {
+            toCancel.resume(null)
+        }
+    }
+
+    override suspend fun pickCsvText(): Result<String>? {
+        val activeLauncher = synchronized(lock) {
+            val ownerStillAlive = ownerRef == null || ownerRef?.get() != null
+            if (!ownerStillAlive) {
+                ownerRef = null
+                launcher = null
+                null
+            } else {
+                launcher
+            }
+        } ?: return Result.failure(IllegalStateException("CSV picker is unavailable: no active Activity attached"))
+
+        return suspendCancellableCoroutine { cont ->
+            val previous = synchronized(lock) {
+                val prev = pendingContinuation
+                pendingContinuation = cont
+                prev
+            }
+            if (previous != null && previous.isActive) {
+                previous.resume(null)
+            }
+
+            cont.invokeOnCancellation {
+                synchronized(lock) {
+                    if (pendingContinuation === cont) {
+                        pendingContinuation = null
+                    }
+                }
+            }
+
+            val deliver: (Result<String>?) -> Unit = { result ->
+                val target = synchronized(lock) {
+                    if (pendingContinuation === cont) {
+                        pendingContinuation = null
+                        cont
+                    } else {
+                        null
+                    }
+                }
+                if (target != null && target.isActive) {
+                    target.resume(result)
+                }
+            }
+
+            try {
+                activeLauncher(deliver)
+            } catch (e: Exception) {
+                deliver(Result.failure(e))
+            }
+        }
+    }
+
+    companion object {
+        fun readCsvTextFromUri(context: Context, uri: Uri): Result<String> = runCatching {
+            val stream = context.applicationContext.contentResolver.openInputStream(uri)
+                ?: throw IllegalStateException("Unable to open selected CSV document")
+            stream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+        }
     }
 }
 
@@ -220,6 +418,16 @@ class AndroidPermissionsBridge(
 
     override fun openNotificationAccessSettings() {
         val intent = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { appContext.startActivity(intent) }
+    }
+
+    override fun openAppInfoSettings() {
+        val intent = Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.fromParts("package", appContext.packageName, null),
+        ).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         runCatching { appContext.startActivity(intent) }

@@ -33,6 +33,16 @@
                 android:value="User-initiated focus session timer with lock-screen progress updates and overtime stopwatch" />
         </service>
 
+        <service
+            android:name="com.hyder.tudu.service.TuduNotificationListenerService"
+            android:label="Tudu Spend Notification Capture"
+            android:exported="true"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
         <receiver
             android:name="com.hyder.tudu.service.FocusTimerActionReceiver"
             android:exported="false" />

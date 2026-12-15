@@ -1,6 +1,7 @@
 package com.hyder.tudu.shared.sync
 
 import com.hyder.tudu.shared.SecureTokenStore
+import com.hyder.tudu.shared.Temporal
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.engine.HttpClientEngine
@@ -9,12 +10,14 @@ import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.parameter
 import io.ktor.client.request.post
+import io.ktor.client.request.put
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
+import io.ktor.http.encodeURLPathPart
 import io.ktor.serialization.kotlinx.json.json
 import kotlinx.serialization.json.Json
 
@@ -137,6 +140,185 @@ class TuduSyncApiClient(
             if (cursorDate != null) parameter("cursor_date", cursorDate)
             if (cursorId != null) parameter("cursor_id", cursorId)
             parameter("limit", limit.coerceIn(1, 200))
+        }
+        checkStatus(response)
+        return response.body()
+    }
+
+    // --- Phase 4 Spend API Endpoints ---
+
+    suspend fun ingestNotification(
+        request: IngestNotificationRequestDto,
+    ): IngestNotificationResponseDto {
+        val base = requireBaseUrl()
+        val token = requireToken()
+        val response = client.post("$base/api/v1/notifications/ingest") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            contentType(ContentType.Application.Json)
+            setBody(request)
+        }
+        checkStatus(response)
+        return response.body()
+    }
+
+    suspend fun fetchRawNotificationLog(
+        limit: Int = 50,
+        beforePostedAtUtc: Long? = null,
+        filterStatus: String? = null,
+        source: String? = null,
+    ): RawNotificationLogResponseDto {
+        val base = requireBaseUrl()
+        val token = requireToken()
+        val response = client.get("$base/api/v1/notifications/raw-log") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            parameter("limit", limit.coerceIn(1, 200))
+            if (beforePostedAtUtc != null) parameter("before_posted_at_utc", beforePostedAtUtc)
+            if (!filterStatus.isNullOrBlank()) parameter("filter_status", filterStatus)
+            if (!source.isNullOrBlank()) parameter("source", source)
+        }
+        checkStatus(response)
+        return response.body()
+    }
+
+    suspend fun fetchInbox(): InboxResponseDto {
+        val base = requireBaseUrl()
+        val token = requireToken()
+        val response = client.get("$base/api/v1/inbox") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+        }
+        checkStatus(response)
+        return response.body()
+    }
+
+    suspend fun approveAllInbox(): ApproveAllInboxResponseDto {
+        val base = requireBaseUrl()
+        val token = requireToken()
+        val response = client.post("$base/api/v1/inbox/approve-all") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            contentType(ContentType.Application.Json)
+        }
+        checkStatus(response)
+        return response.body()
+    }
+
+    suspend fun approveInboxTransaction(
+        transactionId: String,
+        request: ApproveInboxTransactionRequestDto = ApproveInboxTransactionRequestDto(),
+    ): SingleTransactionResponseDto {
+        val base = requireBaseUrl()
+        val token = requireToken()
+        val encodedId = transactionId.encodeURLPathPart()
+        val response = client.post("$base/api/v1/inbox/$encodedId/approve") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            contentType(ContentType.Application.Json)
+            setBody(request)
+        }
+        checkStatus(response)
+        return response.body()
+    }
+
+    suspend fun dismissInboxTransaction(
+        transactionId: String,
+        reason: String? = null,
+    ): SingleTransactionResponseDto {
+        val base = requireBaseUrl()
+        val token = requireToken()
+        val encodedId = transactionId.encodeURLPathPart()
+        val response = client.post("$base/api/v1/inbox/$encodedId/dismiss") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            contentType(ContentType.Application.Json)
+            setBody(DismissInboxTransactionRequestDto(reason = reason))
+        }
+        checkStatus(response)
+        return response.body()
+    }
+
+    suspend fun unmergeInboxTransaction(
+        idOrPairId: String,
+    ): InboxPairResolutionResponseDto {
+        val base = requireBaseUrl()
+        val token = requireToken()
+        val encodedId = idOrPairId.encodeURLPathPart()
+        val response = client.post("$base/api/v1/inbox/$encodedId/unmerge") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            contentType(ContentType.Application.Json)
+        }
+        checkStatus(response)
+        return response.body()
+    }
+
+    suspend fun resolveInboxPair(
+        pairId: String,
+        pairAction: String, // "merge" | "keep_both" | "dismiss"
+    ): InboxPairResolutionResponseDto {
+        require(pairAction in setOf("merge", "keep_both", "dismiss")) {
+            "pairAction must be one of merge, keep_both, dismiss; got '$pairAction'"
+        }
+        val base = requireBaseUrl()
+        val token = requireToken()
+        val response = client.post("$base/api/v1/spend/inbox/approve") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            contentType(ContentType.Application.Json)
+            setBody(ResolveInboxPairRequestDto(pairId = pairId, pairAction = pairAction))
+        }
+        checkStatus(response)
+        return response.body()
+    }
+
+    suspend fun getTransactionSplits(
+        transactionId: String,
+    ): TransactionSplitsResponseDto {
+        val base = requireBaseUrl()
+        val token = requireToken()
+        val encodedId = transactionId.encodeURLPathPart()
+        val response = client.get("$base/api/v1/transactions/$encodedId/splits") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+        }
+        checkStatus(response)
+        return response.body()
+    }
+
+    suspend fun putTransactionSplits(
+        transactionId: String,
+        splits: List<SplitItemInputDto>,
+    ): TransactionSplitsResponseDto {
+        val base = requireBaseUrl()
+        val token = requireToken()
+        val encodedId = transactionId.encodeURLPathPart()
+        val response = client.put("$base/api/v1/transactions/$encodedId/splits") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            contentType(ContentType.Application.Json)
+            setBody(PutTransactionSplitsRequestDto(splits = splits))
+        }
+        checkStatus(response)
+        return response.body()
+    }
+
+    suspend fun importCibcCsv(
+        csv: String,
+        tzIana: String = Temporal.DEFAULT_TZ_IANA,
+    ): CibcCsvImportResponseDto {
+        val base = requireBaseUrl()
+        val token = requireToken()
+        val response = client.post("$base/api/v1/spend/import/cibc-csv") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            contentType(ContentType.Application.Json)
+            setBody(CibcCsvImportRequestDto(csv = csv, tzIana = tzIana))
+        }
+        checkStatus(response)
+        return response.body()
+    }
+
+    suspend fun fetchMonthlyStats(
+        month: String? = null,
+        includeExcluded: Boolean = false,
+    ): SpendStatsResponseDto {
+        val base = requireBaseUrl()
+        val token = requireToken()
+        val response = client.get("$base/api/v1/stats") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            if (!month.isNullOrBlank()) parameter("month", month)
+            parameter("include_excluded", includeExcluded.toString())
         }
         checkStatus(response)
         return response.body()

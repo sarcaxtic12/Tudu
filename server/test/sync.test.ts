@@ -23,7 +23,7 @@ function setup() {
   const focusRepo = new FocusRepo(database, tasksRepo);
   const spendRepo = new SpendRepo(database);
   const syncRepo = new SyncRepo(database, tasksRepo, focusRepo, spendRepo);
-  return { app, database, syncRepo, tasksRepo, spendRepo };
+  return { app, database, syncRepo, tasksRepo, focusRepo, spendRepo };
 }
 
 describe('Offline-first sync engine & keyset archive', () => {
@@ -324,6 +324,282 @@ describe('Offline-first sync engine & keyset archive', () => {
       expect(page2.body.items).toHaveLength(1);
       expect(page2.body.has_more).toBe(false);
       expect(page2.body.items[0].id).toBe(ids[0]);
+    } finally {
+      database.close();
+    }
+  });
+
+  it('clears task due_local_date and recurrence_rule_id on explicit null while preserving them when omitted', async () => {
+    const { app, database, tasksRepo } = setup();
+    try {
+      const taskId = generateUuidV7();
+      const recurrenceRuleId = generateUuidV7();
+      const createdAtUtc = Date.parse('2026-12-14T14:00:00Z');
+
+      // 1. Create task with due_local_date and recurrence_rule_id populated
+      const createRes = await request(app)
+        .post('/api/v1/sync/push')
+        .set('Authorization', `Bearer ${TEST_TOKEN}`)
+        .send({
+          client_id: 'pixel-9',
+          floor_date: '2026-09-15',
+          mutations: [
+            {
+              mutation_id: generateUuidV7(),
+              entity_type: 'task',
+              entity_id: taskId,
+              op: 'upsert',
+              occurred_at_utc: createdAtUtc,
+              logical_date: '2026-12-14',
+              payload: {
+                title: 'Weekly review',
+                priority: 2,
+                due_local_date: '2026-12-15',
+                initial_due_local_date: '2026-12-15',
+                recurrence_rule_id: recurrenceRuleId,
+                created_at_utc: createdAtUtc,
+                created_tz_iana: 'America/Toronto',
+                created_logical_date: '2026-12-14',
+              },
+            },
+          ],
+        });
+      expect(createRes.status).toBe(200);
+      const seqAfterCreate = createRes.body.server_head_seq as number;
+
+      // 2. Push update omitting due_local_date and recurrence_rule_id -> must preserve existing values
+      const omitRes = await request(app)
+        .post('/api/v1/sync/push')
+        .set('Authorization', `Bearer ${TEST_TOKEN}`)
+        .send({
+          client_id: 'pixel-9',
+          floor_date: '2026-09-15',
+          mutations: [
+            {
+              mutation_id: generateUuidV7(),
+              entity_type: 'task',
+              entity_id: taskId,
+              op: 'upsert',
+              occurred_at_utc: createdAtUtc + 1000,
+              logical_date: '2026-12-14',
+              payload: {
+                title: 'Weekly review (renamed)',
+                created_at_utc: createdAtUtc,
+                created_tz_iana: 'America/Toronto',
+                created_logical_date: '2026-12-14',
+              },
+            },
+          ],
+        });
+      expect(omitRes.status).toBe(200);
+      const seqAfterOmit = omitRes.body.server_head_seq as number;
+
+      const afterOmit = tasksRepo.getById(taskId);
+      expect(afterOmit?.title).toBe('Weekly review (renamed)');
+      expect(afterOmit?.due_local_date).toBe('2026-12-15');
+      expect(afterOmit?.recurrence_rule_id).toBe(recurrenceRuleId);
+      expect(afterOmit?.initial_due_local_date).toBe('2026-12-15');
+
+      // 3. Push update with explicit null for due_local_date and recurrence_rule_id -> must clear both
+      const clearRes = await request(app)
+        .post('/api/v1/sync/push')
+        .set('Authorization', `Bearer ${TEST_TOKEN}`)
+        .send({
+          client_id: 'pixel-9',
+          floor_date: '2026-09-15',
+          mutations: [
+            {
+              mutation_id: generateUuidV7(),
+              entity_type: 'task',
+              entity_id: taskId,
+              op: 'upsert',
+              occurred_at_utc: createdAtUtc + 2000,
+              logical_date: '2026-12-14',
+              payload: {
+                title: 'Weekly review (unscheduled)',
+                due_local_date: null,
+                recurrence_rule_id: null,
+                created_at_utc: createdAtUtc,
+                created_tz_iana: 'America/Toronto',
+                created_logical_date: '2026-12-14',
+              },
+            },
+          ],
+        });
+      expect(clearRes.status).toBe(200);
+
+      // Verify in SQLite
+      const afterClear = tasksRepo.getById(taskId);
+      expect(afterClear?.due_local_date).toBeNull();
+      expect(afterClear?.recurrence_rule_id).toBeNull();
+      expect(afterClear?.initial_due_local_date).toBe('2026-12-15');
+      expect(afterClear?.reschedule_count).toBe(0);
+
+      // Verify in /api/v1/sync/pull
+      const pullRes = await request(app)
+        .get(`/api/v1/sync/pull?cursor=${seqAfterOmit}&floor_date=2026-09-15`)
+        .set('Authorization', `Bearer ${TEST_TOKEN}`);
+      expect(pullRes.status).toBe(200);
+      expect(pullRes.body.changes).toHaveLength(1);
+      expect(pullRes.body.changes[0].payload.due_local_date).toBeNull();
+      expect(pullRes.body.changes[0].payload.recurrence_rule_id).toBeNull();
+
+      // Verify omitted update also preserved non-null values in changelog
+      const pullOmitRes = await request(app)
+        .get(`/api/v1/sync/pull?cursor=${seqAfterCreate}&floor_date=2026-09-15&limit=1`)
+        .set('Authorization', `Bearer ${TEST_TOKEN}`);
+      expect(pullOmitRes.status).toBe(200);
+      expect(pullOmitRes.body.changes[0].payload.due_local_date).toBe('2026-12-15');
+      expect(pullOmitRes.body.changes[0].payload.recurrence_rule_id).toBe(recurrenceRuleId);
+
+      // Verify in /api/v1/sync/bootstrap
+      const bootRes = await request(app)
+        .get('/api/v1/sync/bootstrap?client_id=pixel-9&floor_date=2026-09-15')
+        .set('Authorization', `Bearer ${TEST_TOKEN}`);
+      expect(bootRes.status).toBe(200);
+      const bootTask = bootRes.body.tasks.find((t: { id: string }) => t.id === taskId);
+      expect(bootTask).toBeDefined();
+      expect(bootTask.due_local_date).toBeNull();
+      expect(bootTask.recurrence_rule_id).toBeNull();
+    } finally {
+      database.close();
+    }
+  });
+
+  it('clears focus_segment task_id on explicit null while preserving it when omitted', async () => {
+    const { app, database, focusRepo } = setup();
+    try {
+      const taskId = generateUuidV7();
+      const segmentId = generateUuidV7();
+      const startedAtUtc = Date.parse('2026-12-14T15:00:00Z');
+
+      // 1. Create task and focus_segment linked via task_id
+      const createRes = await request(app)
+        .post('/api/v1/sync/push')
+        .set('Authorization', `Bearer ${TEST_TOKEN}`)
+        .send({
+          client_id: 'pixel-9',
+          floor_date: '2026-09-15',
+          mutations: [
+            {
+              mutation_id: generateUuidV7(),
+              entity_type: 'task',
+              entity_id: taskId,
+              op: 'upsert',
+              occurred_at_utc: startedAtUtc - 1000,
+              logical_date: '2026-12-14',
+              payload: {
+                title: 'Deep work block',
+                created_at_utc: startedAtUtc - 1000,
+                created_tz_iana: 'America/Toronto',
+                created_logical_date: '2026-12-14',
+              },
+            },
+            {
+              mutation_id: generateUuidV7(),
+              entity_type: 'focus_segment',
+              entity_id: segmentId,
+              op: 'upsert',
+              occurred_at_utc: startedAtUtc,
+              logical_date: '2026-12-14',
+              payload: {
+                task_id: taskId,
+                segment_kind: 'work',
+                planned_sec: 1500,
+                actual_active_sec: 600,
+                started_at_utc: startedAtUtc,
+                tz_iana: 'America/Toronto',
+                logical_date: '2026-12-14',
+              },
+            },
+          ],
+        });
+      expect(createRes.status).toBe(200);
+      expect(focusRepo.getSegmentById(segmentId)?.task_id).toBe(taskId);
+
+      // 2. Push focus_segment update omitting task_id -> must preserve existing task_id
+      const omitRes = await request(app)
+        .post('/api/v1/sync/push')
+        .set('Authorization', `Bearer ${TEST_TOKEN}`)
+        .send({
+          client_id: 'pixel-9',
+          floor_date: '2026-09-15',
+          mutations: [
+            {
+              mutation_id: generateUuidV7(),
+              entity_type: 'focus_segment',
+              entity_id: segmentId,
+              op: 'upsert',
+              occurred_at_utc: startedAtUtc + 60_000,
+              logical_date: '2026-12-14',
+              payload: {
+                segment_kind: 'work',
+                planned_sec: 1500,
+                actual_active_sec: 1200,
+                started_at_utc: startedAtUtc,
+                tz_iana: 'America/Toronto',
+                logical_date: '2026-12-14',
+              },
+            },
+          ],
+        });
+      expect(omitRes.status).toBe(200);
+      const seqAfterOmit = omitRes.body.server_head_seq as number;
+
+      const afterOmit = focusRepo.getSegmentById(segmentId);
+      expect(afterOmit?.task_id).toBe(taskId);
+      expect(afterOmit?.actual_active_sec).toBe(1200);
+
+      // 3. Push focus_segment update with explicit task_id: null -> must clear task_id
+      const clearRes = await request(app)
+        .post('/api/v1/sync/push')
+        .set('Authorization', `Bearer ${TEST_TOKEN}`)
+        .send({
+          client_id: 'pixel-9',
+          floor_date: '2026-09-15',
+          mutations: [
+            {
+              mutation_id: generateUuidV7(),
+              entity_type: 'focus_segment',
+              entity_id: segmentId,
+              op: 'upsert',
+              occurred_at_utc: startedAtUtc + 120_000,
+              logical_date: '2026-12-14',
+              payload: {
+                task_id: null,
+                segment_kind: 'work',
+                planned_sec: 1500,
+                actual_active_sec: 1500,
+                started_at_utc: startedAtUtc,
+                tz_iana: 'America/Toronto',
+                logical_date: '2026-12-14',
+              },
+            },
+          ],
+        });
+      expect(clearRes.status).toBe(200);
+
+      // Verify in SQLite
+      const afterClear = focusRepo.getSegmentById(segmentId);
+      expect(afterClear?.task_id).toBeNull();
+      expect(afterClear?.actual_active_sec).toBe(1500);
+
+      // Verify in /api/v1/sync/pull
+      const pullRes = await request(app)
+        .get(`/api/v1/sync/pull?cursor=${seqAfterOmit}&floor_date=2026-09-15`)
+        .set('Authorization', `Bearer ${TEST_TOKEN}`);
+      expect(pullRes.status).toBe(200);
+      expect(pullRes.body.changes).toHaveLength(1);
+      expect(pullRes.body.changes[0].payload.task_id).toBeNull();
+
+      // Verify in /api/v1/sync/bootstrap
+      const bootRes = await request(app)
+        .get('/api/v1/sync/bootstrap?client_id=pixel-9&floor_date=2026-09-15')
+        .set('Authorization', `Bearer ${TEST_TOKEN}`);
+      expect(bootRes.status).toBe(200);
+      const bootSegment = bootRes.body.focus_segments.find((s: { id: string }) => s.id === segmentId);
+      expect(bootSegment).toBeDefined();
+      expect(bootSegment.task_id).toBeNull();
     } finally {
       database.close();
     }

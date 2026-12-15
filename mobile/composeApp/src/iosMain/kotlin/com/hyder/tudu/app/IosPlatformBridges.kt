@@ -6,6 +6,7 @@ import com.hyder.tudu.data.TaskRepository
 import com.hyder.tudu.data.local.IosDatabaseFactory
 import com.hyder.tudu.data.local.RoomSyncLocalStore
 import com.hyder.tudu.shared.AppHaptics
+import com.hyder.tudu.shared.CsvFilePickerBridge
 import com.hyder.tudu.shared.HapticCue
 import com.hyder.tudu.shared.LiveTimerBridge
 import com.hyder.tudu.shared.OsPermissionsStatus
@@ -70,6 +71,7 @@ class IosPlatformPermissionsBridgeStub : PlatformPermissionsBridge {
     override fun openExactAlarmSettings() = Unit
     override fun openBatteryOptimizationSettings() = Unit
     override fun openNotificationAccessSettings() = Unit
+    override fun openAppInfoSettings() = Unit
 }
 
 class IosSyncTriggerStub : SyncTrigger {
@@ -79,6 +81,14 @@ class IosSyncTriggerStub : SyncTrigger {
 
 class IosTransactionIngestSourceStub : TransactionIngestSource {
     override fun isCaptureEnabled(): Boolean = false
+    override fun getRedactedCount(): Int = 0
+    override fun resetRedactedCount() = Unit
+    override fun triggerFlush() = Unit
+    override fun requestListenerRebind() = Unit
+}
+
+class IosCsvFilePickerBridgeStub : CsvFilePickerBridge {
+    override suspend fun pickCsvText(): Result<String>? = null
 }
 
 class IosSecureTokenStoreStub : SecureTokenStore, MutableServerEndpointProvider {

@@ -11,6 +11,7 @@ object IosDatabaseFactory {
     fun create(fileName: String = "tudu_local.db"): TuduDatabase {
         val dbFilePath = "${NSHomeDirectory()}/Documents/$fileName"
         return Room.databaseBuilder<TuduDatabase>(name = dbFilePath)
+            .addMigrations(TUDU_MIGRATION_1_2)
             .setDriver(IncrementalVacuumDriver(BundledSQLiteDriver()))
             .build()
     }

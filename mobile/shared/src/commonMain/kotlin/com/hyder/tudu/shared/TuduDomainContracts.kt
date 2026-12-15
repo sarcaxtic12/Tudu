@@ -170,6 +170,7 @@ interface PlatformPermissionsBridge {
     fun openExactAlarmSettings()
     fun openBatteryOptimizationSettings()
     fun openNotificationAccessSettings()
+    fun openAppInfoSettings() {}
 }
 
 enum class LateStartDefaultAction(val wireValue: String, val label: String) {
@@ -197,6 +198,15 @@ data class UserPreferencesSnapshot(
     val workWindowStartMinute: Int = 9 * 60,
     val workWindowEndMinute: Int = 17 * 60 + 30,
     val taskOrderIds: List<String> = emptyList(),
+    val defaultActiveDaysMask: Int = Temporal.ACTIVE_DAYS_MON_FRI,
+    val defaultBudgetModeWire: String = "MONTHLY", // WEEKLY | MONTHLY
+    val largePurchaseThresholdMinor: Long = 15_000L,
+    val ignoreKeywords: List<String> = emptyList(),
+    val paymentInstrumentsJson: String = "[]",
+    val lockedBudgetMonths: Set<String> = emptySet(),
+    val bankedSavingsYtdMinor: Long = 0L,
+    val settledMonths: Set<String> = emptySet(),
+    val redactedNotificationCount: Int = 0,
 )
 
 interface AppPreferencesStore {
@@ -219,6 +229,14 @@ data class RawCapturedNotification(
 
 interface TransactionIngestSource {
     fun isCaptureEnabled(): Boolean
+    fun getRedactedCount(): Int = 0
+    fun resetRedactedCount() {}
+    fun triggerFlush() {}
+    fun requestListenerRebind() {}
+}
+
+interface CsvFilePickerBridge {
+    suspend fun pickCsvText(): Result<String>?
 }
 
 interface SecureTokenStore {

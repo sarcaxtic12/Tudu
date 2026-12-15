@@ -243,49 +243,171 @@ class RoomSyncLocalStore(
     )
 
     /**
-     * Atomically commits a local Transaction upsert AND appends its UUIDv7 mutation to sync_outbox.
+     * Atomically commits a local Transaction upsert/delete AND appends its UUIDv7 mutation to sync_outbox,
+     * bumping `version` on existing rows and serializing explicit `JsonNull` for cleared nullable fields.
      */
     suspend fun commitTransactionWithOutbox(
         tx: TransactionEntity,
         nowUtc: Long,
+        op: String = "upsert",
         mutationId: ByteArray = UuidV7.generateBytes(nowUtc),
-    ) {
-        val payload = JsonObject(
-            buildMap {
-                tx.envelopeId?.let { put("envelope_id", JsonPrimitive(UuidV7.formatBytes(it))) }
-                tx.merchantId?.let { put("merchant_id", JsonPrimitive(it)) }
-                put("entry_type", JsonPrimitive(tx.entryType))
-                put("tx_kind", JsonPrimitive(tx.txKind))
-                put("amount_minor", JsonPrimitive(tx.amountMinor))
-                put("currency_code", JsonPrimitive(tx.currencyCode))
-                put("home_amount_minor", JsonPrimitive(tx.homeAmountMinor))
-                put("is_discretionary", JsonPrimitive(tx.isDiscretionary))
-                put("is_excluded_large", JsonPrimitive(tx.isExcludedLarge))
-                put("status", JsonPrimitive(tx.status))
-                put("fx_status", JsonPrimitive(tx.fxStatus))
-                put("occurred_at_utc", JsonPrimitive(tx.occurredAtUtc))
-                put("tz_iana", JsonPrimitive(tx.tzIana))
-                put("logical_date", JsonPrimitive(tx.logicalDate))
-                tx.notes?.let { put("notes", JsonPrimitive(it)) }
-                tx.metadataJson?.let { put("metadata_json", JsonPrimitive(it)) }
-            },
-        )
-        db.useWriterConnection { transactor ->
+    ): TransactionEntity {
+        return db.useWriterConnection { transactor ->
             transactor.immediateTransaction {
-                db.spendDao().upsertTransaction(tx.copy(syncState = "pending"))
+                val existing = db.spendDao().getTransactionById(tx.id)
+                val nextVersion = if (existing != null) existing.version + 1 else tx.version.coerceAtLeast(1)
+                val persisted = tx.copy(
+                    version = nextVersion,
+                    syncState = "pending",
+                )
+                val payload = JsonObject(
+                    buildMap {
+                        put("envelope_id", persisted.envelopeId?.let { JsonPrimitive(UuidV7.formatBytes(it)) } ?: JsonNull)
+                        put("merchant_id", persisted.merchantId?.let { JsonPrimitive(it) } ?: JsonNull)
+                        put("entry_type", JsonPrimitive(persisted.entryType))
+                        put("tx_kind", JsonPrimitive(persisted.txKind))
+                        put("amount_minor", JsonPrimitive(persisted.amountMinor))
+                        put("currency_code", JsonPrimitive(persisted.currencyCode))
+                        put("home_amount_minor", JsonPrimitive(persisted.homeAmountMinor))
+                        put("is_discretionary", JsonPrimitive(persisted.isDiscretionary))
+                        put("is_excluded_large", JsonPrimitive(persisted.isExcludedLarge))
+                        put("status", JsonPrimitive(persisted.status))
+                        put("fx_status", JsonPrimitive(persisted.fxStatus))
+                        put("occurred_at_utc", JsonPrimitive(persisted.occurredAtUtc))
+                        put("tz_iana", JsonPrimitive(persisted.tzIana))
+                        put("logical_date", JsonPrimitive(persisted.logicalDate))
+                        put("notes", persisted.notes?.let { JsonPrimitive(it) } ?: JsonNull)
+                        put("metadata_json", persisted.metadataJson?.let { JsonPrimitive(it) } ?: JsonNull)
+                        put("deleted_at_utc", persisted.deletedAtUtc?.let { JsonPrimitive(it) } ?: JsonNull)
+                    },
+                )
+                db.spendDao().upsertTransaction(persisted)
                 db.syncOutboxDao().enqueue(
                     SyncOutboxEntity(
                         mutationId = mutationId,
                         entityType = "transaction",
-                        entityId = tx.id,
-                        op = "upsert",
+                        entityId = persisted.id,
+                        op = op,
                         occurredAtUtc = nowUtc,
-                        logicalDate = tx.logicalDate,
+                        logicalDate = persisted.logicalDate,
                         payloadJson = payload.toString(),
                         status = "pending",
                         createdAtUtc = nowUtc,
                     ),
                 )
+                persisted
+            }
+        }
+    }
+
+    /**
+     * Atomically commits a local Envelope upsert/delete AND appends its UUIDv7 mutation to sync_outbox.
+     */
+    suspend fun commitEnvelopeWithOutbox(
+        envelope: EnvelopeEntity,
+        nowUtc: Long,
+        op: String = "upsert",
+        mutationId: ByteArray = UuidV7.generateBytes(nowUtc),
+    ): EnvelopeEntity {
+        return db.useWriterConnection { transactor ->
+            transactor.immediateTransaction {
+                val existing = db.spendDao().getEnvelopeById(envelope.id)
+                val nextVersion = if (existing != null) existing.version + 1 else envelope.version.coerceAtLeast(1)
+                val persisted = envelope.copy(
+                    version = nextVersion,
+                    syncState = "pending",
+                )
+                val payload = JsonObject(
+                    buildMap {
+                        put("name", JsonPrimitive(persisted.name))
+                        put("envelope_kind", JsonPrimitive(persisted.envelopeKind))
+                        put("rollover_policy", JsonPrimitive(persisted.rolloverPolicy))
+                        put("default_discretionary", JsonPrimitive(persisted.defaultDiscretionary))
+                        put("archived_at_utc", persisted.archivedAtUtc?.let { JsonPrimitive(it) } ?: JsonNull)
+                        put("deleted_at_utc", persisted.deletedAtUtc?.let { JsonPrimitive(it) } ?: JsonNull)
+                    },
+                )
+                db.spendDao().upsertEnvelope(persisted)
+                db.syncOutboxDao().enqueue(
+                    SyncOutboxEntity(
+                        mutationId = mutationId,
+                        entityType = "envelope",
+                        entityId = persisted.id,
+                        op = op,
+                        occurredAtUtc = nowUtc,
+                        logicalDate = null,
+                        payloadJson = payload.toString(),
+                        status = "pending",
+                        createdAtUtc = nowUtc,
+                    ),
+                )
+                persisted
+            }
+        }
+    }
+
+    /**
+     * Atomically commits a local BudgetAllocation upsert/delete AND appends its UUIDv7 mutation to sync_outbox.
+     */
+    suspend fun commitBudgetAllocationWithOutbox(
+        allocation: BudgetAllocationEntity,
+        nowUtc: Long,
+        op: String = "upsert",
+        mutationId: ByteArray = UuidV7.generateBytes(nowUtc),
+    ): BudgetAllocationEntity {
+        return db.useWriterConnection { transactor ->
+            transactor.immediateTransaction {
+                val existing = db.spendDao().getBudgetAllocationById(allocation.id)
+                val nextVersion = if (existing != null) existing.version + 1 else allocation.version.coerceAtLeast(1)
+                val persisted = allocation.copy(
+                    version = nextVersion,
+                    syncState = "pending",
+                )
+                val payload = JsonObject(
+                    buildMap {
+                        put("envelope_id", JsonPrimitive(UuidV7.formatBytes(persisted.envelopeId)))
+                        put("month_key", JsonPrimitive(persisted.monthKey))
+                        put("start_date", JsonPrimitive(persisted.startDate))
+                        put("end_date", JsonPrimitive(persisted.endDate))
+                        put("currency_code", JsonPrimitive(persisted.currencyCode))
+                        put("initial_assigned_minor", JsonPrimitive(persisted.initialAssignedMinor))
+                        put("current_assigned_minor", JsonPrimitive(persisted.currentAssignedMinor))
+                        put("active_days_mask", JsonPrimitive(persisted.activeDaysMask))
+                        put("deleted_at_utc", persisted.deletedAtUtc?.let { JsonPrimitive(it) } ?: JsonNull)
+                    },
+                )
+                db.spendDao().upsertBudgetAllocation(persisted)
+                db.syncOutboxDao().enqueue(
+                    SyncOutboxEntity(
+                        mutationId = mutationId,
+                        entityType = "budget_allocation",
+                        entityId = persisted.id,
+                        op = op,
+                        occurredAtUtc = nowUtc,
+                        logicalDate = persisted.startDate,
+                        payloadJson = payload.toString(),
+                        status = "pending",
+                        createdAtUtc = nowUtc,
+                    ),
+                )
+                persisted
+            }
+        }
+    }
+
+    /**
+     * Atomically replaces all local split rows for a transaction without touching sync_outbox.
+     */
+    suspend fun replaceTransactionSplitsLocal(
+        txId: ByteArray,
+        splits: List<TransactionSplitEntity>,
+    ) {
+        db.useWriterConnection { transactor ->
+            transactor.immediateTransaction {
+                db.spendDao().deleteSplitsForTransaction(txId)
+                if (splits.isNotEmpty()) {
+                    db.spendDao().upsertSplits(splits)
+                }
             }
         }
     }

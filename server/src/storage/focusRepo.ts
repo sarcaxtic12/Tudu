@@ -144,7 +144,7 @@ export class FocusRepo {
       )
       .run(
         input.id,
-        input.task_id ?? existing?.task_id ?? null,
+        input.task_id !== undefined ? input.task_id : (existing?.task_id ?? null),
         input.segment_kind,
         input.planned_sec,
         input.actual_active_sec ?? existing?.actual_active_sec ?? 0,
