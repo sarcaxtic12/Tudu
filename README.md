@@ -5,7 +5,7 @@ Calm, offline-first personal productivity and Canadian finance suite (`com.hyder
 ## Architecture at a Glance
 - **Mobile (`mobile/`):** Kotlin Multiplatform (KMP) + Compose Multiplatform 1.13.0 targeting Android 17 (`compileSdk = 37`) with a compilable `iosMain` stub, custom Zero-Material3 Liquid Glass design system (`:core:designsystem`), Room SQLite 90-day sliding cache + 5-check local eviction gate, and on-device CIBC / Google Wallet `NotificationListenerService`.
 - **Server (`server/`):** Single-process Node.js 22+ LTS TypeScript ESM monolith using Express 4 and built-in `node:sqlite` (WAL mode, `synchronous = FULL`), bound strictly to `127.0.0.1:4200` and exposed worldwide over HTTPS via Tailscale Funnel (`:10000`) with fail-closed Bearer token auth.
-- **CI/CD & Ops (`ops/`, `scripts/`, `.github/workflows/ci.yml`):** Path-filtered verification, Conventional Commits auto-versioning, release `.apk` publishing, and atomic SQLite-backed deploys via dedicated self-hosted runner `labserver-tudu`.
+- **CI/CD & Ops (`ops/`, `scripts/`, `.github/workflows/ci.yml`):** Path-filtered verification, Conventional Commits auto-versioning, R8-shrunk signed release `.apk` publishing (`Tudu-v<version>-release.apk`), and atomic SQLite-backed deploys via dedicated self-hosted runner `labserver-tudu`. See [AI_PROJECT_HANDBOOK.md](AI_PROJECT_HANDBOOK.md) for the GitHub Secrets signing setup.
 
 ## Documentation
 - [AGENTS.md](AGENTS.md) — Engineering contract, hard guardrails, and verification commands.

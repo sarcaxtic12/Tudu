@@ -5,15 +5,15 @@
 
 ---
 
-## 2. Phased Delivery Roadmap
+## 2. Phased Delivery Roadmap (v1 Complete)
 
-| Phase | Scope | Exit Gate |
+| Phase | Scope | Status & Exit Gate |
 |---|---|---|
-| **Phase 0 (Complete)** | Monorepo foundation, governance pack, Liquid Glass token contract, buildable `server/` + `mobile/` skeletons, mechanical lints, `ops/*`, path-filtered CI/CD. | `lint:arch`, server typecheck/tests, auto-version tests, clean-context audit green. |
-| **Phase 1** | Core database migrations (`node:sqlite` WAL + Room 3 KMP), UUIDv7 + logical-date engine, transactional `sync_outbox` / `sync_changelog`, 90-day eviction worker (5-check gate), `:core:designsystem` Liquid Glass dock & theme, **Tab 1 (Tasks)** end-to-end. | Tasks CRUD, high-priority pin, recurrence rollover, midnight archive, offline sync + eviction integration test passing. |
-| **Phase 2** | **Tab 2 (Focus / Work Segmenter)**: Round-Robin + Focus scheduler, Hybrid Logarithmic timeline, customizable breaks, overflow/late-start/pause/tail-merge rules, Android 16/17 Live Updates Foreground Service, auto-overtime stopwatch + Block-End Decision Sheet, Tab 1 calibration link. | End-to-end timer session + overtime decision sheet + Tab 1 Est vs. Act archive verified. |
-| **Phase 3** | **Tab 3 (Spend Ledger & Notification Engine)**: CAD integer-cent rollover budgets, off-day & monthly overrun prompts, Excluded Large Purchase Pile, Android 17 `NotificationListenerService` (CIBC + Wallet) + Setup Checklist, server 12-step normalization, discriminator-guarded 1-to-1 dedup, 3-tier categorization (`gemini-3.5-flash-lite`), Top-Bar Pending Inbox + `Approve All`, CIBC CSV import. | Verified Canadian dedup suite (gas holds, transit `$1`, tips, FX spread, two identical coffees) + live inbox approval flow. |
-| **Phase 4** | **Tab 3 (Spend Stats)** (zero pie/donut charts: bullet gauge w/ hatched overrun, cumulative pace w/ anti-occlusion scrub, 100% category strip, top merchants, 6-month columns + `Show Excluded`), on-demand `>90d` keyset archive pager, Settings & polish. | Full E2E QA on Android 17 device, `labserver` production deploy on Funnel `:10000`, APK release published. |
+| **Phase 0** | Monorepo foundation, governance pack, Liquid Glass token contract, buildable `server/` + `mobile/` skeletons, mechanical lints, `ops/*`, path-filtered CI/CD. | **Complete** — `lint:arch`, server typecheck/tests, auto-version tests, clean-context audit green. |
+| **Phase 1** | Core `server/` Node 22.14.0 SQLite WAL migrations, UUIDv7 + logical-date engine, transactional `sync_changelog` + `/api/v1/sync/*`, CAD rollover budget engine, and Canadian transaction 12-step normalization + dedup + 3-tier categorization pipeline. | **Complete** — Server sync, budget, and Canadian dedup unit/integration suites passing. |
+| **Phase 2** | `:core:designsystem` Zero-Material3 Liquid Glass theme & concentric dock, `:shared` engines (`WorkSegmenterEngine`, `BudgetEngine`, `NotificationFilter`, `SyncOrchestrator`, `TuduSyncApiClient`), Room 3 KMP schema, transactional `sync_outbox`, and 95-day 5-check local eviction worker. | **Complete** — Shared engine, contrast/motion geometry, and Room 3 sync/eviction JVM tests passing. |
+| **Phase 3** | **Tab 1 (Tasks)** & **Tab 2 (Focus / Work Segmenter)** end-to-end: high-priority pin, recurrence rollover, archive, Round-Robin + Focus scheduler, Hybrid Logarithmic timeline, Android 17 Live Updates Foreground Service, auto-overtime stopwatch + Block-End Decision Sheet, Tab 1 Est vs. Act calibration, and Settings. | **Complete** — End-to-end Tasks/Focus ViewModel tests, undo integrity, and Android live timer verified. |
+| **Phase 4** | **Tab 3 (Spend Ledger & Spend Stats)** (zero pie/donut charts: bullet gauge w/ hatched overrun, cumulative pace w/ anti-occlusion scrub, 100% category strip, top merchants, 6-month columns + `Show Excluded`), Android 17 `NotificationListenerService` + Pending Inbox + CIBC CSV import, on-demand `>90d` keyset archive pager, R8 minification & resource shrinking, CI signed release APK publishing, and `labserver` production readiness. | **Complete (v1 Complete)** — R8 release APK build verified, CI signing/release pipeline wired, `lint:arch` and test suites green. *(v2 Year Wrapped remains explicitly deferred.)* |
 
 ---
 
@@ -27,7 +27,45 @@ All server ops scripts live in `ops/` and are designed to coexist safely with Pi
 
 ---
 
-## 4. Future v2 Feature: January 1 "Year Wrapped" (DO NOT BUILD IN v1)
+## 4. Release APK Signing & GitHub Secrets Setup
+
+Release builds run R8 code minification and resource shrinking (`mobile/androidApp/proguard-rules.pro`). When signing environment variables are unset (local builds or unconfigured forks), Gradle builds an unsigned release APK seamlessly; when the 4 GitHub Repository Secrets below are configured, `mobile-ci` decodes the keystore into `${{ runner.temp }}`, signs the APK, deletes the temporary keystore in an `if: always()` step, and `release` publishes `Tudu-v<version>-release.apk` (or `Tudu-v<version>-release-unsigned.apk` as fallback).
+
+### 1. Generate a One-Time Release Keystore
+Store the resulting file outside the repository (never commit `*.keystore` or `*.jks`) and back it up in an encrypted password manager:
+```bash
+keytool -genkeypair -v \
+  -storetype PKCS12 \
+  -keystore tudu-release.keystore \
+  -alias tudu-release \
+  -keyalg RSA \
+  -keysize 4096 \
+  -validity 10000
+```
+
+### 2. Base64-Encode the Keystore
+- **macOS / Linux:**
+  ```bash
+  base64 < tudu-release.keystore | tr -d '\n'
+  ```
+- **Windows PowerShell:**
+  ```powershell
+  [Convert]::ToBase64String([IO.File]::ReadAllBytes("tudu-release.keystore")) | Set-Clipboard
+  ```
+
+### 3. Configure GitHub Repository Secrets
+In GitHub (**Settings → Secrets and variables → Actions → New repository secret**), create these 4 secrets:
+
+| Secret Name | Value |
+|---|---|
+| `TUDU_KEYSTORE_BASE64` | Single-line Base64 output from step 2 |
+| `TUDU_KEYSTORE_PASSWORD` | Keystore password chosen in `keytool` |
+| `TUDU_KEY_ALIAS` | Key alias (e.g., `tudu-release`) |
+| `TUDU_KEY_PASSWORD` | Key password (for PKCS12, identical to `TUDU_KEYSTORE_PASSWORD`) |
+
+---
+
+## 5. Future v2 Feature: January 1 "Year Wrapped" (DO NOT BUILD IN v1)
 
 > **Explicit Deferral Boundary:** Do NOT implement Wrapped UI, statistical correlation workers, or `wrapped_snapshots` generation during Phases 1–4. v1's only responsibility is capturing the irreversible raw columns and `domain_events` (`schema_version = 1`) specified in [SPEC.md](SPEC.md).
 

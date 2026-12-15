@@ -88,9 +88,29 @@ jobs:
       - name: Run KMP JVM unit tests (shared, designsystem, composeApp Room 3)
         working-directory: mobile
         run: gradle :shared:jvmTest :core:designsystem:jvmTest :composeApp:jvmTest --stacktrace
+      - name: Decode Android release keystore (if configured)
+        env:
+          TUDU_KEYSTORE_BASE64: ${{ secrets.TUDU_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "${TUDU_KEYSTORE_BASE64}" ]; then
+            KEYSTORE_FILE="${{ runner.temp }}/tudu-release.keystore"
+            printf '%s' "${TUDU_KEYSTORE_BASE64}" | tr -d '\r\n' | base64 --decode > "${KEYSTORE_FILE}"
+            chmod 600 "${KEYSTORE_FILE}"
+            echo "TUDU_KEYSTORE_PATH=${KEYSTORE_FILE}" >> "${GITHUB_ENV}"
+            echo "Release keystore decoded for signed APK build."
+          else
+            echo "TUDU_KEYSTORE_BASE64 not set; building unsigned release APK."
+          fi
       - name: Build Android release APK
         working-directory: mobile
+        env:
+          TUDU_KEYSTORE_PASSWORD: ${{ secrets.TUDU_KEYSTORE_PASSWORD }}
+          TUDU_KEY_ALIAS: ${{ secrets.TUDU_KEY_ALIAS }}
+          TUDU_KEY_PASSWORD: ${{ secrets.TUDU_KEY_PASSWORD }}
         run: gradle :androidApp:assembleRelease --stacktrace
+      - name: Clean up decoded release keystore
+        if: always()
+        run: rm -f "${{ runner.temp }}/tudu-release.keystore"
       - name: Upload release APK artifact
         uses: actions/upload-artifact@v4
         with:
@@ -140,13 +160,26 @@ jobs:
           git commit -m "chore(release): ${{ steps.bump.outputs.tag }} [skip ci]"
           git tag "${{ steps.bump.outputs.tag }}"
           git push origin main --tags
-          ASSETS=""
-          if compgen -G "release-assets/*.apk" > /dev/null; then
-            ASSETS="release-assets/*.apk"
+          VERSION="${{ steps.bump.outputs.version }}"
+          RELEASE_APK=""
+          if compgen -G "release-assets/*-release.apk" > /dev/null; then
+            SRC_APK=$(ls release-assets/*-release.apk | head -n 1)
+            RELEASE_APK="release-assets/Tudu-v${VERSION}-release.apk"
+            mv "${SRC_APK}" "${RELEASE_APK}"
+          elif compgen -G "release-assets/*-release-unsigned.apk" > /dev/null; then
+            SRC_APK=$(ls release-assets/*-release-unsigned.apk | head -n 1)
+            RELEASE_APK="release-assets/Tudu-v${VERSION}-release-unsigned.apk"
+            mv "${SRC_APK}" "${RELEASE_APK}"
           fi
-          gh release create "${{ steps.bump.outputs.tag }}" ${ASSETS} \
-            --title "Tudu ${{ steps.bump.outputs.tag }}" \
-            --generate-notes
+          if [ -n "${RELEASE_APK}" ]; then
+            gh release create "${{ steps.bump.outputs.tag }}" "${RELEASE_APK}" \
+              --title "Tudu ${{ steps.bump.outputs.tag }}" \
+              --generate-notes
+          else
+            gh release create "${{ steps.bump.outputs.tag }}" \
+              --title "Tudu ${{ steps.bump.outputs.tag }}" \
+              --generate-notes
+          fi
 
   deploy-labserver:
     needs: [changes, arch-lint, server-ci, release]
