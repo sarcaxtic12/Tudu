@@ -1,0 +1,326 @@
+package com.hyder.tudu.data.local
+
+import androidx.room3.ColumnInfo
+import androidx.room3.Entity
+import androidx.room3.Index
+import androidx.room3.PrimaryKey
+
+/**
+ * Room 3 local cache entities mirroring SPEC.md §6.
+ * - Primary keys use 16-byte BLOB RFC 9562 UUIDv7 identifiers.
+ * - Cross-table references across windowed operational tables are indexed soft UUID BLOBs
+ *   (ZERO ON DELETE CASCADE) so leaf-to-parent 95-day eviction never triggers cascading deletes.
+ */
+
+@Entity(
+    tableName = "tasks",
+    indices = [
+        Index(value = ["created_logical_date", "id"]),
+        Index(value = ["status", "priority"]),
+    ],
+)
+data class TaskEntity(
+    @PrimaryKey
+    @ColumnInfo(name = "id", typeAffinity = ColumnInfo.BLOB)
+    val id: ByteArray,
+    @ColumnInfo(name = "recurrence_rule_id") val recurrenceRuleId: String? = null,
+    @ColumnInfo(name = "title") val title: String,
+    @ColumnInfo(name = "priority") val priority: Int = 3,
+    @ColumnInfo(name = "status") val status: String = "open",
+    @ColumnInfo(name = "estimated_sec") val estimatedSec: Int? = null,
+    @ColumnInfo(name = "initial_due_local_date") val initialDueLocalDate: String? = null,
+    @ColumnInfo(name = "due_local_date") val dueLocalDate: String? = null,
+    @ColumnInfo(name = "reschedule_count") val rescheduleCount: Int = 0,
+    @ColumnInfo(name = "reminder_at_utc") val reminderAtUtc: Long? = null,
+    @ColumnInfo(name = "notes") val notes: String? = null,
+    @ColumnInfo(name = "subtasks_json") val subtasksJson: String? = null,
+    @ColumnInfo(name = "tags_json") val tagsJson: String? = null,
+    @ColumnInfo(name = "created_at_utc") val createdAtUtc: Long,
+    @ColumnInfo(name = "created_tz_iana") val createdTzIana: String,
+    @ColumnInfo(name = "created_logical_date") val createdLogicalDate: String,
+    @ColumnInfo(name = "first_started_at_utc") val firstStartedAtUtc: Long? = null,
+    @ColumnInfo(name = "completed_at_utc") val completedAtUtc: Long? = null,
+    @ColumnInfo(name = "completed_logical_date") val completedLogicalDate: String? = null,
+    @ColumnInfo(name = "version") val version: Int = 1,
+    @ColumnInfo(name = "server_seq") val serverSeq: Long = 0L,
+    @ColumnInfo(name = "sync_state") val syncState: String = "pending",
+    @ColumnInfo(name = "deleted_at_utc") val deletedAtUtc: Long? = null,
+) {
+    override fun equals(other: Any?): Boolean =
+        this === other || (other is TaskEntity && id.contentEquals(other.id) && version == other.version && serverSeq == other.serverSeq && syncState == other.syncState && status == other.status && title == other.title)
+
+    override fun hashCode(): Int = id.contentHashCode() * 31 + version
+}
+
+@Entity(
+    tableName = "focus_segments",
+    indices = [
+        Index(value = ["logical_date", "id"]),
+        Index(value = ["task_id"]),
+    ],
+)
+data class FocusSegmentEntity(
+    @PrimaryKey
+    @ColumnInfo(name = "id", typeAffinity = ColumnInfo.BLOB)
+    val id: ByteArray,
+    @ColumnInfo(name = "task_id", typeAffinity = ColumnInfo.BLOB)
+    val taskId: ByteArray? = null,
+    @ColumnInfo(name = "segment_kind") val segmentKind: String = "work",
+    @ColumnInfo(name = "planned_sec") val plannedSec: Int,
+    @ColumnInfo(name = "actual_active_sec") val actualActiveSec: Int = 0,
+    @ColumnInfo(name = "overtime_sec") val overtimeSec: Int = 0,
+    @ColumnInfo(name = "paused_total_sec") val pausedTotalSec: Int = 0,
+    @ColumnInfo(name = "pause_count") val pauseCount: Int = 0,
+    @ColumnInfo(name = "termination_reason") val terminationReason: String? = null,
+    @ColumnInfo(name = "started_at_utc") val startedAtUtc: Long,
+    @ColumnInfo(name = "ended_at_utc") val endedAtUtc: Long? = null,
+    @ColumnInfo(name = "tz_iana") val tzIana: String,
+    @ColumnInfo(name = "logical_date") val logicalDate: String,
+    @ColumnInfo(name = "version") val version: Int = 1,
+    @ColumnInfo(name = "server_seq") val serverSeq: Long = 0L,
+    @ColumnInfo(name = "sync_state") val syncState: String = "pending",
+    @ColumnInfo(name = "deleted_at_utc") val deletedAtUtc: Long? = null,
+) {
+    override fun equals(other: Any?): Boolean =
+        this === other || (other is FocusSegmentEntity && id.contentEquals(other.id) && version == other.version && serverSeq == other.serverSeq)
+
+    override fun hashCode(): Int = id.contentHashCode() * 31 + version
+}
+
+@Entity(
+    tableName = "focus_pauses",
+    indices = [
+        Index(value = ["segment_id"]),
+        Index(value = ["logical_date"]),
+    ],
+)
+data class FocusPauseEntity(
+    @PrimaryKey
+    @ColumnInfo(name = "id", typeAffinity = ColumnInfo.BLOB)
+    val id: ByteArray,
+    @ColumnInfo(name = "segment_id", typeAffinity = ColumnInfo.BLOB)
+    val segmentId: ByteArray,
+    @ColumnInfo(name = "paused_at_utc") val pausedAtUtc: Long,
+    @ColumnInfo(name = "resumed_at_utc") val resumedAtUtc: Long? = null,
+    @ColumnInfo(name = "reason_tag") val reasonTag: String? = null,
+    @ColumnInfo(name = "logical_date") val logicalDate: String,
+    @ColumnInfo(name = "version") val version: Int = 1,
+    @ColumnInfo(name = "server_seq") val serverSeq: Long = 0L,
+    @ColumnInfo(name = "sync_state") val syncState: String = "pending",
+    @ColumnInfo(name = "deleted_at_utc") val deletedAtUtc: Long? = null,
+) {
+    override fun equals(other: Any?): Boolean =
+        this === other || (other is FocusPauseEntity && id.contentEquals(other.id) && segmentId.contentEquals(other.segmentId) && version == other.version)
+
+    override fun hashCode(): Int = id.contentHashCode() * 31 + version
+}
+
+/** Pinned table: NEVER evicted locally. */
+@Entity(tableName = "envelopes")
+data class EnvelopeEntity(
+    @PrimaryKey
+    @ColumnInfo(name = "id", typeAffinity = ColumnInfo.BLOB)
+    val id: ByteArray,
+    @ColumnInfo(name = "name") val name: String,
+    @ColumnInfo(name = "envelope_kind") val envelopeKind: String = "operating",
+    @ColumnInfo(name = "rollover_policy") val rolloverPolicy: String = "carry_forward",
+    @ColumnInfo(name = "default_discretionary") val defaultDiscretionary: Int = 1,
+    @ColumnInfo(name = "archived_at_utc") val archivedAtUtc: Long? = null,
+    @ColumnInfo(name = "version") val version: Int = 1,
+    @ColumnInfo(name = "server_seq") val serverSeq: Long = 0L,
+    @ColumnInfo(name = "sync_state") val syncState: String = "synced",
+    @ColumnInfo(name = "deleted_at_utc") val deletedAtUtc: Long? = null,
+) {
+    override fun equals(other: Any?): Boolean =
+        this === other || (other is EnvelopeEntity && id.contentEquals(other.id) && name == other.name && version == other.version)
+
+    override fun hashCode(): Int = id.contentHashCode() * 31 + version
+}
+
+/** Pinned table: NEVER evicted locally. */
+@Entity(
+    tableName = "budget_allocations",
+    indices = [Index(value = ["month_key", "envelope_id"])],
+)
+data class BudgetAllocationEntity(
+    @PrimaryKey
+    @ColumnInfo(name = "id", typeAffinity = ColumnInfo.BLOB)
+    val id: ByteArray,
+    @ColumnInfo(name = "envelope_id", typeAffinity = ColumnInfo.BLOB)
+    val envelopeId: ByteArray,
+    @ColumnInfo(name = "month_key") val monthKey: String,
+    @ColumnInfo(name = "start_date") val startDate: String,
+    @ColumnInfo(name = "end_date") val endDate: String,
+    @ColumnInfo(name = "currency_code") val currencyCode: String = "CAD",
+    @ColumnInfo(name = "initial_assigned_minor") val initialAssignedMinor: Long,
+    @ColumnInfo(name = "current_assigned_minor") val currentAssignedMinor: Long,
+    @ColumnInfo(name = "active_days_mask") val activeDaysMask: Int = 62,
+    @ColumnInfo(name = "version") val version: Int = 1,
+    @ColumnInfo(name = "server_seq") val serverSeq: Long = 0L,
+    @ColumnInfo(name = "sync_state") val syncState: String = "synced",
+    @ColumnInfo(name = "deleted_at_utc") val deletedAtUtc: Long? = null,
+) {
+    override fun equals(other: Any?): Boolean =
+        this === other || (other is BudgetAllocationEntity && id.contentEquals(other.id) && version == other.version)
+
+    override fun hashCode(): Int = id.contentHashCode() * 31 + version
+}
+
+@Entity(
+    tableName = "transactions",
+    indices = [
+        Index(value = ["logical_date", "id"]),
+        Index(value = ["status", "occurred_at_utc"]),
+        Index(value = ["envelope_id"]),
+    ],
+)
+data class TransactionEntity(
+    @PrimaryKey
+    @ColumnInfo(name = "id", typeAffinity = ColumnInfo.BLOB)
+    val id: ByteArray,
+    @ColumnInfo(name = "envelope_id", typeAffinity = ColumnInfo.BLOB)
+    val envelopeId: ByteArray? = null,
+    @ColumnInfo(name = "merchant_id") val merchantId: String? = null,
+    @ColumnInfo(name = "entry_type") val entryType: String = "PURCHASE",
+    @ColumnInfo(name = "tx_kind") val txKind: String = "EXPENSE",
+    @ColumnInfo(name = "amount_minor") val amountMinor: Long,
+    @ColumnInfo(name = "currency_code") val currencyCode: String = "CAD",
+    @ColumnInfo(name = "home_amount_minor") val homeAmountMinor: Long,
+    @ColumnInfo(name = "is_discretionary") val isDiscretionary: Int = 1,
+    @ColumnInfo(name = "is_excluded_large") val isExcludedLarge: Int = 0,
+    @ColumnInfo(name = "status") val status: String = "PENDING_INBOX",
+    @ColumnInfo(name = "fx_status") val fxStatus: String = "DOMESTIC",
+    @ColumnInfo(name = "occurred_at_utc") val occurredAtUtc: Long,
+    @ColumnInfo(name = "tz_iana") val tzIana: String,
+    @ColumnInfo(name = "logical_date") val logicalDate: String,
+    @ColumnInfo(name = "notes") val notes: String? = null,
+    @ColumnInfo(name = "metadata_json") val metadataJson: String? = null,
+    @ColumnInfo(name = "version") val version: Int = 1,
+    @ColumnInfo(name = "server_seq") val serverSeq: Long = 0L,
+    @ColumnInfo(name = "sync_state") val syncState: String = "pending",
+    @ColumnInfo(name = "deleted_at_utc") val deletedAtUtc: Long? = null,
+) {
+    override fun equals(other: Any?): Boolean =
+        this === other || (other is TransactionEntity && id.contentEquals(other.id) && version == other.version && serverSeq == other.serverSeq)
+
+    override fun hashCode(): Int = id.contentHashCode() * 31 + version
+}
+
+@Entity(
+    tableName = "transaction_splits",
+    indices = [
+        Index(value = ["transaction_id"]),
+        Index(value = ["logical_date"]),
+    ],
+)
+data class TransactionSplitEntity(
+    @PrimaryKey
+    @ColumnInfo(name = "id", typeAffinity = ColumnInfo.BLOB)
+    val id: ByteArray,
+    @ColumnInfo(name = "transaction_id", typeAffinity = ColumnInfo.BLOB)
+    val transactionId: ByteArray,
+    @ColumnInfo(name = "category_id") val categoryId: String,
+    @ColumnInfo(name = "amount_minor") val amountMinor: Long,
+    @ColumnInfo(name = "logical_date") val logicalDate: String,
+    @ColumnInfo(name = "server_seq") val serverSeq: Long = 0L,
+    @ColumnInfo(name = "sync_state") val syncState: String = "synced",
+) {
+    override fun equals(other: Any?): Boolean =
+        this === other || (other is TransactionSplitEntity && id.contentEquals(other.id) && transactionId.contentEquals(other.transactionId) && amountMinor == other.amountMinor)
+
+    override fun hashCode(): Int = id.contentHashCode() * 31 + amountMinor.hashCode()
+}
+
+/** Pinned table: NEVER evicted locally. */
+@Entity(
+    tableName = "user_merchant_rules",
+    indices = [Index(value = ["normalized_merchant"])],
+)
+data class UserMerchantRuleEntity(
+    @PrimaryKey
+    @ColumnInfo(name = "id", typeAffinity = ColumnInfo.BLOB)
+    val id: ByteArray,
+    @ColumnInfo(name = "normalized_merchant") val normalizedMerchant: String,
+    @ColumnInfo(name = "instrument_id") val instrumentId: String? = null,
+    @ColumnInfo(name = "amount_bucket") val amountBucket: String? = null,
+    @ColumnInfo(name = "core_category") val coreCategory: String,
+    @ColumnInfo(name = "subcategory") val subcategory: String? = null,
+    @ColumnInfo(name = "updated_at_utc") val updatedAtUtc: Long,
+) {
+    override fun equals(other: Any?): Boolean =
+        this === other || (other is UserMerchantRuleEntity && id.contentEquals(other.id) && normalizedMerchant == other.normalizedMerchant)
+
+    override fun hashCode(): Int = id.contentHashCode()
+}
+
+/** Pinned table: NEVER evicted locally. Preserves exact opening balances across 90-day pruning. */
+@Entity(
+    tableName = "balance_checkpoints",
+    primaryKeys = ["client_id", "envelope_id"],
+)
+data class BalanceCheckpointEntity(
+    @ColumnInfo(name = "client_id") val clientId: String,
+    @ColumnInfo(name = "envelope_id", typeAffinity = ColumnInfo.BLOB)
+    val envelopeId: ByteArray,
+    @ColumnInfo(name = "as_of_date") val asOfDate: String,
+    @ColumnInfo(name = "opening_balance_minor") val openingBalanceMinor: Long,
+    @ColumnInfo(name = "as_of_server_seq") val asOfServerSeq: Long,
+) {
+    override fun equals(other: Any?): Boolean =
+        this === other || (other is BalanceCheckpointEntity && clientId == other.clientId && envelopeId.contentEquals(other.envelopeId))
+
+    override fun hashCode(): Int = clientId.hashCode() * 31 + envelopeId.contentHashCode()
+}
+
+/** Pinned table: NEVER evicted locally. */
+@Entity(
+    tableName = "monthly_metric_rollups",
+    primaryKeys = ["month_key", "metric_key"],
+)
+data class MonthlyMetricRollupEntity(
+    @ColumnInfo(name = "month_key") val monthKey: String,
+    @ColumnInfo(name = "metric_key") val metricKey: String,
+    @ColumnInfo(name = "value_minor") val valueMinor: Long,
+    @ColumnInfo(name = "value_json") val valueJson: String? = null,
+    @ColumnInfo(name = "updated_at_utc") val updatedAtUtc: Long,
+)
+
+/** Local-only transactional outbox; eviction MUST strictly bypass this table. */
+@Entity(
+    tableName = "sync_outbox",
+    indices = [
+        Index(value = ["status", "created_at_utc"]),
+        Index(value = ["entity_id", "status"]),
+    ],
+)
+data class SyncOutboxEntity(
+    @PrimaryKey
+    @ColumnInfo(name = "mutation_id", typeAffinity = ColumnInfo.BLOB)
+    val mutationId: ByteArray,
+    @ColumnInfo(name = "entity_type") val entityType: String,
+    @ColumnInfo(name = "entity_id", typeAffinity = ColumnInfo.BLOB)
+    val entityId: ByteArray,
+    @ColumnInfo(name = "op") val op: String, // upsert | delete
+    @ColumnInfo(name = "occurred_at_utc") val occurredAtUtc: Long,
+    @ColumnInfo(name = "logical_date") val logicalDate: String? = null,
+    @ColumnInfo(name = "payload_json") val payloadJson: String,
+    @ColumnInfo(name = "status") val status: String = "pending", // pending | acked
+    @ColumnInfo(name = "attempt_count") val attemptCount: Int = 0,
+    @ColumnInfo(name = "last_error") val lastError: String? = null,
+    @ColumnInfo(name = "created_at_utc") val createdAtUtc: Long,
+) {
+    override fun equals(other: Any?): Boolean =
+        this === other || (other is SyncOutboxEntity && mutationId.contentEquals(other.mutationId) && entityId.contentEquals(other.entityId) && status == other.status)
+
+    override fun hashCode(): Int = mutationId.contentHashCode() * 31 + status.hashCode()
+}
+
+/** Local-only singleton sync cursor & retention metadata (NEVER evicted). */
+@Entity(tableName = "sync_state")
+data class SyncStateEntity(
+    @PrimaryKey @ColumnInfo(name = "id") val id: Int = 1,
+    @ColumnInfo(name = "client_id") val clientId: String,
+    @ColumnInfo(name = "last_confirmed_pull_seq") val lastConfirmedPullSeq: Long = 0L,
+    @ColumnInfo(name = "last_bootstrap_at_utc") val lastBootstrapAtUtc: Long? = null,
+    @ColumnInfo(name = "retention_floor_date") val retentionFloorDate: String? = null,
+)

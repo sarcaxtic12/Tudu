@@ -6,10 +6,19 @@ plugins {
 }
 
 kotlin {
+    jvm()
+
     android {
         namespace = "com.hyder.tudu.core.designsystem"
-        compileSdk = libs.versions.android.compileSdk.get().toInt()
+        compileSdk {
+            version = release(libs.versions.android.compileSdk.get().toInt()) {
+                minorApiLevel = 1
+            }
+        }
         minSdk = libs.versions.android.minSdk.get().toInt()
+        androidResources {
+            enable = true
+        }
     }
 
     iosArm64()
@@ -17,11 +26,21 @@ kotlin {
 
     sourceSets {
         commonMain.dependencies {
-            // Strict Zero-Material3 boundary: runtime, ui, foundation, animation ONLY.
-            implementation(compose.runtime)
-            implementation(compose.ui)
-            implementation(compose.foundation)
-            implementation(compose.animation)
+            // Strict Zero-Material3 boundary: runtime, ui, foundation, animation, resources, navigationevent ONLY.
+            implementation(libs.compose.runtime)
+            implementation(libs.compose.ui)
+            implementation(libs.compose.foundation)
+            implementation(libs.compose.animation)
+            implementation(libs.compose.components.resources)
+            implementation(libs.navigationevent.compose)
+        }
+        commonTest.dependencies {
+            implementation(libs.kotlin.test)
         }
     }
+}
+
+compose.resources {
+    publicResClass = true
+    packageOfResClass = "com.hyder.tudu.core.designsystem.resources"
 }

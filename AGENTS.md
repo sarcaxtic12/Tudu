@@ -33,8 +33,8 @@ npm run test:server
 # Auto-versioning script tests
 npm run test:scripts
 
-# Mobile JVM unit tests (requires JDK 17+ and Gradle 9.3.1)
-cd mobile && gradle :shared:jvmTest
+# Mobile JVM unit tests (requires JDK 17+ and Gradle 9.5.0)
+cd mobile && gradle :shared:jvmTest :core:designsystem:jvmTest :composeApp:jvmTest
 ```
 *(On Windows PowerShell with restricted execution policy, invoke `npm.cmd` instead of `npm`.)*
 

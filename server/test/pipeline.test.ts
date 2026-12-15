@@ -413,5 +413,165 @@ describe('Canadian Transaction Pipeline', () => {
         db.close();
       }
     });
+
+    it('enforces fail-closed auth and supports inbox dismissal, pair resolution, multi-category splits with sum integrity, and raw notification log', async () => {
+      const db = new TuduDatabase(':memory:');
+      const config = loadConfig({
+        NODE_ENV: 'test',
+        TUDU_API_TOKEN: TEST_TOKEN,
+        TUDU_DB_PATH: ':memory:',
+      });
+      const app = createApp(config, { database: db });
+
+      try {
+        // Fail-closed 401 checks on new endpoints
+        expect((await request(app).post('/api/v1/inbox/tx-1/dismiss').send({})).status).toBe(401);
+        expect((await request(app).get('/api/v1/transactions/tx-1/splits')).status).toBe(401);
+        expect((await request(app).put('/api/v1/transactions/tx-1/splits').send({ splits: [] })).status).toBe(401);
+        expect((await request(app).get('/api/v1/notifications/raw-log')).status).toBe(401);
+
+        const t0 = Date.parse('2026-12-14T15:00:00Z');
+        // Ingest 1 dropped OTP + 2 purchases
+        await request(app)
+          .post('/api/v1/ingest/notification')
+          .set('Authorization', `Bearer ${TEST_TOKEN}`)
+          .send({
+            package_name: 'com.cibc.android.mobi',
+            title: 'CIBC',
+            body: 'Your CIBC one-time verification code is 123456',
+            posted_at_utc: t0,
+            tz_iana: 'America/Toronto',
+          });
+
+        const tx1Res = await request(app)
+          .post('/api/v1/ingest/notification')
+          .set('Authorization', `Bearer ${TEST_TOKEN}`)
+          .send({
+            package_name: 'com.google.android.apps.walletnfcrel',
+            title: 'Costco Wholesale',
+            body: '$100.00 • Visa •••• 4321',
+            posted_at_utc: t0 + 10_000,
+            tz_iana: 'America/Toronto',
+          });
+        expect(tx1Res.status).toBe(201);
+        const tx1Id = tx1Res.body.transaction_id as string;
+
+        const tx2Res = await request(app)
+          .post('/api/v1/ingest/notification')
+          .set('Authorization', `Bearer ${TEST_TOKEN}`)
+          .send({
+            package_name: 'com.google.android.apps.walletnfcrel',
+            title: 'Starbucks',
+            body: '$6.25 • Visa •••• 4321',
+            posted_at_utc: t0 + 20_000,
+            tz_iana: 'America/Toronto',
+          });
+        expect(tx2Res.status).toBe(201);
+        const tx2Id = tx2Res.body.transaction_id as string;
+
+        // Dismiss tx2 and confirm it leaves the pending inbox
+        const dismissRes = await request(app)
+          .post(`/api/v1/inbox/${tx2Id}/dismiss`)
+          .set('Authorization', `Bearer ${TEST_TOKEN}`)
+          .send({ reason: 'duplicate alert' });
+        expect(dismissRes.status).toBe(200);
+        expect(dismissRes.body.transaction.status).toBe('DISMISSED');
+
+        const inboxAfterDismiss = await request(app)
+          .get('/api/v1/inbox')
+          .set('Authorization', `Bearer ${TEST_TOKEN}`);
+        expect(inboxAfterDismiss.status).toBe(200);
+        expect(inboxAfterDismiss.body.items.map((i: { id: string }) => i.id)).toEqual([tx1Id]);
+
+        // Reject split whose sum != parent amount (10000 cents)
+        const badSplitRes = await request(app)
+          .put(`/api/v1/transactions/${tx1Id}/splits`)
+          .set('Authorization', `Bearer ${TEST_TOKEN}`)
+          .send({
+            splits: [
+              { category_id: 'GROCERIES', amount_minor: 6000 },
+              { category_id: 'SHOPPING', amount_minor: 3500 },
+            ],
+          });
+        expect(badSplitRes.status).toBe(400);
+        expect(badSplitRes.body.expected_minor).toBe(10000);
+        expect(badSplitRes.body.actual_minor).toBe(9500);
+
+        // Accept valid multi-category split summing exactly to 10000 cents
+        const goodSplitRes = await request(app)
+          .put(`/api/v1/transactions/${tx1Id}/splits`)
+          .set('Authorization', `Bearer ${TEST_TOKEN}`)
+          .send({
+            splits: [
+              { category_id: 'GROCERIES', amount_minor: 6500 },
+              { category_id: 'SHOPPING', amount_minor: 3500 },
+            ],
+          });
+        expect(goodSplitRes.status).toBe(200);
+        expect(goodSplitRes.body.splits).toHaveLength(2);
+
+        const getSplitsRes = await request(app)
+          .get(`/api/v1/transactions/${tx1Id}/splits`)
+          .set('Authorization', `Bearer ${TEST_TOKEN}`);
+        expect(getSplitsRes.status).toBe(200);
+        expect(getSplitsRes.body.splits).toHaveLength(2);
+
+        // Reject malformed unified inbox payloads (must NOT silently approve all)
+        expect(
+          (
+            await request(app)
+              .post('/api/v1/spend/inbox/approve')
+              .set('Authorization', `Bearer ${TEST_TOKEN}`)
+              .send({})
+          ).status,
+        ).toBe(400);
+        expect(
+          (
+            await request(app)
+              .post('/api/v1/spend/inbox/approve')
+              .set('Authorization', `Bearer ${TEST_TOKEN}`)
+              .send({ approve_all: false })
+          ).status,
+        ).toBe(400);
+
+        // Approve tx1 via unified endpoint and verify stats attributes splits accurately
+        const approveUnified = await request(app)
+          .post('/api/v1/spend/inbox/approve')
+          .set('Authorization', `Bearer ${TEST_TOKEN}`)
+          .send({ transaction_id: tx1Id, action: 'approve' });
+        expect(approveUnified.status).toBe(200);
+        expect(approveUnified.body.transaction.status).toBe('APPROVED');
+
+        const statsRes = await request(app)
+          .get('/api/v1/spend/stats?month=2026-12')
+          .set('Authorization', `Bearer ${TEST_TOKEN}`);
+        expect(statsRes.status).toBe(200);
+        const byCat = Object.fromEntries(
+          (statsRes.body.categoryBreakdown as Array<{ category: string; totalMinor: number }>).map(
+            (c) => [c.category, c.totalMinor],
+          ),
+        );
+        expect(byCat.GROCERIES).toBe(6500);
+        expect(byCat.SHOPPING).toBe(3500);
+
+        // Raw notification capture log returns all 3 events newest-first and supports filtering
+        const rawAll = await request(app)
+          .get('/api/v1/notifications/raw-log?limit=2')
+          .set('Authorization', `Bearer ${TEST_TOKEN}`);
+        expect(rawAll.status).toBe(200);
+        expect(rawAll.body.events).toHaveLength(2);
+        expect(rawAll.body.has_more).toBe(true);
+        expect(rawAll.body.events[0].linked_transaction_id).toBe(tx2Id);
+
+        const rawDropped = await request(app)
+          .get('/api/v1/notifications/raw-log?filter_status=DROPPED_OTP')
+          .set('Authorization', `Bearer ${TEST_TOKEN}`);
+        expect(rawDropped.status).toBe(200);
+        expect(rawDropped.body.events).toHaveLength(1);
+        expect(rawDropped.body.events[0].linked_transaction_id).toBeNull();
+      } finally {
+        db.close();
+      }
+    });
   });
 });

@@ -29,15 +29,15 @@
 | `borderGlassRim` | `rgba(255,255,255,0.14)` | Liquid Glass top specular inset rim (`0.16` on active pills) |
 | `textPrimary` | `#E3E2E6` | `on-surface` (body/headings; `#FFFFFF` reserved for hero timer/inverted CTA) |
 | `textSecondary` | `#C4C7C9` | `on-surface-variant` (subtitles, timestamps, metadata) |
-| `textMuted` | `#8E9193` | `outline` (placeholders, archived/disabled metadata) |
+| `textMuted` | `#9E9FA2` | Calm neutral silver (lifted from `#8E9193` for WCAG 2.2 AA `>=4.5:1` across `bgSurface1..3` & APCA `>=49`) |
 | `accentPrimary` | `#C0C7D5` | `secondary` (calm slate-silver focus/pace accent) |
 | `priorityPin` | `#F2BE71` | `tertiary-fixed-dim` (muted amber pin, `+02:14` overtime, `N Pending` dot) |
 | `priorityUrgent` | `#FFB4AB` | `error` (muted rose overdue pill w/ `#93000A` at 35% bg) |
-| `timerActive` | `#C4B5FD` | Active focus block progress & primary CTA highlight |
-| `financeSafe` | `#38E2C8` | Under-budget / safe-to-spend (CVD-safe bluish-teal) |
-| `financeWarn` | `#F2BE71` | Overtime stopwatch & pace caution |
-| `financeOver` | `#FF9E82` | Over-budget deficit & 45°-hatched overrun tail (CVD-safe coral; HTML hatch `rgba(201,122,126,0.25)`) |
-| `financeBanked` | `#67D4FC` | Banked annual savings / rollover surplus (ice-cyan) |
+| `timerActive` | `#D4DAE6` | Calm frosted slate-white active focus block progress & highlight (replaces neon violet) |
+| `financeSafe` | `#A3D1C4` | Desaturated sage-teal under-budget / safe-to-spend (CVD-safe lightness separation; replaces neon cyan) |
+| `financeWarn` | `#F2BE71` | Overtime stopwatch & pace caution (muted amber) |
+| `financeOver` | `#D48682` | Desaturated terracotta-rose over-budget deficit & 45°-hatched overrun tail (anchored to Stitch `#C97A7E`, lifted for AA; hatch `rgba(201,122,126,0.25)`) |
+| `financeBanked` | `#85A5CC` | Desaturated steel-blue banked annual savings / rollover surplus (replaces bright ice-cyan) |
 
 ### Light Porcelain
 | Token | Hex / Value | Stitch HTML Source Role |
@@ -50,14 +50,14 @@
 | `borderHairline` | `rgba(199,198,203,0.40)` | `outline-variant` (`#C7C6CB` at 40%) |
 | `textPrimary` | `#151C27` | `on-surface` (deep slate ink; `#000000` for primary CTA) |
 | `textSecondary` | `#46464A` | `on-surface-variant` |
-| `textMuted` | `#76777B` | `outline` |
-| `accentPrimary` | `#1A56C4` | Interactive brand focus anchor |
-| `priorityPin` | `#9A4406` | Pinned high-priority amber (high contrast on porcelain) |
-| `priorityUrgent` | `#BA1A1A` | Overdue & critical alerts |
-| `timerActive` | `#6324C7` | Active focus block accent |
+| `textMuted` | `#5B5D62` | Calm slate outline (darkened from `#76777B` to pass WCAG 2.2 AA `>=5.0:1` across all porcelain surfaces) |
+| `accentPrimary` | `#354F73` | Calm institutional slate-navy focus anchor |
+| `priorityPin` | `#945B00` | Pinned high-priority golden-ochre (CVD-separated from over-budget crimson) |
+| `priorityUrgent` | `#9E1420` | Overdue & critical alerts (deep institutional burgundy) |
+| `timerActive` | `#2D3748` | Monochrome charcoal-slate active focus block accent |
 | `financeSafe` | `#3A665E` | Under-budget / safe-to-spend (Stitch sage-teal) |
-| `financeWarn` | `#9A4406` | Overtime & pace caution |
-| `financeOver` | `#BA1A1A` | Over-budget & 45°-hatched tail (`rgba(186,26,26,0.14)`) |
+| `financeWarn` | `#945B00` | Overtime & pace caution (golden-ochre) |
+| `financeOver` | `#9E1420` | Over-budget & 45°-hatched tail (`rgba(186,26,26,0.14)`) |
 | `financeBanked` | `#304962` | Banked annual savings (`on-tertiary-fixed-variant` + `#AFC9E8`) |
 
 > **Baseline Reconciliation Note:** Stitch's `tudu_spend_stats_dark/code.html` rendered cards at `12px` (`rounded-xl`) and `tudu_spend_ledger` at `16px` (`rounded-2xl`); Tudu v1 standardizes all primary content cards to **`20dp`** per the PRD and Tasks/Focus/Light Stats screens.

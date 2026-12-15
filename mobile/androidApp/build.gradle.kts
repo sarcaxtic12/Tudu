@@ -5,7 +5,11 @@ plugins {
 
 android {
     namespace = "com.hyder.tudu"
-    compileSdk = libs.versions.android.compileSdk.get().toInt()
+    compileSdk {
+        version = release(libs.versions.android.compileSdk.get().toInt()) {
+            minorApiLevel = 1
+        }
+    }
 
     defaultConfig {
         applicationId = "com.hyder.tudu"
@@ -33,5 +37,8 @@ android {
 
 dependencies {
     implementation(project(":composeApp"))
+    implementation(project(":shared"))
+    implementation(project(":core:designsystem"))
     implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.work.runtime)
 }

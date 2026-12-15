@@ -5,6 +5,11 @@ import { ACTIVE_DAYS_MON_FRI, daysInMonth, isDayActive, previousMonths } from '.
  * Matches SPEC.md §4.1 & §4.4. ZERO floating-point money math. ZERO Express imports.
  */
 
+export interface BudgetCategorySplitInput {
+  readonly categoryId: string;
+  readonly amountMinor: number;
+}
+
 export interface BudgetTransactionInput {
   readonly id: string;
   readonly logicalDate: string; // YYYY-MM-DD
@@ -14,6 +19,7 @@ export interface BudgetTransactionInput {
   readonly status: string;
   readonly category: string;
   readonly merchantName: string;
+  readonly splits?: readonly BudgetCategorySplitInput[] | undefined;
 }
 
 export interface MonthlyBudgetConfig {
@@ -273,9 +279,21 @@ export function computeMonthlyStats(params: {
     const amt = Math.trunc(tx.homeAmountMinor);
     totalForBreakdown += amt;
 
-    const cat = tx.category || 'UNCATEGORIZED';
-    const prevCat = catTotals.get(cat) ?? { totalMinor: 0, txCount: 0 };
-    catTotals.set(cat, { totalMinor: prevCat.totalMinor + amt, txCount: prevCat.txCount + 1 });
+    if (tx.splits && tx.splits.length > 0) {
+      for (const split of tx.splits) {
+        const splitCat = split.categoryId || 'UNCATEGORIZED';
+        const splitAmt = Math.trunc(split.amountMinor);
+        const prevCat = catTotals.get(splitCat) ?? { totalMinor: 0, txCount: 0 };
+        catTotals.set(splitCat, {
+          totalMinor: prevCat.totalMinor + splitAmt,
+          txCount: prevCat.txCount + 1,
+        });
+      }
+    } else {
+      const cat = tx.category || 'UNCATEGORIZED';
+      const prevCat = catTotals.get(cat) ?? { totalMinor: 0, txCount: 0 };
+      catTotals.set(cat, { totalMinor: prevCat.totalMinor + amt, txCount: prevCat.txCount + 1 });
+    }
 
     const merch = tx.merchantName || 'Unknown';
     const prevMerch = merchTotals.get(merch) ?? { totalMinor: 0, visitCount: 0 };

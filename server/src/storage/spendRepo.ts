@@ -70,6 +70,17 @@ export interface RawEventRecord {
   readonly created_at_utc: number;
 }
 
+export interface RawEventLogRecord extends RawEventRecord {
+  readonly linked_transaction_id: string | null;
+}
+
+export interface TransactionSplitRecord {
+  readonly id: string;
+  readonly transaction_id: string;
+  readonly category_id: string;
+  readonly amount_minor: number;
+}
+
 export interface UserMerchantRuleRecord {
   readonly id: string;
   readonly normalized_merchant: string;
@@ -177,6 +188,22 @@ function rowToRawEvent(row: SqlRow): RawEventRecord {
     posted_at_utc: asNumber(row.posted_at_utc),
     filter_status: asString(row.filter_status),
     created_at_utc: asNumber(row.created_at_utc),
+  };
+}
+
+function rowToRawEventLog(row: SqlRow): RawEventLogRecord {
+  return {
+    ...rowToRawEvent(row),
+    linked_transaction_id: asNullableString(row.linked_transaction_id),
+  };
+}
+
+function rowToTransactionSplit(row: SqlRow): TransactionSplitRecord {
+  return {
+    id: asString(row.id),
+    transaction_id: asString(row.transaction_id),
+    category_id: asString(row.category_id),
+    amount_minor: asNumber(row.amount_minor),
   };
 }
 
@@ -599,6 +626,90 @@ export class SpendRepo {
       .run(rawEventId, transactionId);
   }
 
+  public listRawEvents(params: {
+    limit: number;
+    beforePostedAtUtc?: number | null | undefined;
+    filterStatus?: string | null | undefined;
+    source?: string | null | undefined;
+  }): RawEventLogRecord[] {
+    const clauses: string[] = [];
+    const args: Array<string | number> = [];
+
+    if (params.beforePostedAtUtc !== undefined && params.beforePostedAtUtc !== null) {
+      clauses.push('re.posted_at_utc < ?');
+      args.push(Math.trunc(params.beforePostedAtUtc));
+    }
+    if (params.filterStatus) {
+      clauses.push('re.filter_status = ?');
+      args.push(params.filterStatus);
+    }
+    if (params.source) {
+      clauses.push('re.source = ?');
+      args.push(params.source);
+    }
+
+    const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
+    args.push(Math.max(1, Math.trunc(params.limit)));
+
+    return this.database
+      .getAll(
+        `SELECT re.*,
+                (SELECT rel.transaction_id FROM raw_event_links rel WHERE rel.raw_event_id = re.id LIMIT 1) AS linked_transaction_id
+         FROM raw_events re
+         ${whereSql}
+         ORDER BY re.posted_at_utc DESC, re.id DESC
+         LIMIT ?`,
+        ...args,
+      )
+      .map(rowToRawEventLog);
+  }
+
+  public listSplitsForTransaction(transactionId: string): TransactionSplitRecord[] {
+    return this.database
+      .getAll(
+        'SELECT * FROM transaction_splits WHERE transaction_id = ? ORDER BY id ASC',
+        transactionId,
+      )
+      .map(rowToTransactionSplit);
+  }
+
+  public listSplitsByTransactionIds(
+    transactionIds: readonly string[],
+  ): Map<string, TransactionSplitRecord[]> {
+    const map = new Map<string, TransactionSplitRecord[]>();
+    if (transactionIds.length === 0) return map;
+    const placeholders = transactionIds.map(() => '?').join(', ');
+    const rows = this.database
+      .getAll(
+        `SELECT * FROM transaction_splits WHERE transaction_id IN (${placeholders}) ORDER BY id ASC`,
+        ...transactionIds,
+      )
+      .map(rowToTransactionSplit);
+    for (const split of rows) {
+      const list = map.get(split.transaction_id) ?? [];
+      list.push(split);
+      map.set(split.transaction_id, list);
+    }
+    return map;
+  }
+
+  public replaceTransactionSplits(
+    transactionId: string,
+    splits: readonly TransactionSplitRecord[],
+  ): TransactionSplitRecord[] {
+    this.database.db
+      .prepare('DELETE FROM transaction_splits WHERE transaction_id = ?')
+      .run(transactionId);
+
+    const insertStmt = this.database.db.prepare(
+      'INSERT INTO transaction_splits (id, transaction_id, category_id, amount_minor) VALUES (?, ?, ?, ?)',
+    );
+    for (const split of splits) {
+      insertStmt.run(split.id, transactionId, split.category_id, Math.trunc(split.amount_minor));
+    }
+    return this.listSplitsForTransaction(transactionId);
+  }
+
   public findUserMerchantRule(
     normalizedMerchant: string,
     instrumentId?: string | null,
@@ -749,6 +860,16 @@ export class SpendRepo {
     return this.database
       .getAll("SELECT * FROM inbox_pairs WHERE status = 'REVIEW' ORDER BY created_at_utc DESC")
       .map(rowToInboxPair);
+  }
+
+  public resolveOpenPairsForTransaction(txId: string, status: string, resolvedAtUtc: number): void {
+    this.database.db
+      .prepare(
+        `UPDATE inbox_pairs
+         SET status = ?, resolved_at_utc = ?
+         WHERE status = 'REVIEW' AND (primary_tx_id = ? OR secondary_tx_id = ?)`,
+      )
+      .run(status, resolvedAtUtc, txId, txId);
   }
 
   public upsertMonthlyMetricRollup(rollup: MonthlyMetricRollupRecord): void {

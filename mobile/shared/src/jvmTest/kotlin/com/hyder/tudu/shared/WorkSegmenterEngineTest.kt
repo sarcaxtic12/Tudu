@@ -1,0 +1,161 @@
+package com.hyder.tudu.shared
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class WorkSegmenterEngineTest {
+
+    @Test
+    fun buildsRoundRobinAndFocusSchedulesWithSmallTailMergeAndCustomBreaks() {
+        val tasks = listOf(
+            SegmenterTaskInput("t1", "COMP 2804", estimatedMinutes = 70, priority = 1), // 30 + 30 + 10 -> 10m tail merges -> 30 + 40
+            SegmenterTaskInput("t2", "Study Stats", estimatedMinutes = 35, priority = 2), // 30 + 5 -> 5m tail merges -> 35
+        )
+        val rr = WorkSegmenterEngine.buildSchedule(
+            config = SegmenterConfig(
+                window = WorkWindow(startMinuteOfDay = 9 * 60, endMinuteOfDay = 17 * 60),
+                mode = ScheduleMode.ROUND_ROBIN,
+                defaultBreakMinutes = 10,
+                roundRobinQuantumMinutes = 30,
+                perBreakOverrides = mapOf(0 to BreakOverride.Minutes(15), 1 to BreakOverride.Skip),
+            ),
+            tasks = tasks,
+        )
+
+        val workBlocks = rr.blocks.filter { it.kind == SegmentKind.WORK }
+        assertEquals(3, workBlocks.size) // t1(30), t2(35), t1(40)
+        assertEquals(listOf(30, 35, 40), workBlocks.map { it.plannedMinutes })
+
+        val breakBlocks = rr.blocks.filter { it.kind == SegmentKind.BREAK }
+        assertEquals(1, breakBlocks.size) // slot 0 = 15m custom, slot 1 = skipped
+        assertEquals(15, breakBlocks[0].plannedMinutes)
+        assertTrue(breakBlocks[0].isCustomBreak)
+
+        val focus = WorkSegmenterEngine.buildSchedule(
+            config = SegmenterConfig(
+                window = WorkWindow(9 * 60, 17 * 60),
+                mode = ScheduleMode.FOCUS,
+                defaultBreakMinutes = 5,
+            ),
+            tasks = tasks,
+        )
+        assertEquals(listOf(70, 35), focus.blocks.filter { it.kind == SegmentKind.WORK }.map { it.plannedMinutes })
+    }
+
+    @Test
+    fun detectsOverflowAndAppliesAllThreeResolutions() {
+        val tasks = listOf(
+            SegmenterTaskInput("t1", "Deep Work A", estimatedMinutes = 60, priority = 1),
+            SegmenterTaskInput("t2", "Deep Work B", estimatedMinutes = 60, priority = 3),
+        )
+        val initial = WorkSegmenterEngine.buildSchedule(
+            config = SegmenterConfig(
+                window = WorkWindow(9 * 60, 10 * 60 + 30), // 90m window, schedule needs 130m
+                mode = ScheduleMode.FOCUS,
+                defaultBreakMinutes = 10,
+            ),
+            tasks = tasks,
+        )
+        val prompt = assertIs<SegmenterPrompt.Overflow>(initial.activePrompt)
+        assertEquals(40, prompt.overflowMinutes)
+
+        val extended = WorkSegmenterEngine.applyOverflowResolution(initial, OverflowResolution.EXTEND_END)
+        assertEquals(11 * 60 + 10, extended.config.window.endMinuteOfDay)
+        assertNull(extended.activePrompt)
+
+        val scaled = WorkSegmenterEngine.applyOverflowResolution(initial, OverflowResolution.SCALE_DOWN)
+        assertTrue(scaled.projectedEndMinuteOfDay <= initial.config.window.endMinuteOfDay)
+
+        val deferred = WorkSegmenterEngine.applyOverflowResolution(initial, OverflowResolution.DEFER)
+        assertTrue(deferred.projectedEndMinuteOfDay <= initial.config.window.endMinuteOfDay)
+        assertEquals(listOf("t2"), deferred.deferredTaskIds)
+    }
+
+    @Test
+    fun handlesLateStartSilentThresholdVsPromptAndPauseShiftVsTrim() {
+        val base = WorkSegmenterEngine.buildSchedule(
+            config = SegmenterConfig(
+                window = WorkWindow(9 * 60, 12 * 60),
+                mode = ScheduleMode.FOCUS,
+                defaultBreakMinutes = 10,
+                lateStartSilentThresholdMinutes = 5,
+            ),
+            tasks = listOf(
+                SegmenterTaskInput("t1", "A", 30),
+                SegmenterTaskInput("t2", "B", 30),
+            ),
+        )
+
+        // 4m late <= 5m threshold -> silently shifts without prompt
+        val silent = WorkSegmenterEngine.evaluateLateStart(base, 9 * 60 + 4)
+        assertNull(silent.activePrompt)
+        assertEquals(9 * 60 + 4, silent.blocks.first().startMinuteOfDay)
+
+        // 12m late > 5m threshold -> raises LateStart prompt
+        val late = WorkSegmenterEngine.evaluateLateStart(base, 9 * 60 + 12)
+        assertIs<SegmenterPrompt.LateStart>(late.activePrompt)
+        val trimmed = WorkSegmenterEngine.applyLateStartResolution(late, 9 * 60 + 12, LateStartResolution.TRIM_BREAKS)
+        assertEquals(BlockStatus.SKIPPED, trimmed.blocks[1].status)
+
+        // Pause > 5m triggers LongPause prompt; TRIM_BREAKS absorbs delay into upcoming break
+        var live = WorkSegmenterEngine.startNextUpcomingBlock(base)
+        live = WorkSegmenterEngine.pauseActiveBlock(live, pausedAtUtc = 1_000_000L, reasonTag = "call")
+        live = WorkSegmenterEngine.resumeActiveBlock(live, resumedAtUtc = 1_000_000L + 360_000L) // 6m pause
+        val pausePrompt = assertIs<SegmenterPrompt.LongPause>(live.activePrompt)
+        assertEquals(360L, pausePrompt.pauseDurationSec)
+        val resolvedTrim = WorkSegmenterEngine.applyLongPauseResolution(live, 360L, LongPauseResolution.TRIM_BREAKS)
+        assertEquals(4, resolvedTrim.blocks[1].plannedMinutes) // 10m break trimmed by 6m -> 4m
+    }
+
+    @Test
+    fun tracksSilentAutoOvertimeMidSessionEditsAndEarlyCompletionReclaim() {
+        val base = WorkSegmenterEngine.buildSchedule(
+            config = SegmenterConfig(
+                window = WorkWindow(9 * 60, 12 * 60),
+                mode = ScheduleMode.FOCUS,
+                defaultBreakMinutes = 10,
+            ),
+            tasks = listOf(
+                SegmenterTaskInput("t1", "First", 30),
+                SegmenterTaskInput("t2", "Second", 30),
+                SegmenterTaskInput("t3", "Third", 20),
+            ),
+        )
+
+        var state = WorkSegmenterEngine.startNextUpcomingBlock(base)
+        // Mid-session reorder of unstarted t2 and t3 while t1 is active
+        val secondId = state.blocks.first { it.taskId == "t2" }.id
+        val thirdId = state.blocks.first { it.taskId == "t3" }.id
+        state = WorkSegmenterEngine.reorderRemainingWorkBlocks(state, secondId, thirdId)
+        assertEquals("t3", state.blocks[2].taskId)
+
+        // Tick past 30m -> silent auto-overtime at 00:00 with +45s overtime
+        state = WorkSegmenterEngine.tick(state, elapsedSec = 1845L)
+        assertEquals(BlockStatus.OVERTIME, state.activeBlock?.status)
+        assertEquals(45L, state.activeBlock?.overtimeSec)
+        assertIs<SegmenterPrompt.BlockEndDecision>(state.activePrompt)
+
+        // Complete & skip next break -> t3 becomes active immediately
+        state = WorkSegmenterEngine.applyBlockEndAction(state, BlockEndAction.CompleteAndAdvance(skipNextBreak = true))
+        assertEquals(TerminationReason.COMPLETED_OVERTIME, state.blocks[0].terminationReason)
+        assertEquals(BlockStatus.SKIPPED, state.blocks[1].status)
+        assertEquals(BlockStatus.ACTIVE, state.blocks[2].status)
+
+        // Complete t3 early after 5m (15m reclaimed) -> Bank Buffer
+        state = WorkSegmenterEngine.tick(state, elapsedSec = 300L)
+        state = WorkSegmenterEngine.completeActiveBlockEarly(state)
+        assertEquals(TerminationReason.COMPLETED_EARLY, state.blocks[2].terminationReason)
+        val earlyPrompt = assertIs<SegmenterPrompt.EarlyCompletion>(state.activePrompt)
+        assertEquals(900L, earlyPrompt.reclaimedSec)
+
+        state = WorkSegmenterEngine.applyEarlyCompletionResolution(state, EarlyCompletionResolution.BANK_BUFFER)
+        assertEquals(900L, state.bankedBufferSec)
+
+        // Hybrid logarithmic height clamp check: 68..156 dp
+        assertTrue(WorkSegmenterEngine.computeWorkBlockHeightDp(5) >= 68f)
+        assertEquals(156f, WorkSegmenterEngine.computeWorkBlockHeightDp(300))
+    }
+}

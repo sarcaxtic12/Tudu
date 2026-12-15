@@ -30,11 +30,68 @@ const ingestNotificationSchema = z.object({
   fx_rate_to_cad: z.number().positive().optional(),
 });
 
+const splitItemSchema = z.object({
+  id: z.string().min(1).optional(),
+  category_id: z.string().min(1),
+  amount_minor: z.number().int().positive(),
+});
+
+const putSplitsSchema = z.object({
+  splits: z.array(splitItemSchema).max(20),
+});
+
 const approveSingleSchema = z.object({
   category: z.string().min(1).optional(),
   envelope_id: z.string().nullable().optional(),
   is_excluded_large: z.boolean().optional(),
   save_merchant_rule: z.boolean().optional(),
+  splits: z.array(splitItemSchema).max(20).optional(),
+});
+
+const dismissSingleSchema = z.object({
+  reason: z.string().max(500).optional(),
+});
+
+const unifiedInboxActionSchema = z
+  .object({
+    approve_all: z.boolean().optional(),
+    transaction_id: z.string().min(1).optional(),
+    action: z.enum(['approve', 'dismiss']).optional(),
+    pair_id: z.string().min(1).optional(),
+    pair_action: z.enum(['merge', 'keep_both', 'dismiss']).optional(),
+    category: z.string().min(1).optional(),
+    envelope_id: z.string().nullable().optional(),
+    is_excluded_large: z.boolean().optional(),
+    save_merchant_rule: z.boolean().optional(),
+    reason: z.string().max(500).optional(),
+    splits: z.array(splitItemSchema).max(20).optional(),
+  })
+  .superRefine((val, ctx) => {
+    const isApproveAll = val.approve_all === true;
+    const isPair = val.pair_id !== undefined || val.pair_action !== undefined;
+    const isSingle = val.transaction_id !== undefined;
+    const modeCount = Number(isApproveAll) + Number(isPair) + Number(isSingle);
+
+    if (modeCount !== 1) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Must specify exactly one of approve_all=true, pair_id+pair_action, or transaction_id',
+      });
+      return;
+    }
+    if (isPair && (!val.pair_id || !val.pair_action)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Both pair_id and pair_action are required for pair resolution',
+      });
+    }
+  });
+
+const rawLogQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(200).default(50),
+  before_posted_at_utc: z.coerce.number().int().nonnegative().optional(),
+  filter_status: z.string().min(1).max(64).optional(),
+  source: z.enum(['CIBC', 'WALLET', 'UNKNOWN']).optional(),
 });
 
 const cibcCsvSchema = z.object({
@@ -66,7 +123,10 @@ function parseTxMetadata(json: string | null): TxMetadata {
   }
 }
 
-function txToBudgetInput(tx: TransactionRecord): BudgetTransactionInput {
+function txToBudgetInput(
+  tx: TransactionRecord,
+  splits?: readonly { readonly category_id: string; readonly amount_minor: number }[] | undefined,
+): BudgetTransactionInput {
   const meta = parseTxMetadata(tx.metadata_json);
   return {
     id: tx.id,
@@ -77,6 +137,10 @@ function txToBudgetInput(tx: TransactionRecord): BudgetTransactionInput {
     status: tx.status,
     category: meta.category ?? 'UNCATEGORIZED',
     merchantName: meta.canonical_merchant ?? meta.normalized_merchant ?? tx.merchant_id ?? 'Unknown',
+    splits:
+      splits && splits.length > 0
+        ? splits.map((s) => ({ categoryId: s.category_id, amountMinor: s.amount_minor }))
+        : undefined,
   };
 }
 
@@ -305,12 +369,44 @@ export function createSpendRouter(params: {
           const primaryId = cibcIsIncoming ? createdTx.id : matched.id;
           const secondaryId = cibcIsIncoming ? matched.id : createdTx.id;
 
+          const secondaryRow = spendRepo.getTransactionById(secondaryId);
+          const primaryRow = spendRepo.getTransactionById(primaryId);
+          const secSeq = syncRepo.recordChangeAndEvent({
+            entityType: 'transaction',
+            entityId: secondaryId,
+            op: 'upsert',
+            version: (secondaryRow?.version ?? 1) + 1,
+            logicalDate: secondaryRow?.logical_date ?? createdTx.logical_date,
+            occurredAtUtc: postedAtUtc,
+            payload: {
+              ...(secondaryRow ?? { id: secondaryId }),
+              status: 'MERGED_SECONDARY',
+              version: (secondaryRow?.version ?? 1) + 1,
+            },
+            eventType: 'transaction.auto_merged',
+          });
           database.db
-            .prepare("UPDATE transactions SET status = 'MERGED_SECONDARY', version = version + 1 WHERE id = ?")
-            .run(secondaryId);
+            .prepare("UPDATE transactions SET status = 'MERGED_SECONDARY', version = version + 1, server_seq = ? WHERE id = ?")
+            .run(secSeq, secondaryId);
+
+          const priSeq = syncRepo.recordChangeAndEvent({
+            entityType: 'transaction',
+            entityId: primaryId,
+            op: 'upsert',
+            version: (primaryRow?.version ?? 1) + 1,
+            logicalDate: primaryRow?.logical_date ?? createdTx.logical_date,
+            occurredAtUtc: postedAtUtc,
+            payload: {
+              ...(primaryRow ?? { id: primaryId }),
+              amount_minor: dedup.winningAmountMinor,
+              home_amount_minor: dedup.winningAmountMinor,
+              version: (primaryRow?.version ?? 1) + 1,
+            },
+            eventType: 'transaction.auto_merged',
+          });
           database.db
-            .prepare('UPDATE transactions SET amount_minor = ?, home_amount_minor = ? WHERE id = ?')
-            .run(dedup.winningAmountMinor, dedup.winningAmountMinor, primaryId);
+            .prepare('UPDATE transactions SET amount_minor = ?, home_amount_minor = ?, version = version + 1, server_seq = ? WHERE id = ?')
+            .run(dedup.winningAmountMinor, dedup.winningAmountMinor, priSeq, primaryId);
 
           const pairId = generateUuidV7(postedAtUtc);
           spendRepo.upsertInboxPair({
@@ -415,34 +511,44 @@ export function createSpendRouter(params: {
 
   router.post('/v1/inbox/approve-all', approveAllHandler);
 
-  router.post('/v1/inbox/:id/approve', (req: Request, res: Response) => {
-    const txId = req.params.id ?? '';
-    const parsed = approveSingleSchema.safeParse(req.body ?? {});
-    if (!parsed.success) {
-      res.status(400).json({ error: 'Invalid approve payload', details: parsed.error.flatten() });
-      return;
-    }
-
-    const existing = spendRepo.getTransactionById(txId);
-    if (!existing) {
-      res.status(404).json({ error: 'Transaction not found' });
-      return;
+  const approveTransaction = (
+    existing: TransactionRecord,
+    opts: z.infer<typeof approveSingleSchema>,
+  ): { ok: true; transaction: TransactionRecord | null } | { ok: false; expectedMinor: number; actualMinor: number } => {
+    if (opts.splits && opts.splits.length > 0) {
+      const expectedMinor = Math.abs(Math.trunc(existing.home_amount_minor));
+      const actualMinor = opts.splits.reduce((acc, s) => acc + Math.trunc(s.amount_minor), 0);
+      if (actualMinor !== expectedMinor) {
+        return { ok: false, expectedMinor, actualMinor };
+      }
     }
 
     const updated = database.withImmediateTransaction(() => {
       const meta = parseTxMetadata(existing.metadata_json);
-      if (parsed.data.category) {
-        meta.category = parsed.data.category;
+      if (opts.category) {
+        meta.category = opts.category;
       }
       const nowUtc = Date.now();
       const nextExcluded =
-        parsed.data.is_excluded_large !== undefined
-          ? parsed.data.is_excluded_large
+        opts.is_excluded_large !== undefined
+          ? opts.is_excluded_large
             ? 1
             : 0
           : existing.is_excluded_large;
-      const nextEnvelope =
-        parsed.data.envelope_id !== undefined ? parsed.data.envelope_id : existing.envelope_id;
+      const nextEnvelope = opts.envelope_id !== undefined ? opts.envelope_id : existing.envelope_id;
+
+      let savedSplits = undefined;
+      if (opts.splits !== undefined) {
+        savedSplits = spendRepo.replaceTransactionSplits(
+          existing.id,
+          opts.splits.map((s) => ({
+            id: s.id ?? generateUuidV7(nowUtc),
+            transaction_id: existing.id,
+            category_id: s.category_id,
+            amount_minor: Math.trunc(s.amount_minor),
+          })),
+        );
+      }
 
       const seq = syncRepo.recordChangeAndEvent({
         entityType: 'transaction',
@@ -457,6 +563,8 @@ export function createSpendRouter(params: {
           is_excluded_large: nextExcluded,
           status: 'APPROVED',
           metadata_json: JSON.stringify(meta),
+          version: existing.version + 1,
+          ...(savedSplits !== undefined ? { splits: savedSplits } : {}),
         },
         eventType: 'transaction.approved',
       });
@@ -470,7 +578,7 @@ export function createSpendRouter(params: {
         )
         .run(nextEnvelope, nextExcluded, JSON.stringify(meta), seq, existing.id);
 
-      if (parsed.data.save_merchant_rule && meta.normalized_merchant && meta.category) {
+      if (opts.save_merchant_rule && meta.normalized_merchant && meta.category) {
         spendRepo.upsertUserMerchantRule({
           id: generateUuidV7(nowUtc),
           normalized_merchant: meta.normalized_merchant,
@@ -485,8 +593,183 @@ export function createSpendRouter(params: {
       return spendRepo.getTransactionById(existing.id);
     });
 
-    res.status(200).json({ transaction: updated });
+    return { ok: true, transaction: updated };
+  };
+
+  const dismissTransaction = (existing: TransactionRecord, reason?: string): TransactionRecord | null =>
+    database.withImmediateTransaction(() => {
+      const nowUtc = Date.now();
+      const nextNotes = reason ? (existing.notes ? `${existing.notes}\n${reason}` : reason) : existing.notes;
+      const seq = syncRepo.recordChangeAndEvent({
+        entityType: 'transaction',
+        entityId: existing.id,
+        op: 'upsert',
+        version: existing.version + 1,
+        logicalDate: existing.logical_date,
+        occurredAtUtc: nowUtc,
+        payload: {
+          ...existing,
+          status: 'DISMISSED',
+          notes: nextNotes,
+          version: existing.version + 1,
+        },
+        eventType: 'transaction.dismissed',
+      });
+
+      database.db
+        .prepare(
+          `UPDATE transactions
+           SET status = 'DISMISSED', notes = ?, version = version + 1, server_seq = ?
+           WHERE id = ?`,
+        )
+        .run(nextNotes, seq, existing.id);
+
+      spendRepo.resolveOpenPairsForTransaction(existing.id, 'DISMISSED', nowUtc);
+      return spendRepo.getTransactionById(existing.id);
+    });
+
+  router.post('/v1/inbox/:id/approve', (req: Request, res: Response) => {
+    const txId = req.params.id ?? '';
+    const parsed = approveSingleSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid approve payload', details: parsed.error.flatten() });
+      return;
+    }
+
+    const existing = spendRepo.getTransactionById(txId);
+    if (!existing) {
+      res.status(404).json({ error: 'Transaction not found' });
+      return;
+    }
+
+    const out = approveTransaction(existing, parsed.data);
+    if (!out.ok) {
+      res.status(400).json({
+        error: 'Split amounts must sum exactly to transaction amount',
+        expected_minor: out.expectedMinor,
+        actual_minor: out.actualMinor,
+      });
+      return;
+    }
+
+    res.status(200).json({ transaction: out.transaction });
   });
+
+  const handleDismiss = (req: Request, res: Response): void => {
+    const txId = req.params.id ?? '';
+    const parsed = dismissSingleSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid dismiss payload', details: parsed.error.flatten() });
+      return;
+    }
+
+    const existing = spendRepo.getTransactionById(txId);
+    if (!existing) {
+      res.status(404).json({ error: 'Transaction not found' });
+      return;
+    }
+
+    const updated = dismissTransaction(existing, parsed.data.reason);
+    res.status(200).json({ transaction: updated });
+  };
+
+  router.post('/v1/inbox/:id/dismiss', handleDismiss);
+  router.post('/v1/spend/inbox/:id/dismiss', handleDismiss);
+
+  router.get('/v1/transactions/:id/splits', (req: Request, res: Response) => {
+    const txId = req.params.id ?? '';
+    const existing = spendRepo.getTransactionById(txId);
+    if (!existing) {
+      res.status(404).json({ error: 'Transaction not found' });
+      return;
+    }
+    const splits = spendRepo.listSplitsForTransaction(txId);
+    res.status(200).json({ transaction_id: txId, splits });
+  });
+
+  router.put('/v1/transactions/:id/splits', (req: Request, res: Response) => {
+    const txId = req.params.id ?? '';
+    const parsed = putSplitsSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid splits payload', details: parsed.error.flatten() });
+      return;
+    }
+
+    const existing = spendRepo.getTransactionById(txId);
+    if (!existing) {
+      res.status(404).json({ error: 'Transaction not found' });
+      return;
+    }
+
+    const expectedMinor = Math.abs(Math.trunc(existing.home_amount_minor));
+    if (parsed.data.splits.length > 0) {
+      const actualMinor = parsed.data.splits.reduce((acc, s) => acc + Math.trunc(s.amount_minor), 0);
+      if (actualMinor !== expectedMinor) {
+        res.status(400).json({
+          error: 'Split amounts must sum exactly to transaction amount',
+          expected_minor: expectedMinor,
+          actual_minor: actualMinor,
+        });
+        return;
+      }
+    }
+
+    const savedSplits = database.withImmediateTransaction(() => {
+      const nowUtc = Date.now();
+      const replaced = spendRepo.replaceTransactionSplits(
+        existing.id,
+        parsed.data.splits.map((s) => ({
+          id: s.id ?? generateUuidV7(nowUtc),
+          transaction_id: existing.id,
+          category_id: s.category_id,
+          amount_minor: Math.trunc(s.amount_minor),
+        })),
+      );
+      const seq = syncRepo.recordChangeAndEvent({
+        entityType: 'transaction',
+        entityId: existing.id,
+        op: 'upsert',
+        version: existing.version + 1,
+        logicalDate: existing.logical_date,
+        occurredAtUtc: nowUtc,
+        payload: { ...existing, version: existing.version + 1, splits: replaced },
+        eventType: 'transaction.splits_updated',
+      });
+      database.db
+        .prepare('UPDATE transactions SET version = version + 1, server_seq = ? WHERE id = ?')
+        .run(seq, existing.id);
+      return replaced;
+    });
+
+    res.status(200).json({ transaction_id: existing.id, splits: savedSplits });
+  });
+
+  const handleRawLog = (req: Request, res: Response): void => {
+    const parsed = rawLogQuerySchema.safeParse(req.query);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid raw-log query parameters', details: parsed.error.flatten() });
+      return;
+    }
+
+    const { limit, before_posted_at_utc, filter_status, source } = parsed.data;
+    const rows = spendRepo.listRawEvents({
+      limit: limit + 1,
+      beforePostedAtUtc: before_posted_at_utc,
+      filterStatus: filter_status,
+      source,
+    });
+    const hasMore = rows.length > limit;
+    const events = hasMore ? rows.slice(0, limit) : rows;
+    const last = events[events.length - 1];
+    res.status(200).json({
+      events,
+      has_more: hasMore,
+      next_before_posted_at_utc: last ? last.posted_at_utc : null,
+    });
+  };
+
+  router.get('/v1/notifications/raw-log', handleRawLog);
+  router.get('/v1/spend/raw-events', handleRawLog);
 
   router.post('/v1/inbox/:id/unmerge', (req: Request, res: Response) => {
     const idParam = req.params.id ?? '';
@@ -527,29 +810,122 @@ export function createSpendRouter(params: {
     res.status(200).json(out);
   });
 
-  // Unified SPEC.md §5 endpoint supporting approve-all or single id
+  // Unified SPEC.md §5 endpoint supporting approve-all, single approve/dismiss, or pair resolution
   router.post('/v1/spend/inbox/approve', (req: Request, res: Response) => {
-    if (req.body && typeof req.body === 'object' && (req.body as { approve_all?: boolean }).approve_all) {
+    const parsed = unifiedInboxActionSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid inbox action payload', details: parsed.error.flatten() });
+      return;
+    }
+
+    const d = parsed.data;
+    if (d.approve_all) {
       approveAllHandler(req, res);
       return;
     }
-    const txId =
-      req.body && typeof req.body === 'object' ? (req.body as { transaction_id?: string }).transaction_id : undefined;
-    if (!txId) {
-      approveAllHandler(req, res);
+
+    if (d.pair_id && d.pair_action) {
+      const pair = spendRepo.getInboxPairById(d.pair_id);
+      if (!pair) {
+        res.status(404).json({ error: 'Inbox pair not found' });
+        return;
+      }
+      const pairResult = database.withImmediateTransaction(() => {
+        const nowUtc = Date.now();
+        const secondary = spendRepo.getTransactionById(pair.secondary_tx_id);
+        if (d.pair_action === 'merge') {
+          const seq = syncRepo.recordChangeAndEvent({
+            entityType: 'transaction',
+            entityId: pair.secondary_tx_id,
+            op: 'upsert',
+            version: (secondary?.version ?? 0) + 1,
+            logicalDate: secondary?.logical_date ?? null,
+            occurredAtUtc: nowUtc,
+            payload: {
+              ...(secondary ?? { id: pair.secondary_tx_id }),
+              status: 'MERGED_SECONDARY',
+              version: (secondary?.version ?? 0) + 1,
+            },
+            eventType: 'transaction.pair_merged',
+          });
+          database.db
+            .prepare(
+              "UPDATE transactions SET status = 'MERGED_SECONDARY', version = version + 1, server_seq = ? WHERE id = ?",
+            )
+            .run(seq, pair.secondary_tx_id);
+          database.db
+            .prepare("UPDATE inbox_pairs SET status = 'MERGED', resolved_at_utc = ? WHERE id = ?")
+            .run(nowUtc, pair.id);
+          return { pair_id: pair.id, status: 'MERGED', primary_tx_id: pair.primary_tx_id, secondary_tx_id: pair.secondary_tx_id };
+        }
+        if (d.pair_action === 'keep_both') {
+          database.db
+            .prepare("UPDATE inbox_pairs SET status = 'KEPT_BOTH', resolved_at_utc = ? WHERE id = ?")
+            .run(nowUtc, pair.id);
+          return { pair_id: pair.id, status: 'KEPT_BOTH', primary_tx_id: pair.primary_tx_id, secondary_tx_id: pair.secondary_tx_id };
+        }
+        // dismiss
+        const seq = syncRepo.recordChangeAndEvent({
+          entityType: 'transaction',
+          entityId: pair.secondary_tx_id,
+          op: 'upsert',
+          version: (secondary?.version ?? 0) + 1,
+          logicalDate: secondary?.logical_date ?? null,
+          occurredAtUtc: nowUtc,
+          payload: {
+            ...(secondary ?? { id: pair.secondary_tx_id }),
+            status: 'DISMISSED',
+            version: (secondary?.version ?? 0) + 1,
+          },
+          eventType: 'transaction.dismissed',
+        });
+        database.db
+          .prepare(
+            "UPDATE transactions SET status = 'DISMISSED', version = version + 1, server_seq = ? WHERE id = ?",
+          )
+          .run(seq, pair.secondary_tx_id);
+        database.db
+          .prepare("UPDATE inbox_pairs SET status = 'DISMISSED', resolved_at_utc = ? WHERE id = ?")
+          .run(nowUtc, pair.id);
+        return { pair_id: pair.id, status: 'DISMISSED', primary_tx_id: pair.primary_tx_id, secondary_tx_id: pair.secondary_tx_id };
+      });
+      res.status(200).json(pairResult);
       return;
     }
-    const existing = spendRepo.getTransactionById(txId);
+
+    if (!d.transaction_id) {
+      res.status(400).json({ error: 'Invalid inbox action payload' });
+      return;
+    }
+
+    const existing = spendRepo.getTransactionById(d.transaction_id);
     if (!existing) {
       res.status(404).json({ error: 'Transaction not found' });
       return;
     }
-    database.withImmediateTransaction(() => {
-      database.db
-        .prepare("UPDATE transactions SET status = 'APPROVED', version = version + 1 WHERE id = ?")
-        .run(txId);
+
+    if (d.action === 'dismiss') {
+      const updated = dismissTransaction(existing, d.reason);
+      res.status(200).json({ transaction: updated });
+      return;
+    }
+
+    const out = approveTransaction(existing, {
+      category: d.category,
+      envelope_id: d.envelope_id,
+      is_excluded_large: d.is_excluded_large,
+      save_merchant_rule: d.save_merchant_rule,
+      splits: d.splits,
     });
-    res.status(200).json({ transaction: spendRepo.getTransactionById(txId) });
+    if (!out.ok) {
+      res.status(400).json({
+        error: 'Split amounts must sum exactly to transaction amount',
+        expected_minor: out.expectedMinor,
+        actual_minor: out.actualMinor,
+      });
+      return;
+    }
+    res.status(200).json({ transaction: out.transaction });
   });
 
   router.post('/v1/spend/import/cibc-csv', (req: Request, res: Response) => {
@@ -648,7 +1024,9 @@ export function createSpendRouter(params: {
     const currentAssignedMinor = monthAllocations.reduce((s, b) => s + b.current_assigned_minor, 0);
     const activeDaysMask = monthAllocations[0]?.active_days_mask ?? ACTIVE_DAYS_MON_FRI;
 
-    const monthTxs = spendRepo.listTransactionsByMonth(monthKey).map(txToBudgetInput);
+    const monthTxRecords = spendRepo.listTransactionsByMonth(monthKey);
+    const monthSplits = spendRepo.listSplitsByTransactionIds(monthTxRecords.map((t) => t.id));
+    const monthTxs = monthTxRecords.map((t) => txToBudgetInput(t, monthSplits.get(t.id)));
 
     const months = previousMonths(monthKey, 6);
     const sixMonthBudgets = new Map<string, number>();

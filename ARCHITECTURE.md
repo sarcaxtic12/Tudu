@@ -11,7 +11,7 @@ Tudu/
 │   ├── shared/             # Domain models, UUIDv7, logical-date, sync outbox, Ktor client (commonMain + jvmTest)
 │   ├── core/designsystem/  # Zero-Material3 AppTheme, Liquid Glass primitives, AppMotionScheme
 │   ├── composeApp/         # Shared Compose UI + androidMain/iosMain platform bridge contracts
-│   └── androidApp/         # Thin Android 17 (compileSdk=37) APK entry point (com.hyder.tudu)
+│   └── androidApp/         # Thin Android 17 (compileSdk=37.1) APK entry point (com.hyder.tudu)
 ├── tokens/                 # W3C DTCG 2025.10 design tokens (tudu.tokens.json)
 ├── ops/                    # systemd unit, atomic deploy, Tailscale Funnel (:10000), GitHub runner setup
 ├── scripts/                # lint-arch.mjs (boundary gate), auto-version.mjs (Conventional Commits bumper)

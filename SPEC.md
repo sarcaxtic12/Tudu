@@ -24,7 +24,7 @@
 
 ### 2.1 Data & Fields
 - **Fields:** `title`, `priority` (`1=High/Urgent`, `2=Medium`, `3=Normal`, `4=Low`), `due_local_date`, `reminder_at_utc` (persistent OS reminder for High-priority tasks), `estimated_sec`, `notes`, `subtasks` (ordered checklist items), `tags` (JSON array), `recurrence_rule_id` + RRULE config.
-- **High-Priority Pinning:** High-priority (`priority = 1`) open tasks auto-pin to the top of Tab 1 with a muted amber (`#F2BE71` dark / `#9A4406` light) left accent rail and pin glyph (visually capped at 3 before a `+N more pinned` expander).
+- **High-Priority Pinning:** High-priority (`priority = 1`) open tasks auto-pin to the top of Tab 1 with a muted amber (`#F2BE71` dark / `#945B00` light) left accent rail and pin glyph (visually capped at 3 before a `+N more pinned` expander).
 - **Recurring Rollover:** Missed recurring tasks automatically roll over to the next logical day marked **Overdue** without losing their `recurrence_rule_id` linkage.
 - **Logical-Day Midnight Archive:** Completed tasks stay visible and crossed out until the logical day cutoff (default `04:00` local, configurable in Settings), then auto-archive into a collapsed Archive pill at the bottom of Tab 1.
 - **Estimated vs. Actual Calibration:** Expanding the Archive pill reveals completed tasks executed in Tab 2 with a paired horizontal bar comparing `estimated_sec` vs. `actual_active_sec` (Reference-Class Forecasting feedback).

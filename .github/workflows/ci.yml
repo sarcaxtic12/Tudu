@@ -78,10 +78,16 @@ jobs:
           java-version: '21'
       - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '9.3.1'
-      - name: Run shared KMP JVM unit tests
+          gradle-version: '9.5.0'
+      - name: Setup Android SDK 37
+        uses: android-actions/setup-android@v3
+      - name: Install Android 37.1 platform & build-tools
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platform-tools" "platforms;android-37.1" "build-tools;37.0.0"
+      - name: Run KMP JVM unit tests (shared, designsystem, composeApp Room 3)
         working-directory: mobile
-        run: gradle :shared:jvmTest --stacktrace
+        run: gradle :shared:jvmTest :core:designsystem:jvmTest :composeApp:jvmTest --stacktrace
       - name: Build Android release APK
         working-directory: mobile
         run: gradle :androidApp:assembleRelease --stacktrace
