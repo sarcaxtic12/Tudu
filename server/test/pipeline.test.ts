@@ -1,0 +1,417 @@
+import request from 'supertest';
+import { describe, expect, it } from 'vitest';
+import { createApp } from '../src/app.js';
+import { loadConfig } from '../src/config.js';
+import {
+  categorizeMerchant,
+  scrubPii,
+  type GeminiCategorizerClient,
+  type GeminiCategorizeRequest,
+} from '../src/domain/categorizer.js';
+import { reconcileCibcCsv } from '../src/domain/csvReconciler.js';
+import { evaluateDedup, type DedupCandidate } from '../src/domain/dedupEngine.js';
+import {
+  computeMerchantSimilarity,
+  normalizeCanadianMerchant,
+} from '../src/domain/merchantNormalizer.js';
+import { filterAndParseNotification } from '../src/domain/nonPurchaseFilter.js';
+import { TuduDatabase } from '../src/storage/db.js';
+import { SpendRepo } from '../src/storage/spendRepo.js';
+
+const TEST_TOKEN = 'test-pipe-token-0123456789abcdef0123456789abcdef';
+
+describe('Canadian Transaction Pipeline', () => {
+  describe('Bilingual EN/FR Non-Purchase Filter (Gates 0-8)', () => {
+    it('drops redacted, OTP, security, fraud, declined, reminder, transfer, and $1 verify holds', () => {
+      const cases = [
+        { body: 'Sensitive notification content hidden', expected: 'DROPPED_REDACTED' },
+        { body: 'Your CIBC one-time verification code is 849201', expected: 'DROPPED_OTP' },
+        { body: 'Votre code de vérification est 123456', expected: 'DROPPED_OTP' },
+        { body: 'New sign-in detected on your CIBC account', expected: 'DROPPED_SECURITY' },
+        { body: 'Did you make this purchase of $450.00? Reply YES or NO', expected: 'DROPPED_FRAUD_PROMPT' },
+        { body: 'Transaction refusée: fonds insuffisants', expected: 'DROPPED_DECLINED' },
+        { body: 'Your CIBC e-statement is ready. Payment due Jan 5', expected: 'DROPPED_REMINDER' },
+        { body: 'Interac e-Transfer of $100.00 deposited into your account', expected: 'DROPPED_TRANSFER' },
+        { body: 'A purchase of $1.00 was made at SPOTIFY CHECK on card ending in 4321', expected: 'DROPPED_CARD_VERIFY' },
+      ];
+
+      for (const c of cases) {
+        const res = filterAndParseNotification({
+          packageName: 'com.cibc.android.mobi',
+          title: 'CIBC',
+          body: c.body,
+          postedAtUtc: 1765740000000,
+        });
+        expect(res.decision).toBe(c.expected);
+        expect(res.shouldDrop).toBe(true);
+      }
+    });
+
+    it('isolates REFUND_CREDIT, suppresses PREAUTH_RELEASE, and preserves TRANSIT_TAP_HOLD', () => {
+      const refund = filterAndParseNotification({
+        packageName: 'com.cibc.android.mobi',
+        title: 'CIBC',
+        body: 'A refund of $24.99 was credited to your card ending in 4321 from AMAZON.CA',
+        postedAtUtc: 1765740000000,
+      });
+      expect(refund.decision).toBe('REFUND_CREDIT');
+      expect(refund.shouldDrop).toBe(false);
+      expect(refund.amountMinor).toBe(2499);
+
+      const release = filterAndParseNotification({
+        packageName: 'com.cibc.android.mobi',
+        title: 'CIBC',
+        body: 'Pre-authorization release of $150.00 at SHELL OTTAWA ON',
+        postedAtUtc: 1765740000000,
+      });
+      expect(release.decision).toBe('PREAUTH_RELEASE');
+
+      const transit = filterAndParseNotification({
+        packageName: 'com.google.android.apps.walletnfcrel',
+        title: 'OCT*A1B2C3D4E5F6',
+        body: '$1.00 • Visa •••• 4321',
+        postedAtUtc: 1765740000000,
+      });
+      expect(transit.decision).toBe('TRANSIT_TAP_HOLD');
+      expect(transit.shouldDrop).toBe(false);
+    });
+  });
+
+  describe('12-Step Canadian Merchant Normalizer & Discriminator Guard', () => {
+    it('normalizes OC Transpo SRID, French diacritics, POS prefixes, order hashes, phones, cities, and brand aliases', () => {
+      expect(normalizeCanadianMerchant('OCT*9F8E7D6C5B4A')).toEqual({
+        normalized: 'oc transpo',
+        posPrefixHint: 'OCT*',
+      });
+      expect(normalizeCanadianMerchant('SQ *CAFÉ ÉTOILE #042 MONTREAL QC INC.')).toEqual({
+        normalized: 'cafe etoile',
+        posPrefixHint: 'SQ *',
+      });
+      expect(normalizeCanadianMerchant('AMZN MKTP CA*AB12CD34 800-555-0199 QPS')).toEqual({
+        normalized: 'amazon',
+        posPrefixHint: '',
+      });
+      expect(normalizeCanadianMerchant('DD *DOORDASH SHAWARMA PALACE OTTAWA ON').posPrefixHint).toBe(
+        'DD *',
+      );
+      expect(normalizeCanadianMerchant('PHARMAPRIX #1234 LAVAL QC LTEE').normalized).toBe(
+        'shoppers drug mart',
+      );
+    });
+
+    it('blocks auto-merge via discriminator guard on COSTCO WHOLESALE vs COSTCO GAS and UBER TRIP vs UBER EATS', () => {
+      const costco = computeMerchantSimilarity('costco wholesale', 'costco gas');
+      expect(costco.blockedByDiscriminator).toBe(true);
+      expect(costco.score).toBe(0.15);
+
+      const uber = computeMerchantSimilarity('uber trip', 'uber eats');
+      expect(uber.blockedByDiscriminator).toBe(true);
+      expect(uber.score).toBe(0.15);
+    });
+  });
+
+  describe('1-to-1 Bipartite CIBC-over-Wallet Deduplication', () => {
+    const baseUtc = Date.parse('2026-12-14T15:00:00Z');
+
+    it('auto-merges exact CIBC-over-Wallet match and preserves FIFO two $4.50 coffees', () => {
+      const wallet1: DedupCandidate = {
+        id: 'w1',
+        source: 'WALLET',
+        amountMinor: 450,
+        currencyCode: 'CAD',
+        normalizedMerchant: 'tim hortons',
+        cardLast4: '4321',
+        occurredAtUtc: baseUtc,
+        tzIana: 'America/Toronto',
+        status: 'PENDING_INBOX',
+      };
+      const wallet2: DedupCandidate = {
+        ...wallet1,
+        id: 'w2',
+        occurredAtUtc: baseUtc + 15 * 60_000,
+      };
+      const cibc1: DedupCandidate = {
+        id: 'c1',
+        source: 'CIBC',
+        amountMinor: 450,
+        currencyCode: 'CAD',
+        normalizedMerchant: 'tim hortons',
+        cardLast4: '4321',
+        occurredAtUtc: baseUtc + 60_000,
+        tzIana: 'America/Toronto',
+        status: 'PENDING_INBOX',
+      };
+
+      const d1 = evaluateDedup(cibc1, [wallet2, wallet1]);
+      expect(d1.action).toBe('AUTO_MERGE');
+      expect(d1.matchedCandidateId).toBe('w1'); // FIFO picks earliest
+
+      // Second coffee remains separate if only wallet2 is left and cibc2 arrives
+      const cibc2: DedupCandidate = {
+        ...cibc1,
+        id: 'c2',
+        occurredAtUtc: baseUtc + 16 * 60_000,
+      };
+      const d2 = evaluateDedup(cibc2, [wallet2]);
+      expect(d2.action).toBe('AUTO_MERGE');
+      expect(d2.matchedCandidateId).toBe('w2');
+    });
+
+    it('handles gas pump PROVISIONAL_HOLD, transit $1 TRANSIT_TAP_HOLD, post-tap tip, and FX spread', () => {
+      const gasHold: DedupCandidate = {
+        id: 'g1',
+        source: 'WALLET',
+        amountMinor: 15000,
+        currencyCode: 'CAD',
+        normalizedMerchant: 'shell',
+        cardLast4: '4321',
+        occurredAtUtc: baseUtc,
+        tzIana: 'America/Toronto',
+        status: 'PROVISIONAL_HOLD',
+      };
+      const gasFinal: DedupCandidate = {
+        id: 'g2',
+        source: 'CIBC',
+        amountMinor: 6240,
+        currencyCode: 'CAD',
+        normalizedMerchant: 'shell',
+        cardLast4: '4321',
+        occurredAtUtc: baseUtc + 5 * 60_000,
+        tzIana: 'America/Toronto',
+        status: 'PENDING_INBOX',
+      };
+      const gasDec = evaluateDedup(gasFinal, [gasHold]);
+      expect(gasDec.action).toBe('SUPERSEDE_HOLD');
+      expect(gasDec.winningAmountMinor).toBe(6240);
+
+      const transitHold: DedupCandidate = {
+        id: 't1',
+        source: 'WALLET',
+        amountMinor: 100,
+        currencyCode: 'CAD',
+        normalizedMerchant: 'oc transpo',
+        cardLast4: '4321',
+        occurredAtUtc: baseUtc,
+        tzIana: 'America/Toronto',
+        status: 'TRANSIT_TAP_HOLD',
+      };
+      const transitSettled: DedupCandidate = {
+        id: 't2',
+        source: 'CIBC',
+        amountMinor: 385,
+        currencyCode: 'CAD',
+        normalizedMerchant: 'oc transpo',
+        cardLast4: '4321',
+        occurredAtUtc: baseUtc + 12 * 3_600_000,
+        tzIana: 'America/Toronto',
+        status: 'PENDING_INBOX',
+      };
+      expect(evaluateDedup(transitSettled, [transitHold]).action).toBe('SUPERSEDE_HOLD');
+
+      // Post-tap tip: $40.00 wallet tap -> $48.00 CIBC (1.20x)
+      const tipWallet: DedupCandidate = {
+        id: 'tip1',
+        source: 'WALLET',
+        amountMinor: 4000,
+        currencyCode: 'CAD',
+        normalizedMerchant: 'bistro du coin',
+        cardLast4: '4321',
+        occurredAtUtc: baseUtc,
+        tzIana: 'America/Toronto',
+        status: 'PENDING_INBOX',
+      };
+      const tipCibc: DedupCandidate = {
+        ...tipWallet,
+        id: 'tip2',
+        source: 'CIBC',
+        amountMinor: 4800,
+        occurredAtUtc: baseUtc + 30 * 60_000,
+      };
+      const tipDec = evaluateDedup(tipCibc, [tipWallet]);
+      expect(tipDec.action).toBe('AUTO_MERGE');
+      expect(tipDec.winningAmountMinor).toBe(4800);
+
+      // FX: USD $10.00 Wallet -> CAD $14.15 CIBC (rate 1.38 * 1.025 = 14.145)
+      const fxWallet: DedupCandidate = {
+        id: 'fx1',
+        source: 'WALLET',
+        amountMinor: 1000,
+        currencyCode: 'USD',
+        normalizedMerchant: 'blue bottle coffee',
+        cardLast4: '4321',
+        occurredAtUtc: baseUtc,
+        tzIana: 'America/Toronto',
+        status: 'PENDING_INBOX',
+        fxRateToCad: 1.38,
+      };
+      const fxCibc: DedupCandidate = {
+        ...fxWallet,
+        id: 'fx2',
+        source: 'CIBC',
+        amountMinor: 1415,
+        currencyCode: 'CAD',
+        occurredAtUtc: baseUtc + 2 * 60_000,
+      };
+      expect(evaluateDedup(fxCibc, [fxWallet]).action).toBe('AUTO_MERGE');
+    });
+  });
+
+  describe('3-Tier Categorizer, PII Scrubbing & Tier 1.5 Write-Back', () => {
+    it('scrubs PII before Tier 3 Gemini calls and writes back to cache only when confidence >= 0.85 and non-ambiguous', async () => {
+      expect(scrubPii('john.doe@example.com K1A 0B1 613-555-1234 ending in 4321')).toBe(
+        '[EMAIL] [POSTAL] [PHONE] [ACCT]',
+      );
+
+      const db = new TuduDatabase(':memory:');
+      const spendRepo = new SpendRepo(db);
+      const calls: GeminiCategorizeRequest[] = [];
+      const mockGemini: GeminiCategorizerClient = {
+        async categorize(req) {
+          calls.push(req);
+          if (req.scrubbedMerchant.includes('ambiguous')) {
+            return {
+              canonicalMerchantName: 'Ambiguous Mart',
+              coreCategory: 'SHOPPING',
+              subcategory: null,
+              confidence: 0.92,
+              isAmbiguous: true,
+            };
+          }
+          return {
+            canonicalMerchantName: 'Artisan Roasters',
+            coreCategory: 'PERSONAL',
+            subcategory: 'gifts',
+            confidence: 0.91,
+            isAmbiguous: false,
+          };
+        },
+      };
+
+      try {
+        // Non-ambiguous >= 0.85 writes back to Tier 1.5 cache
+        const r1 = await categorizeMerchant(
+          {
+            normalizedMerchant: 'zyx artisan studio 613-555-9999',
+            posPrefixHint: '',
+            amountMinor: 3500,
+          },
+          spendRepo,
+          mockGemini,
+        );
+        expect(r1.tier).toBe('TIER_3');
+        expect(r1.wroteToCache).toBe(true);
+        expect(calls[0]?.scrubbedMerchant).not.toContain('613-555-9999');
+
+        // Second lookup hits Tier 1.5 cache without calling Gemini
+        const r2 = await categorizeMerchant(
+          {
+            normalizedMerchant: 'zyx artisan studio 613-555-9999',
+            posPrefixHint: '',
+            amountMinor: 3500,
+          },
+          spendRepo,
+          mockGemini,
+        );
+        expect(r2.tier).toBe('TIER_1_5');
+        expect(calls).toHaveLength(1);
+
+        // Ambiguous merchant does NOT write back to cache
+        const r3 = await categorizeMerchant(
+          {
+            normalizedMerchant: 'ambiguous supercenter',
+            posPrefixHint: '',
+            amountMinor: 5000,
+          },
+          spendRepo,
+          mockGemini,
+        );
+        expect(r3.tier).toBe('TIER_3');
+        expect(r3.wroteToCache).toBe(false);
+      } finally {
+        db.close();
+      }
+    });
+  });
+
+  describe('CIBC CSV Reconciler & Inbox approve-all / unmerge HTTP flow', () => {
+    it('reconciles CIBC CSV statements with integer cents', () => {
+      const csv = [
+        '2026-12-10,"TIM HORTONS #1234 OTTAWA ON",4.50,,4321',
+        '2026-12-11,"FARM BOY #42 OTTAWA ON",54.25,,4321',
+        '2026-12-12,"AMAZON.CA REFUND",,19.99,4321',
+      ].join('\n');
+
+      const result = reconcileCibcCsv(csv, [
+        {
+          id: 'tx-1',
+          logicalDate: '2026-12-10',
+          amountMinor: 450,
+          normalizedMerchant: 'tim hortons',
+          status: 'APPROVED',
+        },
+      ]);
+
+      expect(result.matched).toHaveLength(1);
+      expect(result.matched[0]?.matchedTransactionId).toBe('tx-1');
+      expect(result.unmatchedPurchases).toHaveLength(1);
+      expect(result.unmatchedPurchases[0]?.amountMinor).toBe(5425);
+      expect(result.refunds).toHaveLength(1);
+      expect(result.refunds[0]?.amountMinor).toBe(1999);
+    });
+
+    it('supports notification ingest, auto-merge, unmerge, and approve-all via HTTP', async () => {
+      const db = new TuduDatabase(':memory:');
+      const config = loadConfig({
+        NODE_ENV: 'test',
+        TUDU_API_TOKEN: TEST_TOKEN,
+        TUDU_DB_PATH: ':memory:',
+      });
+      const app = createApp(config, { database: db });
+
+      try {
+        const t0 = Date.parse('2026-12-14T15:00:00Z');
+        const wRes = await request(app)
+          .post('/api/v1/notifications/ingest')
+          .set('Authorization', `Bearer ${TEST_TOKEN}`)
+          .send({
+            package_name: 'com.google.android.apps.walletnfcrel',
+            title: 'Tim Hortons',
+            body: '$4.50 • Visa •••• 4321',
+            posted_at_utc: t0,
+            tz_iana: 'America/Toronto',
+          });
+        expect(wRes.status).toBe(201);
+        expect(wRes.body.status).toBe('pending_inbox');
+
+        const cRes = await request(app)
+          .post('/api/v1/notifications/ingest')
+          .set('Authorization', `Bearer ${TEST_TOKEN}`)
+          .send({
+            package_name: 'com.cibc.android.mobi',
+            title: 'CIBC',
+            body: 'A purchase of $4.50 was made at TIM HORTONS #1234 on your CIBC card ending in 4321',
+            posted_at_utc: t0 + 30_000,
+            tz_iana: 'America/Toronto',
+          });
+        expect(cRes.status).toBe(201);
+        expect(cRes.body.status).toBe('auto_merged');
+
+        // Unmerge restores both to PENDING_INBOX
+        const unmergeRes = await request(app)
+          .post(`/api/v1/inbox/${cRes.body.pair_id}/unmerge`)
+          .set('Authorization', `Bearer ${TEST_TOKEN}`);
+        expect(unmergeRes.status).toBe(200);
+        expect(unmergeRes.body.status).toBe('UNMERGED');
+
+        // Approve-all approves both pending transactions
+        const approveRes = await request(app)
+          .post('/api/v1/inbox/approve-all')
+          .set('Authorization', `Bearer ${TEST_TOKEN}`);
+        expect(approveRes.status).toBe(200);
+        expect(approveRes.body.approved_count).toBe(2);
+      } finally {
+        db.close();
+      }
+    });
+  });
+});

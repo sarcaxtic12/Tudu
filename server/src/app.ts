@@ -3,9 +3,23 @@ import express, { type Express, type NextFunction, type Request, type Response }
 import rateLimit from 'express-rate-limit';
 import helmet from 'helmet';
 import type { ServerConfig } from './config.js';
+import type { GeminiCategorizerClient } from './domain/categorizer.js';
+import { createAdminRouter } from './routes/adminRoutes.js';
+import { createSpendRouter } from './routes/spendRoutes.js';
+import { createSyncRouter } from './routes/syncRoutes.js';
+import { TuduDatabase } from './storage/db.js';
+import { FocusRepo } from './storage/focusRepo.js';
+import { SpendRepo } from './storage/spendRepo.js';
+import { SyncRepo } from './storage/syncRepo.js';
+import { TasksRepo } from './storage/tasksRepo.js';
 import { APP_VERSION } from './version.js';
 
 const HMAC_KEY = crypto.randomBytes(32);
+
+export interface AppDependencies {
+  readonly database?: TuduDatabase | undefined;
+  readonly geminiClient?: GeminiCategorizerClient | undefined;
+}
 
 function constantTimeTokenEquals(expected: string, provided: string): boolean {
   if (expected.length === 0 || provided.length === 0) {
@@ -24,8 +38,13 @@ function extractBearerToken(headerValue: string | undefined): string {
   return match?.[1] ?? '';
 }
 
-export function createApp(config: ServerConfig): Express {
+export function createApp(config: ServerConfig, deps?: AppDependencies): Express {
   const app = express();
+  const database = deps?.database ?? new TuduDatabase(':memory:');
+  const tasksRepo = new TasksRepo(database);
+  const focusRepo = new FocusRepo(database, tasksRepo);
+  const spendRepo = new SpendRepo(database);
+  const syncRepo = new SyncRepo(database, tasksRepo, focusRepo, spendRepo);
 
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
@@ -71,8 +90,28 @@ export function createApp(config: ServerConfig): Express {
   // Fail closed on every /api/* route other than /api/health.
   app.use('/api', failedAuthLimiter, requireBearerToken);
 
+  app.use('/api', createSyncRouter(syncRepo, config.retentionDays, config.logicalDayCutoffHour));
+  app.use(
+    '/api',
+    createSpendRouter({
+      database,
+      spendRepo,
+      syncRepo,
+      cutoffHour: config.logicalDayCutoffHour,
+      largePurchaseThresholdMinor: config.largePurchaseThresholdMinor,
+      geminiClient: deps?.geminiClient,
+    }),
+  );
+  app.use('/api', createAdminRouter(database, config.backupDir));
+
   app.use('/api', (_req: Request, res: Response) => {
     res.status(404).json({ error: 'Not found' });
+  });
+
+  // Structured JSON error handler
+  app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    const message = err instanceof Error ? err.message : 'Internal server error';
+    res.status(500).json({ error: message });
   });
 
   return app;
