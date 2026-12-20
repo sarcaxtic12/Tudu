@@ -1,4 +1,31 @@
 {
-  "latest": "0.1.0",
-  "releases": []
+  "latest": "0.2.0",
+  "releases": [
+    {
+      "version": "0.2.0",
+      "tag": "v0.2.0",
+      "date": "2026-12-20",
+      "highlights": [
+        "fix(mobile): refresh Room 3 InvalidationTracker after writer commits and deduplicate SpendViewModel transaction flow",
+        "fix(mobile): make IncrementalVacuumDriver pragma init resilient to concurrent Room 3 opens",
+        "test(mobile): wait for remote split sync before asserting synced state",
+        "test(mobile): increase awaitCondition timeout for slower CI runners",
+        "fix: wire prior-month spend pace curve and repair GitHub Actions CI",
+        "fix(ci,mobile): repair Android 37 CI setup, gate labserver deploy, and fix Room SQLITE_BUSY",
+        "Updated",
+        "ci(release): sign and publish R8-shrunk Android APKs with signing docs",
+        "feat(mobile): wire Tab 3 Spend, Android Setup Checklist, and R8 release packaging",
+        "feat(mobile): add Tab 3 Spend Ledger UI, composer tray, budget customization, and archive sheets",
+        "feat(phase4): add spend ledger/stats, Android 17 capture, and H1 null-clear fix",
+        "fix(mobile): harden Phase 3 focus timer, undo integrity, sync safety, and UI resilience",
+        "fix(mobile): encapsulate Temporal helpers, clean Ktor constructor, and stabilize Room 3 ViewModel tests",
+        "feat(mobile): implement Phase 3 Tasks, Focus Segmenter, Liquid Glass dock, Settings, and Android Live Timer",
+        "feat(mobile): build Phase 2 Liquid Glass design system, shared engines, and offline sync foundation",
+        "feat(server): implement Phase 1 sync, budget, and Canadian tx pipeline",
+        "feat(server): add Node 22.14.0 SQLite WAL storage, sync repos, and domain primitives",
+        "chore: phase 0 monorepo foundation, governance, skeletons and ci",
+        "Initial commit: add .gitignore and README"
+      ]
+    }
+  ]
 }
