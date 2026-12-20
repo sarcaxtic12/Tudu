@@ -296,7 +296,7 @@ class MenuHubAndSettingsViewModelTest {
         )
         try {
             h.vm.triggerServerBackup()
-            delay(50)
+            waitUntil { !h.vm.uiState.value.backupInProgress && h.vm.uiState.value.lastBackupAtUtc == now }
 
             assertTrue(backupEndpointCalled)
             assertEquals(now, h.vm.uiState.value.lastBackupAtUtc)
@@ -321,7 +321,7 @@ class MenuHubAndSettingsViewModelTest {
 
             // Export local JSON snapshot offline (healthClientFactory returns null)
             h.vm.exportWorkspaceSnapshotJson()
-            delay(50)
+            waitUntil { h.snapshotBridge.lastExportedContent != null }
             val exported = h.snapshotBridge.lastExportedContent
             assertNotNull(exported)
             assertTrue(exported.contains("Finish ECE 452 Lab"))
@@ -332,7 +332,7 @@ class MenuHubAndSettingsViewModelTest {
 
             h.snapshotBridge.nextImportContent = exported
             h.vm.importWorkspaceSnapshotJson()
-            delay(50)
+            waitUntil { h.db.taskDao().countAll() == 1 }
 
             assertEquals(1, h.db.taskDao().countAll())
             val restored = h.db.taskDao().listAllNonDeleted()
@@ -428,7 +428,7 @@ class MenuHubAndSettingsViewModelTest {
 
             val outboxBeforeLocalClear = h.db.syncOutboxDao().countPending()
             h.vm.clearCompletedAndArchive(syncTombstonesToServer = false)
-            delay(50)
+            waitUntil { h.db.taskDao().listAllNonDeleted().size == 1 }
 
             // Local clear removes done task without adding outbox delete mutations
             assertEquals(outboxBeforeLocalClear, h.db.syncOutboxDao().countPending())
@@ -447,7 +447,7 @@ class MenuHubAndSettingsViewModelTest {
             val outboxBeforeSyncedClear = h.db.syncOutboxDao().countPending()
 
             h.vm.clearCompletedAndArchive(syncTombstonesToServer = true)
-            delay(50)
+            waitUntil { h.db.taskDao().listAllNonDeleted().size == 1 && h.db.syncOutboxDao().countPending() > outboxBeforeSyncedClear }
 
             assertTrue(h.db.syncOutboxDao().countPending() > outboxBeforeSyncedClear)
             assertEquals(1, h.db.taskDao().listAllNonDeleted().size)
@@ -467,12 +467,12 @@ class MenuHubAndSettingsViewModelTest {
                 tzIana = Temporal.DEFAULT_TZ_IANA,
                 cutoffHour = 4,
             )
-            delay(50)
+            waitUntil { h.settingsRepo.getSettings().profile.displayName == "Alex Chen" && h.db.taskDao().countAll() == 1 }
             assertTrue(h.vm.uiState.value.hasStoredToken)
             assertEquals(1, h.db.taskDao().countAll())
 
             h.vm.resetLocalWorkspaceAndProfile()
-            delay(50)
+            waitUntil { h.tokenStore.getApiToken() == null && h.db.taskDao().countAll() == 0 && h.db.userSettingsDao().countAll() == 0 }
 
             assertNull(h.tokenStore.getApiToken())
             assertFalse(h.vm.uiState.value.hasStoredToken)
