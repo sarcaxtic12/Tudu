@@ -2,6 +2,8 @@ package com.hyder.tudu.core.designsystem
 
 import androidx.compose.animation.core.SnapSpec
 import androidx.compose.animation.core.SpringSpec
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -122,6 +124,31 @@ class MotionAndGeometryTest {
         val spacing = AppSpacing()
         val innerTabHeight = spacing.dockNavHeight - spacing.dockInternalPadding * 2
         assertEquals(spacing.minTouchTarget, innerTabHeight)
+        assertEquals(48.dp, resolveNavTabHeight(navHeight = 56.dp, internalPadding = 4.dp))
+    }
+
+    @Test
+    fun fourTabDockIncludesMenuAndConcentricSheetShapes() {
+        assertEquals(
+            listOf(TuduTab.TASKS, TuduTab.FOCUS, TuduTab.SPEND, TuduTab.MENU),
+            TuduTab.entries,
+        )
+        assertEquals(TuduIconGlyph.MENU, TuduTab.MENU.glyph)
+
+        val shapes = AppShapes()
+        assertEquals(RoundedCornerShape(36.dp), shapes.sheetOuter)
+        assertEquals(RoundedCornerShape(24.dp), shapes.nestedStrip)
+        assertEquals(RoundedCornerShape(14.dp), shapes.subRow)
+        assertEquals(RoundedCornerShape(6.dp), shapes.checkbox)
+
+        assertEquals(
+            listOf(
+                MenuDensityStyle.GROUPED_CARDS,
+                MenuDensityStyle.COMPACT_LIST,
+                MenuDensityStyle.MINIMAL,
+            ),
+            MenuDensityStyle.entries,
+        )
     }
 
     @Test
@@ -132,6 +159,8 @@ class MotionAndGeometryTest {
         assertEquals("tnum", typo.labelLg.fontFeatureSettings)
         assertEquals("tnum", typo.labelMd.fontFeatureSettings)
         assertEquals("tnum", typo.labelSm.fontFeatureSettings)
+        assertEquals("tnum", typo.monoSm.fontFeatureSettings)
+        assertEquals(FontFamily.Monospace, typo.monoSm.fontFamily)
         assertEquals("tnum", typo.bodyMd.tabular().fontFeatureSettings)
     }
 }

@@ -15,6 +15,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -32,12 +33,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
@@ -60,6 +63,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -92,6 +96,7 @@ enum class TuduTab(
     TASKS("Tasks", TuduIconGlyph.TASKS),
     FOCUS("Focus", TuduIconGlyph.FOCUS),
     SPEND("Spend", TuduIconGlyph.SPEND),
+    MENU("Menu", TuduIconGlyph.MENU),
 }
 
 @Immutable
@@ -158,15 +163,17 @@ private fun AppMotionScheme.resolveFloatSpec(
     if (reducedMotion) snap() else spring(dampingRatio = dampingRatio, stiffness = stiffness)
 
 /**
- * Floating bottom navigation chrome with:
- * - Zero opaque/glass slab behind the bottom row.
- * - Left: Floating translucent 56dp navbar pill (active tab shows icon + label; inactive tabs
- *   show icon-only; collapses all tabs to icon-only when composer is open).
- * - Right: Contextual 56dp circular `+` / `X` pill (hidden smoothly on Focus so navbar centers;
- *   morphs `+` -> `X` via 90-degree spring rotation + crossfade deferred to graphicsLayer) and
- *   conditional primary `Add` pill immediately to the left of `X` when `canSubmitComposer` is true.
- * - Above the bottom row: Bottom-anchored 24dp translucent composer card (when `isComposerOpen`)
- *   OR compact floating Active Focus Timer mini-bar (when `activeTimer != null && !isComposerOpen`).
+ * Floating 4-tab bottom navigation chrome with concentric D1/D2 composer sheet morphing:
+ * - Resting state: Floating translucent 56dp 4-tab navbar pill (active tab shows icon + label;
+ *   inactive tabs show icon-only; optional tabular badge counts) paired with a contextual 56dp
+ *   circular action pill on Tasks (`ADD_GEOMETRIC`) and Spend (`ADD_CARD`), or centered alone on
+ *   Focus and Menu.
+ * - Active Focus Timer mini-bar: Floating pill above the dock with a 36dp circular Canvas progress
+ *   ring (`slateFocus` / `alertAccent` on overtime) wrapping the inline Pause/Play button.
+ * - Open composer (`isComposerOpen && composerContent != null`): Wraps BOTH [composerContent] AND
+ *   the embedded compressed icon-only 4-tab footer row inside ONE concentric 36dp
+ *   ([AppShapes.sheetOuter]) frosted housing with 2dp [AppColors.borderOutline] rim. Expands up to
+ *   `fillMaxHeight(0.92f)` with scrollable content when [composerIsFullHeight] is true.
  * - Predictive back via [NavigationBackHandler] cleanly closes the open composer.
  */
 @Composable
@@ -175,9 +182,17 @@ fun FloatingBottomNavBar(
     onSelectTab: (TuduTab) -> Unit,
     modifier: Modifier = Modifier,
     isComposerOpen: Boolean = false,
-    showPrimaryAddAction: Boolean = selectedTab != TuduTab.FOCUS,
+    showPrimaryAddAction: Boolean = selectedTab == TuduTab.TASKS || selectedTab == TuduTab.SPEND,
+    primaryActionGlyph: TuduIconGlyph = if (selectedTab == TuduTab.SPEND) {
+        TuduIconGlyph.ADD_CARD
+    } else {
+        TuduIconGlyph.ADD_GEOMETRIC
+    },
+    badgeCounts: Map<TuduTab, Int> = emptyMap(),
     canSubmitComposer: Boolean = false,
     submitLabel: String = "Add",
+    composerIsFullHeight: Boolean = false,
+    composerFooterAction: (@Composable () -> Unit)? = null,
     onPrimaryActionClick: () -> Unit = {},
     onSubmitComposer: () -> Unit = {},
     onCloseComposer: () -> Unit = {},
@@ -188,6 +203,7 @@ fun FloatingBottomNavBar(
 ) {
     val colors = AppTheme.colors
     val motion = AppTheme.motion
+    val reducedTransparency = LocalReducedTransparency.current
 
     val navBackState = rememberNavigationEventState(NavigationEventInfo.None)
     NavigationBackHandler(
@@ -225,6 +241,7 @@ fun FloatingBottomNavBar(
         stiffness = motion.standardDefault.stiffness,
     )
 
+    val hasConcentricSheet = isComposerOpen && composerContent != null
     val showRightCluster = isComposerOpen || showPrimaryAddAction
     val rightClusterProgressState = animateFloatAsState(
         targetValue = if (showRightCluster) 1f else 0f,
@@ -235,13 +252,11 @@ fun FloatingBottomNavBar(
         derivedStateOf { showRightCluster || rightClusterProgressState.value > 0.01f }
     }
 
-    val composerCardShape = remember { RoundedCornerShape(24.dp) }
-
     Box(
         modifier = modifier.fillMaxWidth(),
         contentAlignment = Alignment.BottomCenter,
     ) {
-        if (!isComposerOpen) {
+        if (!hasConcentricSheet) {
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -268,145 +283,235 @@ fun FloatingBottomNavBar(
             verticalArrangement = Arrangement.spacedBy(10.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-        // Bottom-Anchored Composer Card
-        AnimatedVisibility(
-            visible = isComposerOpen && composerContent != null,
-            enter = expandVertically(
-                animationSpec = spatialDefaultSizeSpec,
-                expandFrom = Alignment.Bottom,
-            ) + fadeIn(animationSpec = effectsDefaultFloatSpec),
-            exit = shrinkVertically(
-                animationSpec = standardDefaultSizeSpec,
-                shrinkTowards = Alignment.Bottom,
-            ) + fadeOut(animationSpec = effectsFastFloatSpec),
-        ) {
-            if (composerContent != null) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .liquidGlassSurface(
-                            shape = composerCardShape,
-                            baseColor = colors.bgSurface1.copy(alpha = 0.94f),
-                            rimColor = colors.borderGlassRim,
-                        )
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = {},
-                        )
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    content = composerContent,
-                )
-            }
-        }
-
-        // Compact Floating Active Focus Timer Mini-Bar
-        AnimatedVisibility(
-            visible = activeTimer != null && !isComposerOpen,
-            enter = expandVertically(
-                animationSpec = spatialDefaultSizeSpec,
-                expandFrom = Alignment.Bottom,
-            ) + fadeIn(animationSpec = effectsDefaultFloatSpec),
-            exit = shrinkVertically(
-                animationSpec = standardDefaultSizeSpec,
-                shrinkTowards = Alignment.Bottom,
-            ) + fadeOut(animationSpec = effectsFastFloatSpec),
-        ) {
-            if (activeTimer != null) {
-                FloatingActiveTimerMiniBar(
-                    state = activeTimer,
-                    onClick = { onActiveTimerClick?.invoke() },
-                    onTogglePause = { onToggleTimerPause?.invoke() },
-                )
-            }
-        }
-
-        // Bottom Floating Row: [Translucent Navbar Pill]   [Add Pill?]  [+ / X Circular Pill]
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center,
-        ) {
-            FloatingNavPill(
-                selectedTab = selectedTab,
-                isComposerOpen = isComposerOpen,
-                onSelectTab = { tab ->
-                    if (isComposerOpen) {
-                        onCloseComposer()
+            // Concentric D1/D2 Sheet Housing wrapping BOTH composerContent AND the embedded footer row
+            AnimatedVisibility(
+                visible = hasConcentricSheet,
+                enter = expandVertically(
+                    animationSpec = spatialDefaultSizeSpec,
+                    expandFrom = Alignment.Bottom,
+                ) + fadeIn(animationSpec = effectsDefaultFloatSpec),
+                exit = shrinkVertically(
+                    animationSpec = standardDefaultSizeSpec,
+                    shrinkTowards = Alignment.Bottom,
+                ) + fadeOut(animationSpec = effectsFastFloatSpec),
+            ) {
+                if (composerContent != null) {
+                    val sheetBase = colors.bgSurface1.copy(alpha = if (reducedTransparency) 1f else 0.86f)
+                    val sheetHeightMod = if (composerIsFullHeight) {
+                        Modifier.fillMaxHeight(0.92f)
+                    } else {
+                        Modifier
                     }
-                    onSelectTab(tab)
-                },
-            )
 
-            if (renderRightCluster) {
-                Row(
-                    modifier = Modifier
-                        .layout { measurable, constraints ->
-                            val placeable = measurable.measure(constraints)
-                            val fraction = rightClusterProgressState.value.coerceIn(0f, 1f)
-                            val animatedWidth = (placeable.width * fraction).roundToInt()
-                            layout(animatedWidth, placeable.height) {
-                                if (animatedWidth > 0) {
-                                    placeable.placeRelative(0, 0)
-                                }
-                            }
-                        }
-                        .graphicsLayer {
-                            val v = rightClusterProgressState.value.coerceIn(0f, 1f)
-                            alpha = v
-                            val s = 0.76f + 0.24f * v
-                            scaleX = s
-                            scaleY = s
-                        },
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Spacer(modifier = Modifier.width(10.dp))
-
-                    AnimatedVisibility(
-                        visible = isComposerOpen && canSubmitComposer,
-                        enter = expandHorizontally(
-                            animationSpec = spatialFastSizeSpec,
-                            expandFrom = Alignment.End,
-                        ) + fadeIn(animationSpec = effectsFastFloatSpec) + scaleIn(
-                            animationSpec = spatialFastFloatSpec,
-                            initialScale = 0.85f,
-                        ),
-                        exit = shrinkHorizontally(
-                            animationSpec = standardDefaultSizeSpec,
-                            shrinkTowards = Alignment.End,
-                        ) + fadeOut(animationSpec = effectsFastFloatSpec) + scaleOut(
-                            animationSpec = standardDefaultFloatSpec,
-                            targetScale = 0.85f,
-                        ),
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            TuduPill(
-                                onClick = onSubmitComposer,
-                                size = TuduPillSize.LG,
-                                variant = TuduPillVariant.PRIMARY,
-                                label = submitLabel,
-                                animationPreset = PillAnimationPreset.POP,
-                                contentDescription = submitLabel,
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(sheetHeightMod)
+                            .animateContentSize(animationSpec = spatialDefaultSizeSpec)
+                            .liquidGlassSurface(
+                                shape = AppTheme.shapes.sheetOuter,
+                                baseColor = sheetBase,
+                                rimColor = colors.borderOutline,
+                                borderWidth = 2.dp,
                             )
-                            Spacer(modifier = Modifier.width(10.dp))
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = {},
+                            )
+                            .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        if (composerIsFullHeight) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f)
+                                    .verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                                content = composerContent,
+                            )
+                        } else {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                                content = composerContent,
+                            )
+                        }
+
+                        // Embedded Concentric Footer: [Compressed 4-Tab Nav] Spacer [FooterAction?] [Submit?] [×]
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            FloatingNavPill(
+                                selectedTab = selectedTab,
+                                isComposerOpen = true,
+                                badgeCounts = badgeCounts,
+                                onSelectTab = { tab ->
+                                    onCloseComposer()
+                                    onSelectTab(tab)
+                                },
+                            )
+
+                            Spacer(modifier = Modifier.weight(1f))
+
+                            if (composerFooterAction != null) {
+                                composerFooterAction()
+                            }
+
+                            AnimatedVisibility(
+                                visible = canSubmitComposer,
+                                enter = expandHorizontally(
+                                    animationSpec = spatialFastSizeSpec,
+                                    expandFrom = Alignment.End,
+                                ) + fadeIn(animationSpec = effectsFastFloatSpec) + scaleIn(
+                                    animationSpec = spatialFastFloatSpec,
+                                    initialScale = 0.85f,
+                                ),
+                                exit = shrinkHorizontally(
+                                    animationSpec = standardDefaultSizeSpec,
+                                    shrinkTowards = Alignment.End,
+                                ) + fadeOut(animationSpec = effectsFastFloatSpec) + scaleOut(
+                                    animationSpec = standardDefaultFloatSpec,
+                                    targetScale = 0.85f,
+                                ),
+                            ) {
+                                TuduPill(
+                                    onClick = onSubmitComposer,
+                                    size = TuduPillSize.MD,
+                                    variant = TuduPillVariant.PRIMARY,
+                                    label = submitLabel,
+                                    animationPreset = PillAnimationPreset.POP,
+                                    contentDescription = submitLabel,
+                                )
+                            }
+
+                            TuduPill(
+                                onClick = onCloseComposer,
+                                size = TuduPillSize.MD,
+                                variant = TuduPillVariant.GHOST,
+                                leadingGlyph = TuduIconGlyph.CLOSE,
+                                contentColor = colors.textSecondary,
+                                animationPreset = PillAnimationPreset.POP,
+                                contentDescription = "Close composer",
+                            )
                         }
                     }
+                }
+            }
 
-                    FloatingAddClosePill(
-                        isComposerOpen = isComposerOpen,
-                        enabled = showRightCluster,
-                        onClick = {
-                            if (isComposerOpen) {
-                                onCloseComposer()
-                            } else {
-                                onPrimaryActionClick()
-                            }
-                        },
+            // Compact Floating Active Focus Timer Mini-Bar
+            AnimatedVisibility(
+                visible = activeTimer != null && !isComposerOpen,
+                enter = expandVertically(
+                    animationSpec = spatialDefaultSizeSpec,
+                    expandFrom = Alignment.Bottom,
+                ) + fadeIn(animationSpec = effectsDefaultFloatSpec),
+                exit = shrinkVertically(
+                    animationSpec = standardDefaultSizeSpec,
+                    shrinkTowards = Alignment.Bottom,
+                ) + fadeOut(animationSpec = effectsFastFloatSpec),
+            ) {
+                if (activeTimer != null) {
+                    FloatingActiveTimerMiniBar(
+                        state = activeTimer,
+                        onClick = { onActiveTimerClick?.invoke() },
+                        onTogglePause = { onToggleTimerPause?.invoke() },
                     )
                 }
             }
-        }
+
+            // Resting Floating Bottom Row (hidden when morphed into the concentric sheet housing)
+            if (!hasConcentricSheet) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    FloatingNavPill(
+                        selectedTab = selectedTab,
+                        isComposerOpen = isComposerOpen,
+                        badgeCounts = badgeCounts,
+                        onSelectTab = { tab ->
+                            if (isComposerOpen) {
+                                onCloseComposer()
+                            }
+                            onSelectTab(tab)
+                        },
+                    )
+
+                    if (renderRightCluster) {
+                        Row(
+                            modifier = Modifier
+                                .layout { measurable, constraints ->
+                                    val placeable = measurable.measure(constraints)
+                                    val fraction = rightClusterProgressState.value.coerceIn(0f, 1f)
+                                    val animatedWidth = (placeable.width * fraction).roundToInt()
+                                    layout(animatedWidth, placeable.height) {
+                                        if (animatedWidth > 0) {
+                                            placeable.placeRelative(0, 0)
+                                        }
+                                    }
+                                }
+                                .graphicsLayer {
+                                    val v = rightClusterProgressState.value.coerceIn(0f, 1f)
+                                    alpha = v
+                                    val s = 0.76f + 0.24f * v
+                                    scaleX = s
+                                    scaleY = s
+                                },
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Spacer(modifier = Modifier.width(10.dp))
+
+                            AnimatedVisibility(
+                                visible = isComposerOpen && canSubmitComposer,
+                                enter = expandHorizontally(
+                                    animationSpec = spatialFastSizeSpec,
+                                    expandFrom = Alignment.End,
+                                ) + fadeIn(animationSpec = effectsFastFloatSpec) + scaleIn(
+                                    animationSpec = spatialFastFloatSpec,
+                                    initialScale = 0.85f,
+                                ),
+                                exit = shrinkHorizontally(
+                                    animationSpec = standardDefaultSizeSpec,
+                                    shrinkTowards = Alignment.End,
+                                ) + fadeOut(animationSpec = effectsFastFloatSpec) + scaleOut(
+                                    animationSpec = standardDefaultFloatSpec,
+                                    targetScale = 0.85f,
+                                ),
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    TuduPill(
+                                        onClick = onSubmitComposer,
+                                        size = TuduPillSize.LG,
+                                        variant = TuduPillVariant.PRIMARY,
+                                        label = submitLabel,
+                                        animationPreset = PillAnimationPreset.POP,
+                                        contentDescription = submitLabel,
+                                    )
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                }
+                            }
+
+                            FloatingAddClosePill(
+                                isComposerOpen = isComposerOpen,
+                                primaryActionGlyph = primaryActionGlyph,
+                                enabled = showRightCluster,
+                                onClick = {
+                                    if (isComposerOpen) {
+                                        onCloseComposer()
+                                    } else {
+                                        onPrimaryActionClick()
+                                    }
+                                },
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -415,6 +520,7 @@ fun FloatingBottomNavBar(
 private fun FloatingNavPill(
     selectedTab: TuduTab,
     isComposerOpen: Boolean,
+    badgeCounts: Map<TuduTab, Int>,
     onSelectTab: (TuduTab) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -448,6 +554,7 @@ private fun FloatingNavPill(
     val navHeight = 56.dp
     val internalPadding = 4.dp
     val tabHeight = resolveNavTabHeight(navHeight = navHeight, internalPadding = internalPadding)
+    val iconOnlyMinWidth = if (isComposerOpen) 42.dp else 44.dp
 
     val spatialFastSizeSpec = motion.resolveIntSize(
         dampingRatio = motion.spatialFast.dampingRatio,
@@ -463,8 +570,8 @@ private fun FloatingNavPill(
             .height(navHeight)
             .liquidGlassSurface(
                 shape = CircleShape,
-                baseColor = colors.bgSurface2.copy(alpha = 0.84f),
-                rimColor = colors.borderGlassRim,
+                baseColor = colors.glassDockBase,
+                rimColor = colors.borderOutline,
             )
             .padding(internalPadding)
             .onSizeChanged { rowWidthPx = it.width.toFloat() }
@@ -544,7 +651,7 @@ private fun FloatingNavPill(
                         cornerRadius = corner,
                     )
                     drawRoundRect(
-                        color = colors.borderGlassRim,
+                        color = colors.borderOutline,
                         topLeft = Offset(stretchedX + 0.5.dp.toPx(), 0.5.dp.toPx()),
                         size = Size(
                             (stretchedW - 1.dp.toPx()).coerceAtLeast(0f),
@@ -562,8 +669,9 @@ private fun FloatingNavPill(
         tabs.forEachIndexed { index, tab ->
             val isSelected = tab == selectedTab
             val showLabel = isSelected && !isComposerOpen
+            val badgeCount = badgeCounts[tab] ?: 0
             val interactionSource = remember(tab) { MutableInteractionSource() }
-            val fg = if (isSelected) colors.textPrimary else colors.textSecondary
+            val fg = if (isSelected) colors.textPrimary else colors.textMuted
 
             Row(
                 modifier = Modifier
@@ -576,7 +684,7 @@ private fun FloatingNavPill(
                             tabBoundsVersion++
                         }
                     }
-                    .defaultMinSize(minWidth = tabHeight, minHeight = tabHeight)
+                    .defaultMinSize(minWidth = iconOnlyMinWidth, minHeight = tabHeight)
                     .fillMaxHeight()
                     .clip(CircleShape)
                     .pillMotionFeedback(
@@ -594,17 +702,44 @@ private fun FloatingNavPill(
                         },
                     )
                     .semantics {
-                        contentDescription = tab.label
+                        contentDescription = if (badgeCount > 0) {
+                            "${tab.label}, $badgeCount pending"
+                        } else {
+                            tab.label
+                        }
                     }
                     .padding(horizontal = if (showLabel) 14.dp else 0.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center,
             ) {
-                TuduIcon(
-                    glyph = tab.glyph,
-                    tint = fg,
-                    size = 19.dp,
-                )
+                Box(contentAlignment = Alignment.Center) {
+                    TuduIcon(
+                        glyph = tab.glyph,
+                        tint = fg,
+                        size = 19.dp,
+                    )
+                    if (badgeCount > 0) {
+                        val badgeLabel = if (badgeCount > 99) "99+" else badgeCount.toString()
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .offset(x = 8.dp, y = (-6).dp)
+                                .clip(CircleShape)
+                                .background(colors.priorityContainer, CircleShape)
+                                .border(1.dp, colors.borderOutline, CircleShape)
+                                .padding(horizontal = 4.dp, vertical = 1.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            BasicText(
+                                text = badgeLabel,
+                                style = AppTheme.typography.labelSm.tabular().copy(
+                                    color = colors.priorityAccent,
+                                ),
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
                 AnimatedVisibility(
                     visible = showLabel,
                     enter = expandHorizontally(
@@ -634,6 +769,7 @@ private fun FloatingNavPill(
 @Composable
 private fun FloatingAddClosePill(
     isComposerOpen: Boolean,
+    primaryActionGlyph: TuduIconGlyph,
     enabled: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -664,11 +800,11 @@ private fun FloatingAddClosePill(
             .liquidGlassSurface(
                 shape = CircleShape,
                 baseColor = if (isComposerOpen) {
-                    colors.bgSurface3.copy(alpha = 0.86f)
+                    colors.bgSurface2.copy(alpha = 0.94f)
                 } else {
-                    colors.bgSurface2.copy(alpha = 0.78f)
+                    colors.glassDockBase
                 },
-                rimColor = colors.borderGlassRim,
+                rimColor = colors.borderOutline,
             )
             .clickable(
                 interactionSource = interactionSource,
@@ -686,7 +822,7 @@ private fun FloatingAddClosePill(
         contentAlignment = Alignment.Center,
     ) {
         TuduIcon(
-            glyph = TuduIconGlyph.ADD_GEOMETRIC,
+            glyph = primaryActionGlyph,
             tint = colors.textPrimary,
             size = iconSize,
             modifier = Modifier.graphicsLayer {
@@ -724,7 +860,9 @@ private fun FloatingActiveTimerMiniBar(
     val colors = AppTheme.colors
     val haptics = LocalTuduHaptics.current
     val rowInteraction = remember { MutableInteractionSource() }
-    val progressColor = if (state.isOvertime) colors.financeWarn else colors.timerActive
+    val pauseInteraction = remember { MutableInteractionSource() }
+    val progressColor = if (state.isOvertime) colors.alertAccent else colors.slateFocus
+    val trackColor = colors.borderHairline
     val clampedProgress = state.progressFraction.coerceIn(0f, 1f)
 
     Row(
@@ -738,28 +876,9 @@ private fun FloatingActiveTimerMiniBar(
             )
             .liquidGlassSurface(
                 shape = CircleShape,
-                baseColor = colors.bgSurface2.copy(alpha = 0.84f),
-                rimColor = if (state.isOvertime) colors.financeWarn.copy(alpha = 0.55f) else colors.borderGlassRim,
+                baseColor = colors.glassDockBase,
+                rimColor = if (state.isOvertime) colors.alertAccent.copy(alpha = 0.65f) else colors.borderOutline,
             )
-            .drawBehind {
-                // Subtle 2dp progress hairline along the bottom edge (zero top-of-pill highlight)
-                val barH = 2.dp.toPx()
-                val insetX = 20.dp.toPx()
-                val trackW = (size.width - insetX * 2).coerceAtLeast(0f)
-                val y = size.height - barH - 1.dp.toPx()
-                if (trackW > 0f) {
-                    drawRect(
-                        color = colors.bgSurface3.copy(alpha = 0.7f),
-                        topLeft = Offset(insetX, y),
-                        size = Size(trackW, barH),
-                    )
-                    drawRect(
-                        color = progressColor,
-                        topLeft = Offset(insetX, y),
-                        size = Size(trackW * clampedProgress, barH),
-                    )
-                }
-            }
             .clickable(
                 interactionSource = rowInteraction,
                 indication = null,
@@ -769,15 +888,14 @@ private fun FloatingActiveTimerMiniBar(
                     onClick()
                 },
             )
-            .padding(start = 16.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+            .padding(start = 14.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Box(
-            modifier = Modifier
-                .size(7.dp)
-                .clip(CircleShape)
-                .background(progressColor, CircleShape),
+        TuduIcon(
+            glyph = TuduIconGlyph.FOCUS,
+            tint = progressColor,
+            size = 18.dp,
         )
         BasicText(
             text = state.blockTitle,
@@ -789,17 +907,71 @@ private fun FloatingActiveTimerMiniBar(
         BasicText(
             text = state.formattedTime,
             style = AppTheme.typography.labelLg.tabular().copy(
-                color = if (state.isOvertime) colors.financeWarn else colors.textPrimary,
+                color = if (state.isOvertime) colors.alertAccent else colors.textSecondary,
             ),
             maxLines = 1,
         )
-        TuduPill(
-            onClick = onTogglePause,
-            size = TuduPillSize.SM,
-            variant = TuduPillVariant.TONAL,
-            leadingGlyph = if (state.isPaused) TuduIconGlyph.PLAY else TuduIconGlyph.PAUSE,
-            animationPreset = PillAnimationPreset.POP,
-            contentDescription = if (state.isPaused) "Resume timer" else "Pause timer",
-        )
+        // Circular Canvas progress ring (36dp diameter, 2.5dp stroke) wrapping Pause/Play control
+        Box(
+            modifier = Modifier
+                .size(AppTheme.spacing.minTouchTarget)
+                .clickable(
+                    interactionSource = pauseInteraction,
+                    indication = null,
+                    role = Role.Button,
+                    onClick = {
+                        haptics.crispClick()
+                        onTogglePause()
+                    },
+                )
+                .semantics {
+                    contentDescription = if (state.isPaused) "Resume timer" else "Pause timer"
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .pillMotionFeedback(
+                        interactionSource = pauseInteraction,
+                        preset = PillAnimationPreset.POP,
+                        shape = CircleShape,
+                    )
+                    .clip(CircleShape)
+                    .background(colors.bgSurface2, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Canvas(modifier = Modifier.size(36.dp)) {
+                    val strokePx = 2.5.dp.toPx()
+                    val inset = strokePx / 2f
+                    val arcSize = Size(size.width - strokePx, size.height - strokePx)
+                    drawArc(
+                        color = trackColor,
+                        startAngle = 0f,
+                        sweepAngle = 360f,
+                        useCenter = false,
+                        topLeft = Offset(inset, inset),
+                        size = arcSize,
+                        style = Stroke(width = strokePx),
+                    )
+                    if (clampedProgress > 0f) {
+                        drawArc(
+                            color = progressColor,
+                            startAngle = -90f,
+                            sweepAngle = 360f * clampedProgress,
+                            useCenter = false,
+                            topLeft = Offset(inset, inset),
+                            size = arcSize,
+                            style = Stroke(width = strokePx, cap = StrokeCap.Round),
+                        )
+                    }
+                }
+                TuduIcon(
+                    glyph = if (state.isPaused) TuduIconGlyph.PLAY else TuduIconGlyph.PAUSE,
+                    tint = colors.textPrimary,
+                    size = 15.dp,
+                )
+            }
+        }
     }
 }

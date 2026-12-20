@@ -51,9 +51,14 @@ import com.hyder.tudu.core.designsystem.TuduButton
 import com.hyder.tudu.core.designsystem.TuduButtonStyle
 import com.hyder.tudu.core.designsystem.TuduChip
 import com.hyder.tudu.core.designsystem.TuduChipStyle
+import com.hyder.tudu.core.designsystem.TuduGroupedCard
 import com.hyder.tudu.core.designsystem.TuduHapticFeedback
+import com.hyder.tudu.core.designsystem.TuduIcon
+import com.hyder.tudu.core.designsystem.TuduIconGlyph
+import com.hyder.tudu.core.designsystem.TuduSettingsRow
 import com.hyder.tudu.core.designsystem.TuduTab
 import com.hyder.tudu.core.designsystem.TuduTheme
+import com.hyder.tudu.core.designsystem.TuduTopUtilityBar
 import com.hyder.tudu.core.designsystem.liquidGlassSurface
 import com.hyder.tudu.core.designsystem.rememberDockScrollCollapseState
 import com.hyder.tudu.core.designsystem.resolveIsDarkTheme
@@ -425,6 +430,46 @@ fun TuduApp(
                         }
                     }
                 }
+
+                TuduTab.MENU -> Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(colors.bgCanvas),
+                ) {
+                    TuduTopUtilityBar(
+                        title = "Menu",
+                        subtitle = "Workspace & Settings",
+                        onSettingsClick = {
+                            haptics?.perform(HapticCue.CONFIRM)
+                            showSettingsSheet = true
+                        },
+                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        TuduGroupedCard(sectionTitle = "Menu") {
+                            TuduSettingsRow(
+                                title = "Settings",
+                                subtitle = "Theme, server sync, focus & spend defaults",
+                                leadingGlyph = TuduIconGlyph.SETTINGS,
+                                onClick = {
+                                    haptics?.perform(HapticCue.CONFIRM)
+                                    showSettingsSheet = true
+                                },
+                                trailing = {
+                                    TuduIcon(
+                                        glyph = TuduIconGlyph.CHEVRON_RIGHT,
+                                        tint = colors.textMuted,
+                                        size = 18.dp,
+                                    )
+                                },
+                            )
+                        }
+                    }
+                }
             }
             }
 
@@ -542,7 +587,7 @@ fun TuduApp(
                     when (selectedTab) {
                         TuduTab.TASKS -> openNewTaskComposer()
                         TuduTab.SPEND -> openNewSpendComposer()
-                        TuduTab.FOCUS -> Unit
+                        TuduTab.FOCUS, TuduTab.MENU -> Unit
                     }
                 },
                 onSubmitComposer = ::submitActiveComposer,

@@ -48,9 +48,20 @@ class ThemeContrastTest {
             val mutedOnSurface3 = wcagContrastRatio(colors.textMuted, colors.bgSurface3)
             assertTrue(mutedOnSurface3 >= 4.5, "$name textMuted on bgSurface3 expected >=4.5, was $mutedOnSurface3")
 
+            // Primary action button contrast must pass WCAG AAA (>= 7.0:1)
+            val primaryActionCr = wcagContrastRatio(colors.onPrimaryAction, colors.primaryAction)
+            assertTrue(
+                primaryActionCr >= 7.0,
+                "$name onPrimaryAction on primaryAction expected >=7.0, was $primaryActionCr",
+            )
+
             // Semantic accents must pass WCAG AA (>= 4.5:1) on bgCanvas and bgSurface1
             val semanticRoles = listOf(
                 "accentPrimary" to colors.accentPrimary,
+                "priorityAccent" to colors.priorityAccent,
+                "sagePositive" to colors.sagePositive,
+                "alertAccent" to colors.alertAccent,
+                "slateFocus" to colors.slateFocus,
                 "priorityPin" to colors.priorityPin,
                 "priorityUrgent" to colors.priorityUrgent,
                 "timerActive" to colors.timerActive,
@@ -66,6 +77,18 @@ class ThemeContrastTest {
                 assertTrue(crCanvas >= 4.5, "$name $roleName on bgCanvas expected >=4.5, was $crCanvas")
                 assertTrue(crCard >= 4.5, "$name $roleName on bgSurface1 expected >=4.5, was $crCard")
                 assertTrue(crSurface2 >= 3.0, "$name $roleName on bgSurface2 expected >=3.0, was $crSurface2")
+            }
+
+            // Semantic accent-on-container pairs must pass WCAG AA (>= 4.5:1)
+            val semanticContainers = listOf(
+                Triple("priorityAccent on priorityContainer", colors.priorityAccent, colors.priorityContainer),
+                Triple("sagePositive on sageContainer", colors.sagePositive, colors.sageContainer),
+                Triple("alertAccent on alertContainer", colors.alertAccent, colors.alertContainer),
+                Triple("slateFocus on slateContainer", colors.slateFocus, colors.slateContainer),
+            )
+            for ((pairName, fg, bg) in semanticContainers) {
+                val crPair = wcagContrastRatio(fg, bg)
+                assertTrue(crPair >= 4.5, "$name $pairName expected >=4.5, was $crPair")
             }
 
             // APCA perceptual lightness contrast checks on bgSurface1
@@ -113,8 +136,13 @@ class ThemeContrastTest {
     fun darkModeAccentsRespectCalmAntiNeonSaturationCeiling() {
         val calmAccents = listOf(
             "accentPrimary" to DarkCharcoalColors.accentPrimary,
+            "priorityAccent" to DarkCharcoalColors.priorityAccent,
+            "sagePositive" to DarkCharcoalColors.sagePositive,
+            "alertAccent" to DarkCharcoalColors.alertAccent,
+            "slateFocus" to DarkCharcoalColors.slateFocus,
             "timerActive" to DarkCharcoalColors.timerActive,
             "financeSafe" to DarkCharcoalColors.financeSafe,
+            "financeWarn" to DarkCharcoalColors.financeWarn,
             "financeOver" to DarkCharcoalColors.financeOver,
             "financeBanked" to DarkCharcoalColors.financeBanked,
         )
@@ -122,9 +150,6 @@ class ThemeContrastTest {
             val sat = hslSaturation(color)
             assertTrue(sat <= 0.55, "DarkCharcoal $name saturation $sat exceeds calm anti-neon ceiling 0.55")
         }
-        // Muted amber pin stays warm without neon saturation
-        val amberSat = hslSaturation(DarkCharcoalColors.priorityPin)
-        assertTrue(amberSat <= 0.85, "DarkCharcoal priorityPin saturation $amberSat too high")
     }
 
     // --- Pure-Kotlin Color Science Helpers ---

@@ -88,6 +88,7 @@ fun Modifier.liquidGlassSurface(
     shape: Shape = AppTheme.shapes.dockOuter,
     baseColor: Color = AppTheme.colors.glassDockBase,
     rimColor: Color = AppTheme.colors.borderGlassRim,
+    borderWidth: Dp = 1.dp,
     isDark: Boolean = AppTheme.colors.isDark,
     reducedTransparency: Boolean = LocalReducedTransparency.current,
     supportsGlassBlur: Boolean = LocalSupportsGlassBlur.current,
@@ -96,7 +97,7 @@ fun Modifier.liquidGlassSurface(
         reducedTransparency -> if (baseColor.alpha < 0.35f) {
             (baseColor.alpha + 0.16f).coerceAtMost(0.45f)
         } else {
-            0.96f
+            baseColor.alpha.coerceAtLeast(0.96f)
         }
         !supportsGlassBlur -> if (baseColor.alpha < 0.35f) {
             (baseColor.alpha + 0.14f).coerceAtMost(0.42f)
@@ -128,7 +129,7 @@ fun Modifier.liquidGlassSurface(
         .clip(shape)
         .background(resolvedBase, shape)
         .then(frostSheenMod)
-        .border(1.dp, rimColor, shape)
+        .border(borderWidth, rimColor, shape)
 }
 
 /**
