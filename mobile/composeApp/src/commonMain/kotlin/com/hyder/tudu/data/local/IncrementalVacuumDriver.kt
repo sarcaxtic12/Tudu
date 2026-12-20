@@ -15,9 +15,19 @@ class IncrementalVacuumDriver(
 ) : SQLiteDriver {
     override fun open(fileName: String): SQLiteConnection {
         val connection = delegate.open(fileName)
-        connection.execSQL("PRAGMA auto_vacuum = INCREMENTAL;")
-        connection.execSQL("PRAGMA journal_mode = WAL;")
         connection.execSQL("PRAGMA busy_timeout = 5000;")
+        val currentAutoVacuum = connection.prepare("PRAGMA auto_vacuum;").use { stmt ->
+            if (stmt.step()) stmt.getInt(0) else -1
+        }
+        if (currentAutoVacuum != 2) {
+            connection.execSQL("PRAGMA auto_vacuum = INCREMENTAL;")
+        }
+        val currentJournalMode = connection.prepare("PRAGMA journal_mode;").use { stmt ->
+            if (stmt.step()) stmt.getText(0) else ""
+        }
+        if (!currentJournalMode.equals("wal", ignoreCase = true)) {
+            connection.execSQL("PRAGMA journal_mode = WAL;")
+        }
         return connection
     }
 }

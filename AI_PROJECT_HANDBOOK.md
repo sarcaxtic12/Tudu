@@ -23,7 +23,7 @@ All server ops scripts live in `ops/` and are designed to coexist safely with Pi
 2. **Environment File:** Copy `server/.env.example` to `/home/hyder/tudu/server/.env` and generate a 256-bit `TUDU_API_TOKEN` (`openssl rand -hex 32`).
 3. **Systemd Service:** Install `ops/tudu.service` to `/etc/systemd/system/tudu.service`, reload systemd, enable & start.
 4. **Worldwide HTTPS:** Run `ops/setup-tailscale-funnel.sh` (refuses to run if `TUDU_API_TOKEN` is missing; binds Tailscale Funnel strictly to port `10000` → `http://127.0.0.1:4200`).
-5. **Automated Deploys:** Pushing to `main` triggers `.github/workflows/ci.yml` → `scripts/auto-version.mjs` → `ops/deploy-ubuntu.sh` (atomic `VACUUM INTO` hot SQLite backup retaining last 7 → `npm ci` → build → systemd restart → `/api/health` version assertion).
+5. **Automated Deploys:** Once the `tudu-laptop` self-hosted runner is online, set the GitHub Repository Variable `LABSERVER_DEPLOY_ENABLED=true` (see Section 4). Pushing to `main` then triggers `.github/workflows/ci.yml` → `scripts/auto-version.mjs` → `ops/deploy-ubuntu.sh` (atomic `VACUUM INTO` hot SQLite backup retaining last 7 → `npm ci` → build → systemd restart → `/api/health` version assertion).
 
 ---
 
@@ -62,6 +62,13 @@ In GitHub (**Settings → Secrets and variables → Actions → New repository s
 | `TUDU_KEYSTORE_PASSWORD` | Keystore password chosen in `keytool` |
 | `TUDU_KEY_ALIAS` | Key alias (e.g., `tudu-release`) |
 | `TUDU_KEY_PASSWORD` | Key password (for PKCS12, identical to `TUDU_KEYSTORE_PASSWORD`) |
+
+### 4. Enable `labserver` Auto-Deploy (GitHub Repository Variable)
+The `deploy-labserver` job is gated behind a repository variable so pushes to `main` and GitHub Releases succeed cleanly before the self-hosted runner is online. Once the `tudu-laptop` runner is registered and running on `labserver`, go to **Settings → Secrets and variables → Actions → Variables** and create:
+
+| Variable Name | Value | Purpose |
+|---|---|---|
+| `LABSERVER_DEPLOY_ENABLED` | `true` | Enables automatic `deploy-labserver` runs on `main` pushes that touch `server/**` or `ops/**` |
 
 ---
 
