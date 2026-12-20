@@ -1,6 +1,16 @@
 {
-  "latest": "0.2.0",
+  "latest": "0.2.1",
   "releases": [
+    {
+      "version": "0.2.1",
+      "tag": "v0.2.1",
+      "date": "2026-12-20",
+      "highlights": [
+        "fix(mobile): serialize SpendViewModel inbox operations and guard remote upsert versions",
+        "fix(mobile): make SpendViewModel state recomputation atomic to prevent lost updates",
+        "fix(mobile): upgrade activity-compose to 1.13.1 to fix launch crash"
+      ]
+    },
     {
       "version": "0.2.0",
       "tag": "v0.2.0",
