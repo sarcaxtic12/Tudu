@@ -1,6 +1,21 @@
 {
-  "latest": "0.3.1",
+  "latest": "0.4.0",
   "releases": [
+    {
+      "version": "0.4.0",
+      "tag": "v0.4.0",
+      "date": "2026-12-20",
+      "highlights": [
+        "fix(test): replace fixed delays with waitUntil in MenuHubAndSettingsViewModelTest",
+        "chore: ignore local Stitch UI design code folder",
+        "feat(menu): add Menu hub (Profile, Account, Preferences, Settings) and sync docs",
+        "feat(spend): redesign Spend overview, D1 log sheet, Spend Settings, and alerts/export",
+        "feat(focus): redesign Work Segmenter, Break Bank custom overrides, and floating timer ring",
+        "feat(tasks): redesign Tasks list, two-tap subtasks, D1/D2 composer, and archive accordion",
+        "feat(data): add DB migration v2/v3, synced user_settings, and upgraded domain engines",
+        "feat(designsystem): upgrade tokens to Obsidian Charcoal and 4-tab concentric dock"
+      ]
+    },
     {
       "version": "0.3.1",
       "tag": "v0.3.1",
