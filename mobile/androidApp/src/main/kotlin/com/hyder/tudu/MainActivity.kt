@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -21,6 +22,8 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
 
     private var pendingCsvResultCallback: ((Result<String>?) -> Unit)? = null
+    private var pendingCreateDocCallback: ((Uri?) -> Unit)? = null
+    private var pendingOpenSnapshotCallback: ((Uri?) -> Unit)? = null
 
     private val notificationPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ ->
@@ -40,6 +43,20 @@ class MainActivity : ComponentActivity() {
                 val result = AndroidCsvFilePickerBridge.readCsvTextFromUri(app, uri)
                 callback?.invoke(result)
             }
+        }
+
+    private val createExportDocumentLauncher =
+        registerForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { uri ->
+            val callback = pendingCreateDocCallback
+            pendingCreateDocCallback = null
+            callback?.invoke(uri)
+        }
+
+    private val openSnapshotDocumentLauncher =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            val callback = pendingOpenSnapshotCallback
+            pendingOpenSnapshotCallback = null
+            callback?.invoke(uri)
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -67,6 +84,18 @@ class MainActivity : ComponentActivity() {
                 arrayOf("text/csv", "text/comma-separated-values", "text/plain", "*/*"),
             )
         }
+
+        app.workspaceSnapshotBridge.attach(
+            owner = this,
+            onCreateDocument = { suggestedFileName, onResult ->
+                pendingCreateDocCallback = onResult
+                createExportDocumentLauncher.launch(suggestedFileName)
+            },
+            onOpenDocument = { mimeTypes, onResult ->
+                pendingOpenSnapshotCallback = onResult
+                openSnapshotDocumentLauncher.launch(mimeTypes)
+            },
+        )
 
         val supportsGlassBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
         val haptics = AndroidPlatformHaptics { window?.decorView }
@@ -110,7 +139,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         pendingCsvResultCallback = null
-        (application as TuduApplication).csvFilePickerBridge.detach(owner = this)
+        pendingCreateDocCallback = null
+        pendingOpenSnapshotCallback = null
+        val app = application as TuduApplication
+        app.csvFilePickerBridge.detach(owner = this)
+        app.workspaceSnapshotBridge.detach(owner = this)
         super.onDestroy()
     }
 }

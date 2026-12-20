@@ -1,54 +1,67 @@
 package com.hyder.tudu.feature.spend
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.FiniteAnimationSpec
-import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import com.hyder.tudu.app.ComposerMode
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 import com.hyder.tudu.core.designsystem.AppTheme
-import com.hyder.tudu.core.designsystem.TuduDropdown
-import com.hyder.tudu.core.designsystem.TuduModeTogglePill
+import com.hyder.tudu.core.designsystem.PillAnimationPreset
+import com.hyder.tudu.core.designsystem.TuduDoublePillSelector
+import com.hyder.tudu.core.designsystem.TuduIcon
+import com.hyder.tudu.core.designsystem.TuduIconGlyph
+import com.hyder.tudu.core.designsystem.TuduPill
 import com.hyder.tudu.core.designsystem.TuduPillSize
 import com.hyder.tudu.core.designsystem.TuduPillVariant
-import com.hyder.tudu.core.designsystem.TuduSwitch
 import com.hyder.tudu.core.designsystem.TuduTextField
-import com.hyder.tudu.core.designsystem.tabular
+import com.hyder.tudu.core.designsystem.liquidGlassSurface
+import com.hyder.tudu.core.designsystem.pillMotionFeedback
 import com.hyder.tudu.data.CORE_SPEND_CATEGORIES
 import com.hyder.tudu.feature.settings.PaymentInstrumentConfig
+import com.hyder.tudu.shared.CurrencyCode
 
-private val SPEND_CURRENCIES: List<String> = listOf("CAD", "USD", "EUR", "GBP")
+private val DEFAULT_SPEND_ACCOUNTS: List<String> = listOf("CIBC", "Google Wallet", "Cash")
 
 @Immutable
 data class SpendComposerDraft(
     val merchantInput: String = "",
     val amountInput: String = "",
     val currencyCode: String = "CAD",
+    val accountLabel: String = "CIBC",
     val paymentInstrumentId: String? = null,
     val notesInput: String = "",
     val excludeFromBudget: Boolean = false,
@@ -61,255 +74,271 @@ data class SpendComposerDraft(
 }
 
 /**
- * Bottom-anchored Spend Composer Card with Basic & Advanced modes.
- * - Header: "Log expense".
- * - Control row: `Category` [TuduDropdown] (bound to SharedDropdownState) + `Options` [TuduModeTogglePill].
- * - Basic mode: Merchant input + CAD Amount input (tabular numerals).
- * - Advanced mode: Smoothly expands Currency/FX [TuduDropdown], Payment Card [TuduDropdown],
- *   Notes field, and `Exclude from budget` [TuduSwitch].
- * - Submission & dismissal are handled by the bottom floating row's `Add` and `X` pills.
+ * Footer toggle pill rendered inside [FloatingBottomNavBar]'s `composerFooterAction` slot
+ * for the Spend D1 Log Expense sheet (`09_spend_log_expense`).
+ * Highlights in `priorityContainer` / `priorityAccent` when pressed (`excluded == true`).
+ */
+@Composable
+fun SpendComposerExcludeFooterButton(
+    excluded: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = AppTheme.colors
+    val interactionSource = remember { MutableInteractionSource() }
+    val bg = if (excluded) colors.priorityContainer else colors.bgSurface1
+    val fg = if (excluded) colors.priorityAccent else colors.textMuted
+    val border = if (excluded) colors.borderOutline else colors.borderHairline
+
+    Box(
+        modifier = modifier
+            .defaultMinSize(minHeight = AppTheme.spacing.minTouchTarget)
+            .semantics {
+                contentDescription = if (excluded) {
+                    "Excluded from daily budget"
+                } else {
+                    "Exclude from daily budget"
+                }
+            }
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                role = Role.Checkbox,
+                onClick = onClick,
+            )
+            .padding(vertical = 4.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .defaultMinSize(minHeight = 36.dp)
+                .pillMotionFeedback(
+                    interactionSource = interactionSource,
+                    preset = PillAnimationPreset.POP,
+                    shape = CircleShape,
+                )
+                .clip(CircleShape)
+                .background(bg, CircleShape)
+                .border(1.dp, border, CircleShape)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            BasicText(
+                text = "Exclude",
+                style = AppTheme.typography.labelSm.copy(color = fg),
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+/**
+ * Bottom-anchored D1 Spend Log Expense Sheet (`09_spend_log_expense`) rendered inside
+ * Phase 1's `36.dp` concentric frosted dock housing:
+ * - Header: `Log expense` + top-right `Add` primary pill (visible when amount > 0).
+ * - 2-col [TuduDoublePillSelector]: `Category` & `Account` (`CIBC`, `Google Wallet`, `Cash`, + user cards).
+ * - 3-col input row: `Amount` (1fr, decimal numeric input, `tnum`) + `Merchant or note` (2fr).
+ * - Footer `Exclude` pill is rendered in `FloatingBottomNavBar.composerFooterAction`.
  */
 @Composable
 fun SpendComposerCard(
     draft: SpendComposerDraft,
-    composerMode: ComposerMode,
     selectedCategory: String?,
     paymentInstruments: List<PaymentInstrumentConfig>,
     onSelectCategory: (String?) -> Unit,
-    onToggleComposerMode: () -> Unit,
     onDraftChange: ((SpendComposerDraft) -> SpendComposerDraft) -> Unit,
     onSubmit: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = AppTheme.colors
-    val motion = AppTheme.motion
+    val density = LocalDensity.current
     val parsedMinor = draft.parsedMinor
-    val selectedInstrument = paymentInstruments.firstOrNull { it.id == draft.paymentInstrumentId }
+    val currency = CurrencyCode.fromWire(draft.currencyCode)
+    val activeCategoryLabel = selectedCategory?.takeIf { it.isNotBlank() } ?: CORE_SPEND_CATEGORIES.first()
 
-    val expandSpec: FiniteAnimationSpec<IntSize> = if (motion.reducedMotion) {
-        snap()
-    } else {
-        spring(
-            dampingRatio = motion.spatialDefault.dampingRatio,
-            stiffness = motion.spatialDefault.stiffness,
-        )
+    val accountOptions = remember(paymentInstruments) {
+        buildList {
+            addAll(DEFAULT_SPEND_ACCOUNTS)
+            paymentInstruments.forEach { inst ->
+                val label = "${inst.label} ••${inst.last4}"
+                if (label !in this) add(label)
+            }
+        }
     }
-    val shrinkSpec: FiniteAnimationSpec<IntSize> = if (motion.reducedMotion) {
-        snap()
-    } else {
-        spring(
-            dampingRatio = motion.standardDefault.dampingRatio,
-            stiffness = motion.standardDefault.stiffness,
-        )
-    }
-    val fadeEnterSpec: FiniteAnimationSpec<Float> = if (motion.reducedMotion) {
-        snap()
-    } else {
-        spring(
-            dampingRatio = motion.effectsDefault.dampingRatio,
-            stiffness = motion.effectsDefault.stiffness,
-        )
-    }
-    val fadeExitSpec: FiniteAnimationSpec<Float> = if (motion.reducedMotion) {
-        snap()
-    } else {
-        spring(
-            dampingRatio = motion.effectsFast.dampingRatio,
-            stiffness = motion.effectsFast.stiffness,
-        )
-    }
+    var categoryMenuOpen by remember { mutableStateOf(false) }
 
     Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .heightIn(max = 420.dp)
-            .verticalScroll(rememberScrollState()),
+        modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // Header
-        BasicText(
-            text = "Log expense",
-            style = AppTheme.typography.titleLg.copy(color = colors.textPrimary),
-        )
-
-        // Control Row: Category Dropdown + Options Basic/Advanced Direct Mode Toggle
+        // Header: "Log expense" + top-right "Add" primary pill (visible when amount > 0)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
+                .defaultMinSize(minHeight = 36.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            BasicText(
+                text = "Log expense",
+                style = AppTheme.typography.headlineMd.copy(color = colors.textPrimary),
+            )
+            if ((parsedMinor ?: 0L) > 0L) {
+                TuduPill(
+                    onClick = onSubmit,
+                    size = TuduPillSize.SM,
+                    variant = TuduPillVariant.PRIMARY,
+                    label = "Add",
+                    animationPreset = PillAnimationPreset.POP,
+                    contentDescription = "Add expense",
+                )
+            }
+        }
+
+        // 2-col TuduDoublePillSelector: Category & Account
+        Row(
+            modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            TuduDropdown(
-                selected = selectedCategory,
-                options = CORE_SPEND_CATEGORIES,
-                optionLabel = { it },
-                onSelect = onSelectCategory,
-                prefixLabel = "Category",
-                noneLabel = "None",
-                allowNone = true,
-                openUpward = true,
-                size = TuduPillSize.MD,
-                variant = TuduPillVariant.GLASS,
-            )
+            Box(modifier = Modifier.weight(1f)) {
+                TuduDoublePillSelector(
+                    label = "Category",
+                    value = shortCategoryDisplay(activeCategoryLabel),
+                    onClick = { categoryMenuOpen = !categoryMenuOpen },
+                    isCycle = false,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (categoryMenuOpen) {
+                    val popupOffsetY = with(density) { (-240).dp.roundToPx() }
+                    Popup(
+                        alignment = Alignment.TopStart,
+                        offset = IntOffset(0, popupOffsetY),
+                        onDismissRequest = { categoryMenuOpen = false },
+                        properties = PopupProperties(focusable = true),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .widthIn(min = 180.dp, max = 240.dp)
+                                .heightIn(max = 228.dp)
+                                .liquidGlassSurface(
+                                    shape = AppTheme.shapes.popover,
+                                    baseColor = colors.bgSurface1.copy(alpha = 0.98f),
+                                    rimColor = colors.borderOutline,
+                                )
+                                .verticalScroll(rememberScrollState())
+                                .padding(vertical = 6.dp),
+                        ) {
+                            CORE_SPEND_CATEGORIES.forEach { category ->
+                                val isSelected = category.equals(activeCategoryLabel, ignoreCase = true)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable(role = Role.Button) {
+                                            onSelectCategory(category)
+                                            categoryMenuOpen = false
+                                        }
+                                        .background(if (isSelected) colors.bgSurface2 else colors.bgSurface1.copy(alpha = 0f))
+                                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    BasicText(
+                                        text = category,
+                                        style = AppTheme.typography.bodySm.copy(
+                                            color = if (isSelected) colors.textPrimary else colors.textSecondary,
+                                        ),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    if (isSelected) {
+                                        TuduIcon(
+                                            glyph = TuduIconGlyph.CHECK,
+                                            tint = colors.sagePositive,
+                                            size = 14.dp,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
 
-            TuduModeTogglePill(
-                prefixLabel = "Options",
-                valueLabel = if (composerMode == ComposerMode.BASIC) "Basic" else "Advanced",
-                onToggle = onToggleComposerMode,
-                size = TuduPillSize.MD,
-                variant = TuduPillVariant.GLASS,
-                selected = composerMode == ComposerMode.ADVANCED,
-                contentDescription = if (composerMode == ComposerMode.BASIC) {
-                    "Switch to Advanced options"
-                } else {
-                    "Switch to Basic options"
+            TuduDoublePillSelector(
+                label = "Account",
+                value = draft.accountLabel.ifBlank { "CIBC" },
+                onClick = {
+                    val currentIdx = accountOptions.indexOf(draft.accountLabel).coerceAtLeast(0)
+                    val nextLabel = accountOptions[(currentIdx + 1) % accountOptions.size]
+                    val matchedInstrument = paymentInstruments.firstOrNull {
+                        "${it.label} ••${it.last4}" == nextLabel
+                    }
+                    onDraftChange {
+                        it.copy(
+                            accountLabel = nextLabel,
+                            paymentInstrumentId = matchedInstrument?.id,
+                        )
+                    }
                 },
+                isCycle = true,
+                modifier = Modifier.weight(1f),
             )
         }
 
-        // Basic Mode Inputs: Merchant + Tabular CAD Amount
+        // 3-col input row: Amount (1fr, decimal numeric, tnum) + Merchant or note (2fr)
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             TuduTextField(
-                value = draft.merchantInput,
-                onValueChange = { text -> onDraftChange { it.copy(merchantInput = text) } },
-                placeholder = "Merchant (e.g. Farm Boy)",
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-                modifier = Modifier.weight(1.4f),
-            )
-            TuduTextField(
                 value = draft.amountInput,
                 onValueChange = { next ->
-                    if (next.length <= 12 && next.all { it.isDigit() || it == '.' || it == ',' || it == '$' }) {
+                    if (next.length <= 12 && next.all { it.isDigit() || it == '.' || it == ',' || it == '$' || it == '€' || it == '£' }) {
                         onDraftChange { it.copy(amountInput = next) }
                     }
                 },
-                placeholder = "$ 0.00",
+                placeholder = "${currency.symbol}0.00",
                 singleLine = true,
                 tabularNumerals = true,
                 keyboardOptions = KeyboardOptions(
                     keyboardType = KeyboardType.Decimal,
-                    imeAction = ImeAction.Done,
+                    imeAction = ImeAction.Next,
                 ),
+                modifier = Modifier.weight(1f),
+            )
+
+            TuduTextField(
+                value = draft.merchantInput,
+                onValueChange = { text -> onDraftChange { it.copy(merchantInput = text) } },
+                placeholder = "Merchant or note...",
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(
                     onDone = {
                         if (draft.canSubmit) onSubmit()
                     },
                 ),
-                trailingContent = {
-                    BasicText(
-                        text = draft.currencyCode,
-                        style = AppTheme.typography.labelSm.tabular().copy(color = colors.textMuted),
-                    )
-                },
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(2f),
             )
         }
 
         if (draft.amountInput.isNotBlank() && parsedMinor == null) {
             BasicText(
                 text = "Enter a valid positive amount (up to 2 decimals)",
-                style = AppTheme.typography.labelSm.copy(color = colors.financeOver),
+                style = AppTheme.typography.labelSm.copy(color = colors.alertAccent),
             )
         }
-
-        // Advanced Mode Expansion
-        AnimatedVisibility(
-            visible = composerMode == ComposerMode.ADVANCED,
-            enter = expandVertically(animationSpec = expandSpec) + fadeIn(animationSpec = fadeEnterSpec),
-            exit = shrinkVertically(animationSpec = shrinkSpec) + fadeOut(animationSpec = fadeExitSpec),
-        ) {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    TuduDropdown(
-                        selected = draft.currencyCode,
-                        options = SPEND_CURRENCIES,
-                        optionLabel = { it },
-                        onSelect = { code ->
-                            if (code != null) {
-                                onDraftChange { it.copy(currencyCode = code) }
-                            }
-                        },
-                        prefixLabel = "Currency",
-                        allowNone = false,
-                        openUpward = true,
-                        size = TuduPillSize.MD,
-                        variant = TuduPillVariant.GLASS,
-                    )
-
-                    TuduDropdown(
-                        selected = selectedInstrument,
-                        options = paymentInstruments,
-                        optionLabel = { "${it.label} · ••${it.last4}" },
-                        onSelect = { instrument ->
-                            onDraftChange { it.copy(paymentInstrumentId = instrument?.id) }
-                        },
-                        prefixLabel = "Card",
-                        noneLabel = "None",
-                        allowNone = true,
-                        openUpward = true,
-                        size = TuduPillSize.MD,
-                        variant = TuduPillVariant.GLASS,
-                        footerContent = if (paymentInstruments.isEmpty()) {
-                            {
-                                BasicText(
-                                    text = "Add payment cards in Settings",
-                                    style = AppTheme.typography.labelSm.copy(color = colors.textMuted),
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                )
-                            }
-                        } else {
-                            null
-                        },
-                    )
-                }
-
-                TuduTextField(
-                    value = draft.notesInput,
-                    onValueChange = { notes -> onDraftChange { it.copy(notesInput = notes) } },
-                    placeholder = "Notes (optional)...",
-                    singleLine = false,
-                    maxLines = 3,
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        BasicText(
-                            text = "Exclude from budget",
-                            style = AppTheme.typography.bodyMd.copy(color = colors.textPrimary),
-                        )
-                        BasicText(
-                            text = "Keep one-off large purchases out of daily pace",
-                            style = AppTheme.typography.labelSm.copy(color = colors.textMuted),
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    TuduSwitch(
-                        checked = draft.excludeFromBudget,
-                        onCheckedChange = { checked ->
-                            onDraftChange { it.copy(excludeFromBudget = checked) }
-                        },
-                    )
-                }
-            }
-        }
     }
+}
+
+private fun shortCategoryDisplay(category: String): String = when (category) {
+    "Dining & Coffee" -> "Dining"
+    "Transit & Auto" -> "Transit"
+    "Utilities & Bills" -> "Utilities"
+    "Health & Pharmacy" -> "Health"
+    "Personal Care" -> "Personal"
+    else -> category
 }

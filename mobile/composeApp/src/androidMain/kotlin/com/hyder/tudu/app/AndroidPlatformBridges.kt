@@ -1,9 +1,13 @@
 package com.hyder.tudu.app
 
+import android.Manifest
 import android.app.AlarmManager
+import android.app.Notification
+import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
@@ -24,16 +28,20 @@ import com.hyder.tudu.shared.LiveTimerBridge
 import com.hyder.tudu.shared.LiveTimerSnapshot
 import com.hyder.tudu.shared.OsPermissionsStatus
 import com.hyder.tudu.shared.PlatformPermissionsBridge
+import com.hyder.tudu.shared.SpendAlertsBridge
 import com.hyder.tudu.shared.SyncTrigger
 import com.hyder.tudu.shared.Temporal
 import com.hyder.tudu.shared.TransactionIngestSource
 import com.hyder.tudu.shared.UserPreferencesSnapshot
+import com.hyder.tudu.shared.WorkspaceSnapshotBridge
 import com.hyder.tudu.shared.sync.SyncOrchestrator
 import com.hyder.tudu.shared.sync.TuduSyncApiClient
 import com.hyder.tudu.sync.TuduWorkScheduler
 import kotlinx.coroutines.CancellableContinuation
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
@@ -469,5 +477,252 @@ class AndroidSyncTrigger(
         } finally {
             api.close()
         }
+    }
+}
+
+/**
+ * Activity-backed SAF bridge for exporting Spend CSV/JSON ledgers & Workspace JSON snapshots
+ * (`CreateDocument`) and importing Workspace JSON snapshots (`OpenDocument`).
+ */
+class AndroidWorkspaceSnapshotBridge(
+    context: Context,
+) : WorkspaceSnapshotBridge {
+    private val appContext = context.applicationContext
+    private val lock = Any()
+    private var ownerRef: WeakReference<Any>? = null
+    private var createLauncher: ((suggestedFileName: String, onResult: (Uri?) -> Unit) -> Unit)? = null
+    private var openLauncher: ((mimeTypes: Array<String>, onResult: (Uri?) -> Unit) -> Unit)? = null
+    private var pendingUriContinuation: CancellableContinuation<Uri?>? = null
+
+    fun attach(
+        owner: Any? = null,
+        onCreateDocument: (suggestedFileName: String, onResult: (Uri?) -> Unit) -> Unit,
+        onOpenDocument: (mimeTypes: Array<String>, onResult: (Uri?) -> Unit) -> Unit,
+    ) {
+        synchronized(lock) {
+            ownerRef = owner?.let { WeakReference(it) }
+            createLauncher = onCreateDocument
+            openLauncher = onOpenDocument
+        }
+    }
+
+    fun detach(owner: Any? = null) {
+        val toCancel: CancellableContinuation<Uri?>?
+        synchronized(lock) {
+            val currentOwner = ownerRef?.get()
+            if (owner != null && currentOwner != null && currentOwner !== owner) {
+                return
+            }
+            ownerRef = null
+            createLauncher = null
+            openLauncher = null
+            toCancel = pendingUriContinuation
+            pendingUriContinuation = null
+        }
+        if (toCancel != null && toCancel.isActive) {
+            toCancel.resume(null)
+        }
+    }
+
+    override suspend fun saveSnapshotJson(
+        suggestedFileName: String,
+        snapshotJson: String,
+    ): Result<String>? = exportFile(
+        suggestedFileName = suggestedFileName,
+        mimeType = "application/json",
+        content = snapshotJson,
+    )
+
+    override suspend fun exportFile(
+        suggestedFileName: String,
+        mimeType: String,
+        content: String,
+    ): Result<String>? {
+        val launcher = synchronized(lock) {
+            val ownerStillAlive = ownerRef == null || ownerRef?.get() != null
+            if (!ownerStillAlive) {
+                ownerRef = null
+                createLauncher = null
+                openLauncher = null
+                null
+            } else {
+                createLauncher
+            }
+        } ?: return Result.failure(IllegalStateException("File export unavailable: no active Activity attached"))
+
+        val uri = awaitUri { deliver -> launcher(suggestedFileName, deliver) } ?: return null
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                val out = appContext.contentResolver.openOutputStream(uri)
+                    ?: throw IllegalStateException("Unable to open destination file for writing")
+                out.bufferedWriter(Charsets.UTF_8).use { it.write(content) }
+                "Exported $suggestedFileName"
+            }
+        }
+    }
+
+    override suspend fun pickSnapshotJson(): Result<String>? {
+        val launcher = synchronized(lock) {
+            val ownerStillAlive = ownerRef == null || ownerRef?.get() != null
+            if (!ownerStillAlive) {
+                ownerRef = null
+                createLauncher = null
+                openLauncher = null
+                null
+            } else {
+                openLauncher
+            }
+        } ?: return Result.failure(IllegalStateException("File picker unavailable: no active Activity attached"))
+
+        val uri = awaitUri { deliver ->
+            launcher(arrayOf("application/json", "text/plain", "*/*"), deliver)
+        } ?: return null
+
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                val stream = appContext.contentResolver.openInputStream(uri)
+                    ?: throw IllegalStateException("Unable to open selected JSON document")
+                stream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            }
+        }
+    }
+
+    private suspend fun awaitUri(launch: ((Uri?) -> Unit) -> Unit): Uri? =
+        suspendCancellableCoroutine { cont ->
+            val previous = synchronized(lock) {
+                val prev = pendingUriContinuation
+                pendingUriContinuation = cont
+                prev
+            }
+            if (previous != null && previous.isActive) {
+                previous.resume(null)
+            }
+            cont.invokeOnCancellation {
+                synchronized(lock) {
+                    if (pendingUriContinuation === cont) {
+                        pendingUriContinuation = null
+                    }
+                }
+            }
+            val deliver: (Uri?) -> Unit = { uri ->
+                val target = synchronized(lock) {
+                    if (pendingUriContinuation === cont) {
+                        pendingUriContinuation = null
+                        cont
+                    } else {
+                        null
+                    }
+                }
+                if (target != null && target.isActive) {
+                    target.resume(uri)
+                }
+            }
+            try {
+                launch(deliver)
+            } catch (_: Exception) {
+                deliver(null)
+            }
+        }
+}
+
+/**
+ * Android notification & WorkManager bridge for Spend daily allowance threshold alerts
+ * (deduped once per logical day) and Sunday 8:00 PM weekly spend digest notifications.
+ */
+class AndroidSpendAlertsBridge(
+    context: Context,
+) : SpendAlertsBridge {
+    private val appContext = context.applicationContext
+    private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    init {
+        ensureChannel()
+    }
+
+    override fun notifyAllowanceThreshold(
+        percentUsed: Int,
+        spentFormatted: String,
+        allowanceFormatted: String,
+    ) {
+        postNotification(
+            notificationId = NOTIFICATION_ID_THRESHOLD,
+            title = "Daily Spend at $percentUsed%",
+            body = "You've spent $spentFormatted of your $allowanceFormatted allowance today.",
+        )
+    }
+
+    override fun notifyAllowanceThresholdIfNeeded(
+        logicalDate: String,
+        thresholdPct: Int,
+        percentUsed: Int,
+        spentFormatted: String,
+        allowanceFormatted: String,
+    ): Boolean {
+        synchronized(alertLock) {
+            val lastDate = prefs.getString(KEY_LAST_THRESHOLD_DATE, null)
+            if (lastDate == logicalDate) return false
+            prefs.edit().putString(KEY_LAST_THRESHOLD_DATE, logicalDate).apply()
+        }
+        notifyAllowanceThreshold(percentUsed, spentFormatted, allowanceFormatted)
+        return true
+    }
+
+    override fun scheduleWeeklySpendDigest(enabled: Boolean) {
+        TuduWorkScheduler.scheduleWeeklySpendDigest(appContext, enabled)
+    }
+
+    override fun notifyWeeklySpendDigest(title: String, summary: String) {
+        postNotification(
+            notificationId = NOTIFICATION_ID_WEEKLY_DIGEST,
+            title = title,
+            body = summary,
+        )
+    }
+
+    private fun ensureChannel() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val nm = appContext.getSystemService(NotificationManager::class.java) ?: return
+        if (nm.getNotificationChannel(CHANNEL_ID) != null) return
+        val channel = NotificationChannel(
+            CHANNEL_ID,
+            "Spend Alerts",
+            NotificationManager.IMPORTANCE_DEFAULT,
+        ).apply {
+            description = "Daily allowance threshold warnings and weekly spend summaries"
+        }
+        nm.createNotificationChannel(channel)
+    }
+
+    private fun postNotification(notificationId: Int, title: String, body: String) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            appContext.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        ensureChannel()
+        val nm = appContext.getSystemService(NotificationManager::class.java) ?: return
+        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Notification.Builder(appContext, CHANNEL_ID)
+        } else {
+            @Suppress("DEPRECATION")
+            Notification.Builder(appContext)
+        }
+        val notification = builder
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(Notification.BigTextStyle().bigText(body))
+            .setAutoCancel(true)
+            .build()
+        runCatching { nm.notify(notificationId, notification) }
+    }
+
+    companion object {
+        const val CHANNEL_ID = "tudu_spend_alerts"
+        private const val PREFS_NAME = "tudu_spend_alerts_prefs"
+        private const val KEY_LAST_THRESHOLD_DATE = "last_threshold_alert_logical_date"
+        private const val NOTIFICATION_ID_THRESHOLD = 4201
+        private const val NOTIFICATION_ID_WEEKLY_DIGEST = 4202
+        private val alertLock = Any()
     }
 }

@@ -59,7 +59,9 @@ import com.hyder.tudu.core.designsystem.AppTheme
 import com.hyder.tudu.core.designsystem.pillPressFeedback
 import com.hyder.tudu.core.designsystem.tabular
 import com.hyder.tudu.shared.CategoryBreakdownItem
+import com.hyder.tudu.shared.CurrencyCode
 import com.hyder.tudu.shared.DailyBudgetRow
+import com.hyder.tudu.shared.MoneyFormatter
 import com.hyder.tudu.shared.SixMonthColumnItem
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -77,56 +79,50 @@ fun spendCategoryPalette(): List<Color> {
     val colors = AppTheme.colors
     return remember(colors) {
         listOf(
-            colors.financeSafe,
-            colors.financeBanked,
-            colors.financeWarn,
-            colors.accentPrimary,
-            colors.financeOver,
-            colors.textMuted,
+            colors.slateFocus,
+            colors.sagePositive,
+            colors.priorityAccent,
+            colors.alertAccent,
+            colors.textSecondary,
+            colors.borderOutline,
         )
     }
 }
 
 /**
- * Exact integer-cent CAD formatter with comma grouping (zero floating-point arithmetic).
+ * Exact integer minor-unit formatter with comma grouping (zero floating-point arithmetic).
  */
 internal fun formatCadGrouped(
     amountMinor: Long,
     showPlus: Boolean = false,
     includeCurrencyCode: Boolean = false,
-): String {
-    val sign = when {
-        amountMinor < 0L -> "-"
-        showPlus && amountMinor > 0L -> "+"
-        else -> ""
-    }
-    val absMinor = abs(amountMinor)
-    val dollarsRaw = (absMinor / 100L).toString()
-    val dollarsGrouped = buildString(dollarsRaw.length + dollarsRaw.length / 3) {
-        for (i in dollarsRaw.indices) {
-            if (i > 0 && (dollarsRaw.length - i) % 3 == 0) append(',')
-            append(dollarsRaw[i])
-        }
-    }
-    val cents = (absMinor % 100L).toString().padStart(2, '0')
-    val suffix = if (includeCurrencyCode) " CAD" else ""
-    return "$sign\$$dollarsGrouped.$cents$suffix"
-}
+    currency: CurrencyCode = CurrencyCode.CAD,
+): String = MoneyFormatter.format(
+    minor = amountMinor,
+    currency = currency,
+    includeCode = includeCurrencyCode,
+    showPlusSign = showPlus,
+    useThousandsGrouping = true,
+)
 
 /**
  * Compact axis formatter (e.g. `$1.2k`, `$850`) computed with exact integer arithmetic.
  */
-internal fun formatCompactCad(amountMinor: Long): String {
+internal fun formatCompactCad(
+    amountMinor: Long,
+    currency: CurrencyCode = CurrencyCode.CAD,
+): String {
     val absMinor = abs(amountMinor)
     val sign = if (amountMinor < 0L) "-" else ""
+    val sym = currency.symbol
     return if (absMinor >= 100_000L) {
         val tenthsOfK = (absMinor + 5_000L) / 10_000L
         val whole = tenthsOfK / 10L
         val frac = tenthsOfK % 10L
-        if (frac == 0L) "$sign\$${whole}k" else "$sign\$${whole}.${frac}k"
+        if (frac == 0L) "$sign$sym${whole}k" else "$sign$sym${whole}.${frac}k"
     } else {
         val dollars = (absMinor + 50L) / 100L
-        "$sign\$$dollars"
+        "$sign$sym$dollars"
     }
 }
 
@@ -242,10 +238,10 @@ fun RolloverBulletBarChart(
     )
 
     val fillColor = when {
-        effectiveOverrun -> colors.financeOver
-        expectedPaceMinor > 0L && actualSpendMinor > expectedPaceMinor -> colors.financeWarn
-        budgetMinor > 0L && actualSpendMinor * 100L >= budgetMinor * 90L -> colors.financeWarn
-        else -> colors.financeSafe
+        effectiveOverrun -> colors.alertAccent
+        expectedPaceMinor > 0L && actualSpendMinor > expectedPaceMinor -> colors.priorityAccent
+        budgetMinor > 0L && actualSpendMinor * 100L >= budgetMinor * 90L -> colors.priorityAccent
+        else -> colors.slateFocus
     }
 
     val accessibilityLabel = buildString {
@@ -374,6 +370,7 @@ fun CumulativeSpendPaceChart(
     budgetCapMinor: Long,
     showLastMonthCurve: Boolean,
     lastMonthCumulativeMinor: List<Long> = emptyList(),
+    currency: CurrencyCode = CurrencyCode.CAD,
     modifier: Modifier = Modifier,
 ) {
     val colors = AppTheme.colors
@@ -413,14 +410,14 @@ fun CumulativeSpendPaceChart(
         (dailyPace.lastOrNull()?.cumulativeOperatingSpendMinor ?: 0L) > budgetCapMinor
 
     val activeDateLabel = formatShortMonthDay(activeRow.date)
-    val activeSpendText = "$activeDateLabel · ${formatCadGrouped(activeRow.cumulativeOperatingSpendMinor)} spent"
+    val activeSpendText = "$activeDateLabel · ${formatCadGrouped(activeRow.cumulativeOperatingSpendMinor, currency = currency)} spent"
     val activeDeltaText = if (isDayOverPace) {
-        "${formatCadGrouped(abs(paceDeltaMinor))} over pace"
+        "${formatCadGrouped(abs(paceDeltaMinor), currency = currency)} over pace"
     } else {
-        "${formatCadGrouped(paceDeltaMinor)} under pace"
+        "${formatCadGrouped(paceDeltaMinor, currency = currency)} under pace"
     }
-    val deltaColor = if (isDayOverPace) colors.financeOver else colors.financeSafe
-    val curveColor = if (isMonthOverCap) colors.financeOver else colors.financeSafe
+    val deltaColor = if (isDayOverPace) colors.alertAccent else colors.sagePositive
+    val curveColor = if (isMonthOverCap) colors.alertAccent else colors.sagePositive
 
     val startLabel = formatShortMonthDay(dailyPace.first().date)
     val endLabel = formatShortMonthDay(dailyPace.last().date)
@@ -592,9 +589,9 @@ fun CumulativeSpendPaceChart(
                     val gridY1 = padTop + plotHeight * 0.25f
                     val gridY2 = padTop + plotHeight * 0.55f
                     val gridY3 = padTop + plotHeight * 0.85f
-                    val idealLineColor = colors.textMuted.copy(alpha = 0.55f)
-                    val ghostLineColor = colors.textMuted.copy(alpha = 0.35f)
-                    val scrubLineColor = colors.textMuted.copy(alpha = 0.45f)
+                    val idealLineColor = if (colors.isDark) Color(0xFF383A42) else colors.borderOutline
+                    val ghostLineColor = colors.textMuted.copy(alpha = 0.42f)
+                    val scrubLineColor = colors.borderOutline.copy(alpha = 0.65f)
 
                     onDrawBehind {
                         // 3 subtle hairline horizontal gridlines
@@ -896,6 +893,7 @@ fun SixMonthComparisonChart(
     includeExcluded: Boolean,
     currentMonthKey: String? = null,
     selectedMonthKey: String? = null,
+    currency: CurrencyCode = CurrencyCode.CAD,
     onSelectMonth: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -978,7 +976,7 @@ fun SixMonthComparisonChart(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             val monthHeading = formatMonthYearLabel(activeColumn.monthKey)
-            val opText = "$monthHeading · ${formatCadGrouped(activeColumn.operatingSpendMinor)}"
+            val opText = "$monthHeading · ${formatCadGrouped(activeColumn.operatingSpendMinor, currency = currency)}"
             BasicText(
                 text = opText,
                 style = AppTheme.typography.labelMd.tabular().copy(color = colors.textPrimary),
@@ -989,14 +987,14 @@ fun SixMonthComparisonChart(
             Spacer(modifier = Modifier.width(8.dp))
             val detailText = when {
                 activeColumn.excludedSpendMinor > 0L && includeExcluded ->
-                    "+${formatCadGrouped(activeColumn.excludedSpendMinor)} excl."
+                    "+${formatCadGrouped(activeColumn.excludedSpendMinor, currency = currency)} excl."
                 activeColumn.budgetMinor > 0L ->
-                    "Cap ${formatCompactCad(activeColumn.budgetMinor)}"
+                    "Cap ${formatCompactCad(activeColumn.budgetMinor, currency = currency)}"
                 else -> "Operating"
             }
             val detailColor = when {
-                activeColumn.excludedSpendMinor > 0L && includeExcluded -> colors.financeOver
-                activeColumn.budgetMinor > 0L && activeColumn.operatingSpendMinor > activeColumn.budgetMinor -> colors.financeOver
+                activeColumn.excludedSpendMinor > 0L && includeExcluded -> colors.alertAccent
+                activeColumn.budgetMinor > 0L && activeColumn.operatingSpendMinor > activeColumn.budgetMinor -> colors.alertAccent
                 else -> colors.textSecondary
             }
             BasicText(
@@ -1170,7 +1168,7 @@ fun SixMonthComparisonChart(
 
             if (referenceBudgetMinor > 0L) {
                 BasicText(
-                    text = formatCompactCad(referenceBudgetMinor),
+                    text = formatCompactCad(referenceBudgetMinor, currency = currency),
                     style = AppTheme.typography.labelSm.tabular().copy(color = colors.textMuted),
                     modifier = Modifier
                         .align(Alignment.TopEnd)

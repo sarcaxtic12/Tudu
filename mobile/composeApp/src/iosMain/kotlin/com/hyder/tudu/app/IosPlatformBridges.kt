@@ -14,9 +14,11 @@ import com.hyder.tudu.shared.LiveTimerBridge
 import com.hyder.tudu.shared.OsPermissionsStatus
 import com.hyder.tudu.shared.PlatformPermissionsBridge
 import com.hyder.tudu.shared.SecureTokenStore
+import com.hyder.tudu.shared.SpendAlertsBridge
 import com.hyder.tudu.shared.SyncTrigger
 import com.hyder.tudu.shared.TaskReminderBridge
 import com.hyder.tudu.shared.TransactionIngestSource
+import com.hyder.tudu.shared.WorkspaceSnapshotBridge
 import com.hyder.tudu.shared.sync.MutableServerEndpointProvider
 import platform.Foundation.NSDate
 import platform.Foundation.timeIntervalSince1970
@@ -61,6 +63,8 @@ fun MainViewController(): UIViewController {
         syncTrigger = syncTrigger,
         ingestSource = IosTransactionIngestSourceStub(),
         csvFilePicker = IosCsvFilePickerBridgeStub(),
+        workspaceSnapshotBridge = IosWorkspaceSnapshotBridgeStub(),
+        spendAlertsBridge = IosSpendAlertsBridgeStub(),
         clockUtcMs = clockUtcMs,
     )
     val controller = TuduAppController(dependencies = dependencies)
@@ -107,6 +111,24 @@ class IosTransactionIngestSourceStub : TransactionIngestSource {
 
 class IosCsvFilePickerBridgeStub : CsvFilePickerBridge {
     override suspend fun pickCsvText(): Result<String>? = null
+}
+
+class IosWorkspaceSnapshotBridgeStub : WorkspaceSnapshotBridge {
+    override suspend fun saveSnapshotJson(suggestedFileName: String, snapshotJson: String): Result<String>? = null
+    override suspend fun pickSnapshotJson(): Result<String>? = null
+    override suspend fun exportFile(suggestedFileName: String, mimeType: String, content: String): Result<String>? = null
+}
+
+class IosSpendAlertsBridgeStub : SpendAlertsBridge {
+    override fun notifyAllowanceThresholdIfNeeded(
+        logicalDate: String,
+        thresholdPct: Int,
+        percentUsed: Int,
+        spentFormatted: String,
+        allowanceFormatted: String,
+    ): Boolean = false
+
+    override fun scheduleWeeklySpendDigest(enabled: Boolean) = Unit
 }
 
 class IosSecureTokenStoreStub : SecureTokenStore, MutableServerEndpointProvider {

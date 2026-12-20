@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -55,88 +56,109 @@ import com.hyder.tudu.core.designsystem.TuduPill
 import com.hyder.tudu.core.designsystem.TuduPillSize
 import com.hyder.tudu.core.designsystem.TuduPillVariant
 import com.hyder.tudu.core.designsystem.TuduSegmentedSwitcher
-import com.hyder.tudu.core.designsystem.TuduTopUtilityBar
 import com.hyder.tudu.core.designsystem.liquidGlassSurface
 import com.hyder.tudu.core.designsystem.pillPressFeedback
 import com.hyder.tudu.core.designsystem.tabular
 import com.hyder.tudu.shared.AppHaptics
+import com.hyder.tudu.shared.CurrencyCode
 import com.hyder.tudu.shared.HapticCue
+import com.hyder.tudu.shared.MoneyFormatter
 import com.hyder.tudu.shared.Temporal
 
 /**
- * Shared Top Utility Bar for the Spend tab (both Ledger and Stats modes).
- * - Left: frosted `Ledger | Stats` segmented switcher.
- * - Right: compact Month Selector pill when in Stats mode, `N Pending` frosted mini-pill
- *   when in Ledger mode (never shoving a giant inbox banner into the ledger feed), plus Settings.
+ * Unified sticky Spend Header (`08_spend_overview`):
+ * - Row 1: `Spend` (`headlineLg`) on left, compact Month Selector (on Stats) + top-right gear
+ *   icon button (`TuduIconGlyph.SETTINGS` -> opens `SpendSettingsScreen`).
+ * - Row 2: Horizontal pill segmented bar (`Ledger` | `Pending` [with count badge when pending > 0] | `Stats`).
  */
 @Composable
 fun SpendTopBar(
-    tabMode: SpendTabMode,
+    tabMode: SpendSubTab,
     selectedMonthKey: String,
     pendingCount: Int,
     haptics: AppHaptics?,
-    onSelectTabMode: (SpendTabMode) -> Unit,
+    onSelectTabMode: (SpendSubTab) -> Unit,
     onShiftMonth: (Int) -> Unit,
-    onOpenInbox: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    TuduTopUtilityBar(
-        title = "Spend",
-        onSettingsClick = onOpenSettings,
-        modifier = modifier,
-        leadingContent = {
+    val colors = AppTheme.colors
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(colors.bgCanvas)
+            .statusBarsPadding(),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = AppTheme.spacing.pageHorizontal, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                BasicText(
+                    text = "Spend",
+                    style = AppTheme.typography.headlineLg.copy(color = colors.textPrimary),
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (tabMode == SpendSubTab.STATS) {
+                        CompactMonthSelectorPill(
+                            monthKey = selectedMonthKey,
+                            onPreviousMonth = {
+                                haptics?.perform(HapticCue.SEGMENT_TICK)
+                                onShiftMonth(-1)
+                            },
+                            onNextMonth = {
+                                haptics?.perform(HapticCue.SEGMENT_TICK)
+                                onShiftMonth(1)
+                            },
+                        )
+                    }
+                    TuduPill(
+                        onClick = {
+                            haptics?.perform(HapticCue.CONFIRM)
+                            onOpenSettings()
+                        },
+                        size = TuduPillSize.MD,
+                        variant = TuduPillVariant.GLASS,
+                        leadingGlyph = TuduIconGlyph.SETTINGS,
+                        animationPreset = PillAnimationPreset.POP,
+                        contentDescription = "Spend Settings",
+                    )
+                }
+            }
+
             TuduSegmentedSwitcher(
-                options = SpendTabMode.entries,
+                options = SpendSubTab.entries,
                 selectedOption = tabMode,
                 onSelect = { mode ->
                     haptics?.perform(HapticCue.SEGMENT_TICK)
                     onSelectTabMode(mode)
                 },
-                labelFor = { it.label },
-                modifier = Modifier.width(138.dp),
+                labelFor = { tab ->
+                    if (tab == SpendSubTab.PENDING && pendingCount > 0) {
+                        "Pending ($pendingCount)"
+                    } else {
+                        tab.label
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
             )
-        },
-        trailingActions = {
-            if (tabMode == SpendTabMode.STATS) {
-                CompactMonthSelectorPill(
-                    monthKey = selectedMonthKey,
-                    onPreviousMonth = {
-                        haptics?.perform(HapticCue.SEGMENT_TICK)
-                        onShiftMonth(-1)
-                    },
-                    onNextMonth = {
-                        haptics?.perform(HapticCue.SEGMENT_TICK)
-                        onShiftMonth(1)
-                    },
-                )
-            } else {
-                PendingInboxMiniPill(
-                    pendingCount = pendingCount,
-                    onClick = {
-                        haptics?.perform(HapticCue.SEGMENT_TICK)
-                        onOpenInbox()
-                    },
-                )
-            }
-        },
-    )
-}
-
-@Composable
-private fun PendingInboxMiniPill(
-    pendingCount: Int,
-    onClick: () -> Unit,
-) {
-    TuduPill(
-        onClick = onClick,
-        size = TuduPillSize.MD,
-        variant = TuduPillVariant.GLASS,
-        leadingGlyph = TuduIconGlyph.INBOX,
-        label = if (pendingCount > 0) "$pendingCount Pending" else "Inbox",
-        badgeDot = pendingCount > 0,
-        animationPreset = PillAnimationPreset.POP,
-    )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(colors.borderHairline),
+        )
+    }
 }
 
 @Composable
@@ -205,21 +227,20 @@ private fun CompactMonthSelectorPill(
 }
 
 /**
- * Tab 3 — Spend Ledger Screen grounded in Stitch `tudu_spend_ledger/code.html` and `DESIGN.md`.
- * - Calm matte-2D restraint: pending captures stay behind the top-bar mini-pill.
- * - Rollover Hero Card with tabular Safe-to-Spend CAD, Day/Week/Month switcher, pace bar + notch,
- *   and expandable rollover breakdown.
- * - Chronological daily-grouped ledger feed with muted REFUND_CREDIT rows.
- * - Collapsed Excluded Large Purchases drawer + >90d Archive trigger below the fold.
+ * Tab 3 — Spend Ledger Screen grounded in Stitch `08_spend_overview/code.html` and `DESIGN.md`.
+ * - Obsidian Safe-to-Spend Today Hero Card with `borderOutline`, sage rollover pill, tabular `displayLg`,
+ *   active-day ordinal subtitle, `sagePositive` progress bar, and optional virtual round-up pill.
+ * - Chronological daily-grouped ledger feed preserving separate identical transactions and showing
+ *   cleared pre-auth hold badges.
+ * - Collapsible Excluded Large Purchases drawer + Month-End Settlement banner + >90d Archive trigger.
  */
 @Composable
 fun SpendLedgerScreen(
     state: SpendUiState,
     haptics: AppHaptics? = null,
-    onSelectTabMode: (SpendTabMode) -> Unit,
+    onSelectTabMode: (SpendSubTab) -> Unit,
     onSelectHorizon: (SpendHorizon) -> Unit,
     onShiftMonth: (Int) -> Unit,
-    onOpenInbox: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenBudgetSheet: () -> Unit,
     onRaiseBudgetToRecommended: () -> Unit,
@@ -235,6 +256,7 @@ fun SpendLedgerScreen(
     modifier: Modifier = Modifier,
 ) {
     val colors = AppTheme.colors
+    val currency = state.primaryCurrency
     var rolloverBreakdownExpanded by remember { mutableStateOf(false) }
 
     Column(modifier = modifier.fillMaxSize()) {
@@ -245,7 +267,6 @@ fun SpendLedgerScreen(
             haptics = haptics,
             onSelectTabMode = onSelectTabMode,
             onShiftMonth = onShiftMonth,
-            onOpenInbox = onOpenInbox,
             onOpenSettings = onOpenSettings,
         )
 
@@ -259,7 +280,7 @@ fun SpendLedgerScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            // 1. Rollover Balance Hero Card
+            // 1. Safe-to-Spend Today Obsidian Hero Card
             item(key = "rollover_hero") {
                 RolloverHeroCard(
                     state = state,
@@ -290,6 +311,7 @@ fun SpendLedgerScreen(
                         monthKey = state.selectedMonthKey,
                         overrunMinor = state.overrunMinor,
                         recommendedBudgetMinor = state.recommendedBudgetMinor,
+                        currency = currency,
                         onRaiseToRecommended = {
                             haptics?.perform(HapticCue.CONFIRM)
                             onRaiseBudgetToRecommended()
@@ -309,6 +331,7 @@ fun SpendLedgerScreen(
                     MonthEndSettlementPromptPill(
                         previousMonthKey = state.previousMonthKey,
                         netVarianceMinor = state.previousMonthNetVarianceMinor,
+                        currency = currency,
                         onClick = {
                             haptics?.perform(HapticCue.SEGMENT_TICK)
                             onOpenSettlementSheet()
@@ -347,7 +370,7 @@ fun SpendLedgerScreen(
             // 5. Chronological Daily-Grouped Ledger Feed
             if (state.dailyGroups.isEmpty()) {
                 item(key = "empty_ledger") {
-                    TuduMatteCard(containerColor = colors.bgSurfaceLow) {
+                    TuduMatteCard(containerColor = colors.bgSurface1) {
                         BasicText(
                             text = if (state.selectedCategoryFilter != null) {
                                 "No ${state.selectedCategoryFilter} expenses in ${formatMonthKeyLabel(state.selectedMonthKey)}"
@@ -361,7 +384,7 @@ fun SpendLedgerScreen(
                             text = if (state.monthlyBudgetMinor == 0L) {
                                 "Set a monthly operating budget and tap the + button below to start tracking."
                             } else {
-                                "Tap the + button below or approve captures from your top-bar Inbox."
+                                "Tap the + button below or approve captures in the Pending tab."
                             },
                             style = AppTheme.typography.bodySm.copy(color = colors.textSecondary),
                         )
@@ -386,6 +409,11 @@ fun SpendLedgerScreen(
             } else {
                 state.dailyGroups.forEach { group ->
                     item(key = "day_header_${group.logicalDate}") {
+                        val headerDate = if (group.displayLabel == "Today" || group.displayLabel == "Yesterday") {
+                            "${group.displayLabel} · ${Temporal.formatShortDate(group.logicalDate)}"
+                        } else {
+                            group.displayLabel
+                        }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -394,8 +422,12 @@ fun SpendLedgerScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             BasicText(
-                                text = "${group.displayLabel} · ${formatCadMinor(group.operatingTotalMinor, includeCurrencyCode = true)}",
-                                style = AppTheme.typography.labelLg.tabular().copy(color = colors.textSecondary),
+                                text = headerDate,
+                                style = AppTheme.typography.labelSm.copy(color = colors.textMuted),
+                            )
+                            BasicText(
+                                text = MoneyFormatter.format(group.operatingTotalMinor, currency),
+                                style = AppTheme.typography.labelSm.tabular().copy(color = colors.textMuted),
                             )
                         }
                     }
@@ -403,6 +435,7 @@ fun SpendLedgerScreen(
                     items(group.items, key = { "tx_${it.idHex}" }) { item ->
                         SpendTransactionRowCard(
                             item = item,
+                            currency = currency,
                             onClick = {
                                 haptics?.perform(HapticCue.SEGMENT_TICK)
                                 onTransactionClick(item)
@@ -412,12 +445,13 @@ fun SpendLedgerScreen(
                 }
             }
 
-            // 6. Collapsed Excluded Large Purchases Drawer Pill
+            // 6. Collapsible Excluded Large Purchases Card
             if (state.excludedLargeItems.isNotEmpty()) {
                 item(key = "excluded_large_drawer") {
                     ExcludedLargePurchasesSection(
                         items = state.excludedLargeItems,
                         totalMinor = state.excludedLargeTotalMinor,
+                        currency = currency,
                         expanded = state.excludedDrawerExpanded,
                         onToggleExpanded = {
                             haptics?.perform(HapticCue.SEGMENT_TICK)
@@ -435,7 +469,7 @@ fun SpendLedgerScreen(
                 }
             }
 
-            // 7. Subtle >90d Archive Button
+            // 7. Subtle >90d Archive Entry
             item(key = "archive_footer") {
                 Box(
                     modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
@@ -456,6 +490,147 @@ fun SpendLedgerScreen(
     }
 }
 
+/**
+ * Inline Pending sub-tab rendered directly inside Spend when `SpendSubTab.PENDING` is selected (`08_spend_overview`).
+ */
+@Composable
+fun SpendPendingScreen(
+    state: SpendUiState,
+    haptics: AppHaptics? = null,
+    onSelectTabMode: (SpendSubTab) -> Unit,
+    onShiftMonth: (Int) -> Unit,
+    onOpenSettings: () -> Unit,
+    onApproveAll: () -> Unit,
+    onRefresh: () -> Unit,
+    onMergePair: (String) -> Unit,
+    onKeepBothPair: (String) -> Unit,
+    onDismissPair: (String) -> Unit,
+    onApproveItem: (txIdBytes: ByteArray, category: String?, isExcludedLarge: Boolean?, saveMerchantRule: Boolean) -> Unit,
+    onDismissItem: (txIdBytes: ByteArray) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = AppTheme.colors
+    val currency = state.primaryCurrency
+
+    Column(modifier = modifier.fillMaxSize()) {
+        SpendTopBar(
+            tabMode = state.tabMode,
+            selectedMonthKey = state.selectedMonthKey,
+            pendingCount = state.pendingCount,
+            haptics = haptics,
+            onSelectTabMode = onSelectTabMode,
+            onShiftMonth = onShiftMonth,
+            onOpenSettings = onOpenSettings,
+        )
+
+        LazyColumn(
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            contentPadding = PaddingValues(
+                start = AppTheme.spacing.pageHorizontal,
+                end = AppTheme.spacing.pageHorizontal,
+                top = 12.dp,
+                bottom = 220.dp,
+            ),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            // Header: Pending Captures (N) + Approve All primary pill
+            item(key = "pending_header") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    BasicText(
+                        text = "Pending Captures (${state.pendingCount})",
+                        style = AppTheme.typography.headlineMd.tabular().copy(color = colors.textPrimary),
+                        modifier = Modifier.weight(1f),
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TuduPill(
+                            onClick = {
+                                haptics?.perform(HapticCue.SEGMENT_TICK)
+                                onRefresh()
+                            },
+                            size = TuduPillSize.SM,
+                            variant = TuduPillVariant.GLASS,
+                            leadingGlyph = TuduIconGlyph.SYNC,
+                            contentDescription = "Refresh pending captures",
+                        )
+                        TuduPill(
+                            onClick = {
+                                haptics?.perform(HapticCue.CONFIRM)
+                                onApproveAll()
+                            },
+                            size = TuduPillSize.SM,
+                            variant = TuduPillVariant.PRIMARY,
+                            label = "Approve All",
+                            enabled = state.pendingItems.isNotEmpty(),
+                            animationPreset = PillAnimationPreset.POP,
+                        )
+                    }
+                }
+            }
+
+            if (state.reviewPairs.isEmpty() && state.pendingItems.isEmpty()) {
+                item(key = "pending_empty") {
+                    TuduMatteCard(containerColor = colors.bgSurface1) {
+                        BasicText(
+                            text = "All caught up",
+                            style = AppTheme.typography.titleMd.copy(color = colors.textPrimary),
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        BasicText(
+                            text = "Captured CIBC, Google Wallet, and CSV imports will appear here for 1-tap approval or duplicate resolution.",
+                            style = AppTheme.typography.bodySm.copy(color = colors.textSecondary),
+                        )
+                    }
+                }
+            }
+
+            if (state.reviewPairs.isNotEmpty()) {
+                items(state.reviewPairs, key = { "inline_pair_${it.pairId}" }) { pair ->
+                    ReviewPairDiffCard(
+                        pair = pair,
+                        currency = currency,
+                        onMerge = {
+                            haptics?.perform(HapticCue.CONFIRM)
+                            onMergePair(pair.pairId)
+                        },
+                        onKeepBoth = {
+                            haptics?.perform(HapticCue.SEGMENT_TICK)
+                            onKeepBothPair(pair.pairId)
+                        },
+                        onDismiss = {
+                            haptics?.perform(HapticCue.SEGMENT_TICK)
+                            onDismissPair(pair.pairId)
+                        },
+                    )
+                }
+            }
+
+            if (state.pendingItems.isNotEmpty()) {
+                items(state.pendingItems, key = { "inline_pending_${it.idHex}" }) { item ->
+                    PendingCaptureCard(
+                        item = item,
+                        currency = currency,
+                        onApprove = { cat, exclude, saveRule ->
+                            haptics?.perform(HapticCue.CONFIRM)
+                            onApproveItem(item.idBytes, cat, exclude, saveRule)
+                        },
+                        onDismiss = {
+                            haptics?.perform(HapticCue.SEGMENT_TICK)
+                            onDismissItem(item.idBytes)
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun RolloverHeroCard(
     state: SpendUiState,
@@ -467,6 +642,7 @@ private fun RolloverHeroCard(
 ) {
     val colors = AppTheme.colors
     val motion = AppTheme.motion
+    val currency = state.primaryCurrency
     val chevronRotation by animateFloatAsState(
         targetValue = if (breakdownExpanded) 180f else 0f,
         animationSpec = motion.resolve(motion.standardFast),
@@ -474,106 +650,117 @@ private fun RolloverHeroCard(
     )
 
     val safeColor = when {
-        state.safeToSpendMinor < 0L || (state.isOverrun && state.monthlyBudgetMinor > 0L) -> colors.financeOver
+        state.safeToSpendMinor < 0L || (state.isOverrun && state.monthlyBudgetMinor > 0L) -> colors.alertAccent
         else -> colors.textPrimary
+    }
+
+    val heroTitle = when (state.horizon) {
+        SpendHorizon.DAY -> "Safe-to-Spend Today"
+        SpendHorizon.WEEK -> "Safe-to-Spend This Week"
+        SpendHorizon.MONTH -> "Remaining · ${formatMonthKeyLabel(state.selectedMonthKey)}"
     }
 
     val activeDaysText = formatActiveDaysSummary(state.activeDaysMask)
     val lockedSuffix = if (state.budgetLocked) " · Locked" else ""
-    val subtitle = when (state.horizon) {
-        SpendHorizon.DAY -> {
-            if (!state.isTodayActiveDay && state.monthlyBudgetMinor > 0L) {
-                "Off-day · $activeDaysText$lockedSuffix"
-            } else {
-                "Safe to spend today · $activeDaysText$lockedSuffix"
-            }
-        }
-        SpendHorizon.WEEK -> "Safe to spend this week · $activeDaysText$lockedSuffix"
-        SpendHorizon.MONTH -> "Remaining in ${formatMonthKeyLabel(state.selectedMonthKey)}$lockedSuffix"
+    val subtitle = if (state.monthlyBudgetMinor > 0L) {
+        val spentStr = MoneyFormatter.format(state.monthOperatingSpentMinor, currency)
+        val capStr = MoneyFormatter.format(state.monthlyBudgetMinor, currency)
+        "$activeDaysText active · Day ${state.activeDayOrdinal} of ${state.totalActiveDaysInMonth} · $spentStr / $capStr mo$lockedSuffix"
+    } else {
+        "$activeDaysText active · Set a monthly cap in Budget or Spend Settings"
     }
 
     val barFillColor = when {
-        state.isOverrun && state.monthlyBudgetMinor > 0L -> colors.financeOver
-        state.spentPaceFraction > state.expectedPaceFraction + 0.08f -> colors.financeWarn
-        else -> colors.financeSafe
+        state.isOverrun && state.monthlyBudgetMinor > 0L -> colors.alertAccent
+        state.spentPaceFraction > state.expectedPaceFraction + 0.08f -> colors.priorityAccent
+        else -> colors.sagePositive
     }
 
-    TuduMatteCard(
-        containerColor = colors.bgSurfaceLow,
-        contentPadding = AppTheme.spacing.cardPaddingLarge,
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(AppTheme.shapes.card)
+            .background(colors.bgSurface1, AppTheme.shapes.card)
+            .border(1.dp, colors.borderOutline, AppTheme.shapes.card)
+            .padding(AppTheme.spacing.cardPaddingLarge),
     ) {
-        // Top Hero Header: full-width Day|Week|Month switcher above full-width Safe-to-Spend CAD readout
-        Column(modifier = Modifier.fillMaxWidth()) {
-            TuduSegmentedSwitcher(
-                options = SpendHorizon.entries,
-                selectedOption = state.horizon,
-                onSelect = onSelectHorizon,
-                labelFor = { it.label },
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Spacer(modifier = Modifier.height(14.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.Bottom,
-            ) {
-                BasicText(
-                    text = formatCadMinor(state.safeToSpendMinor),
-                    style = AppTheme.typography.displayLg.tabular().copy(color = safeColor),
-                    maxLines = 1,
-                    softWrap = false,
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                BasicText(
-                    text = "CAD",
-                    style = AppTheme.typography.headlineSm.copy(color = colors.textSecondary),
-                    maxLines = 1,
-                    softWrap = false,
-                    modifier = Modifier.padding(bottom = 4.dp),
-                )
-            }
-            Spacer(modifier = Modifier.height(4.dp))
+        // Header Row: "Safe-to-Spend Today" + "+$XX.XX rollover" sage pill
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             BasicText(
-                text = subtitle,
-                style = AppTheme.typography.bodySm.copy(color = colors.textSecondary),
-                maxLines = 2,
+                text = heroTitle,
+                style = AppTheme.typography.titleMd.copy(color = colors.textPrimary),
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
             )
+            if (state.priorRolloverMinor != 0L && state.horizon != SpendHorizon.MONTH) {
+                val isPositive = state.priorRolloverMinor > 0L
+                val pillBg = if (isPositive) colors.sageContainer else colors.alertContainer
+                val pillFg = if (isPositive) colors.sagePositive else colors.alertAccent
+                val pillText = "${MoneyFormatter.format(state.priorRolloverMinor, currency, showPlusSign = true)} rollover"
+                Box(
+                    modifier = Modifier
+                        .clip(AppTheme.shapes.pill)
+                        .background(pillBg, AppTheme.shapes.pill)
+                        .border(1.dp, pillFg.copy(alpha = 0.30f), AppTheme.shapes.pill)
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                ) {
+                    BasicText(
+                        text = pillText,
+                        style = AppTheme.typography.labelSm.tabular().copy(color = pillFg),
+                        maxLines = 1,
+                    )
+                }
+            }
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(8.dp))
 
-        // Horizontal desaturated pace bar with vertical expected-pace notch (drawWithCache)
+        // Hero Amount (displayLg, tnum)
+        BasicText(
+            text = MoneyFormatter.format(state.safeToSpendMinor, currency),
+            style = AppTheme.typography.displayLg.tabular().copy(color = safeColor),
+            maxLines = 1,
+            softWrap = false,
+        )
+
+        Spacer(modifier = Modifier.height(4.dp))
+
+        // Subtitle: Mon–Fri active · Day X of Y · $A / $B mo
+        BasicText(
+            text = subtitle,
+            style = AppTheme.typography.bodySm.tabular().copy(color = colors.textSecondary),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+
+        Spacer(modifier = Modifier.height(14.dp))
+
+        // Progress Bar with expected-pace notch
         PaceBarWithNotch(
             spentFraction = state.spentPaceFraction,
             expectedFraction = state.expectedPaceFraction,
             trackColor = colors.bgSurface2,
             fillColor = barFillColor,
             notchColor = colors.textPrimary,
-            modifier = Modifier.fillMaxWidth().height(16.dp),
+            modifier = Modifier.fillMaxWidth().height(14.dp),
         )
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        // Rollover caption row + Edit Budget chip
+        // Bottom utility row: Breakdown toggle + optional Round-up pill + Edit Budget pill
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            val captionText = when {
-                state.monthlyBudgetMinor <= 0L -> "Set a monthly budget to enable rollover"
-                state.horizon == SpendHorizon.MONTH -> {
-                    "${formatCadMinor(state.monthOperatingSpentMinor)} of ${formatCadMinor(state.monthlyBudgetMinor)} spent"
-                }
-                state.priorRolloverMinor > 0L -> "${formatCadMinor(state.priorRolloverMinor, showPlusSign = true)} rolled in from prior"
-                state.priorRolloverMinor < 0L -> "${formatCadMinor(state.priorRolloverMinor)} carried over from prior"
-                else -> "Base ${formatCadMinor(state.baseAllocationMinor)} · On pace"
-            }
-
             val toggleInteraction = remember { MutableInteractionSource() }
             Row(
                 modifier = Modifier
-                    .weight(1f)
                     .defaultMinSize(minHeight = 36.dp)
                     .clickable(
                         interactionSource = toggleInteraction,
@@ -585,10 +772,8 @@ private fun RolloverHeroCard(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 BasicText(
-                    text = captionText,
-                    style = AppTheme.typography.labelMd.tabular().copy(color = colors.textSecondary),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    text = if (breakdownExpanded) "Hide math" else "Breakdown",
+                    style = AppTheme.typography.labelMd.copy(color = colors.textSecondary),
                 )
                 TuduIcon(
                     glyph = TuduIconGlyph.CHEVRON_DOWN,
@@ -598,16 +783,35 @@ private fun RolloverHeroCard(
                 )
             }
 
-            Spacer(modifier = Modifier.width(8.dp))
-            TuduPill(
-                onClick = onEditBudget,
-                size = TuduPillSize.SM,
-                variant = TuduPillVariant.TONAL,
-                label = "Edit Budget",
-            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (state.spendSettings.roundUpSpareChange && state.virtualRoundUpMinor > 0L) {
+                    Box(
+                        modifier = Modifier
+                            .clip(AppTheme.shapes.pill)
+                            .background(colors.sageContainer, AppTheme.shapes.pill)
+                            .border(1.dp, colors.sagePositive.copy(alpha = 0.28f), AppTheme.shapes.pill)
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                    ) {
+                        BasicText(
+                            text = "Round-up +${MoneyFormatter.format(state.virtualRoundUpMinor, currency)}",
+                            style = AppTheme.typography.labelSm.tabular().copy(color = colors.sagePositive),
+                            maxLines = 1,
+                        )
+                    }
+                }
+                TuduPill(
+                    onClick = onEditBudget,
+                    size = TuduPillSize.SM,
+                    variant = TuduPillVariant.TONAL,
+                    label = "Edit Budget",
+                )
+            }
         }
 
-        // Expandable Rollover Math Breakdown
+        // Expandable Rollover Math Breakdown + Day/Week/Month switcher
         AnimatedVisibility(
             visible = breakdownExpanded,
             enter = expandVertically() + fadeIn(),
@@ -618,11 +822,18 @@ private fun RolloverHeroCard(
                     .fillMaxWidth()
                     .padding(top = 12.dp)
                     .clip(AppTheme.shapes.subCard)
-                    .background(colors.bgSurface1, AppTheme.shapes.subCard)
+                    .background(colors.bgSurface2, AppTheme.shapes.subCard)
                     .border(1.dp, colors.borderHairline, AppTheme.shapes.subCard)
                     .padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                TuduSegmentedSwitcher(
+                    options = SpendHorizon.entries,
+                    selectedOption = state.horizon,
+                    onSelect = onSelectHorizon,
+                    labelFor = { it.label },
+                    modifier = Modifier.fillMaxWidth(),
+                )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -643,14 +854,14 @@ private fun RolloverHeroCard(
                         SpendHorizon.WEEK -> "Base weekly allocation"
                         SpendHorizon.MONTH -> "Monthly budget pool"
                     },
-                    value = formatCadMinor(state.baseAllocationMinor),
+                    value = MoneyFormatter.format(state.baseAllocationMinor, currency),
                     valueColor = colors.textPrimary,
                 )
                 if (state.horizon != SpendHorizon.MONTH) {
                     BreakdownMathRow(
                         label = if (state.priorRolloverMinor >= 0L) "Prior surplus rolled in" else "Prior deficit carried",
-                        value = formatCadMinor(state.priorRolloverMinor, showPlusSign = true),
-                        valueColor = if (state.priorRolloverMinor >= 0L) colors.financeSafe else colors.financeOver,
+                        value = MoneyFormatter.format(state.priorRolloverMinor, currency, showPlusSign = true),
+                        valueColor = if (state.priorRolloverMinor >= 0L) colors.sagePositive else colors.alertAccent,
                     )
                 }
                 BreakdownMathRow(
@@ -659,7 +870,7 @@ private fun RolloverHeroCard(
                         SpendHorizon.WEEK -> "Spent this week"
                         SpendHorizon.MONTH -> "Operating spend"
                     },
-                    value = if (state.todaySpentMinor > 0L) "-${formatCadMinor(state.todaySpentMinor)}" else "$0.00",
+                    value = if (state.todaySpentMinor > 0L) "-${MoneyFormatter.format(state.todaySpentMinor, currency)}" else MoneyFormatter.format(0L, currency),
                     valueColor = colors.textSecondary,
                 )
                 Box(
@@ -670,7 +881,7 @@ private fun RolloverHeroCard(
                 )
                 BreakdownMathRow(
                     label = "Safe to spend",
-                    value = formatCadMinor(state.safeToSpendMinor, includeCurrencyCode = true),
+                    value = MoneyFormatter.format(state.safeToSpendMinor, currency, includeCode = true),
                     valueColor = safeColor,
                 )
             }
@@ -732,14 +943,12 @@ private fun PaceBarWithNotch(
             val topY = (size.height - barH) / 2f
             val notchTopY = (size.height - notchH) / 2f
             onDrawBehind {
-                // Background track
                 drawRoundRect(
                     color = trackColor,
                     topLeft = Offset(0f, topY),
                     size = Size(size.width, barH),
                     cornerRadius = radius,
                 )
-                // Spent fill
                 val fillW = (size.width * animatedSpent).coerceIn(0f, size.width)
                 if (fillW > 0.5f) {
                     drawRoundRect(
@@ -749,7 +958,6 @@ private fun PaceBarWithNotch(
                         cornerRadius = radius,
                     )
                 }
-                // Crisp vertical expected-pace notch
                 if (animatedExpected > 0.01f) {
                     val notchX = (size.width * animatedExpected).coerceIn(notchW, size.width - notchW) - notchW / 2f
                     drawRoundRect(
@@ -769,6 +977,7 @@ private fun MonthlyOverrunCalmCard(
     monthKey: String,
     overrunMinor: Long,
     recommendedBudgetMinor: Long,
+    currency: CurrencyCode,
     onRaiseToRecommended: () -> Unit,
     onLockBudget: () -> Unit,
     onDismiss: () -> Unit,
@@ -776,7 +985,7 @@ private fun MonthlyOverrunCalmCard(
     val colors = AppTheme.colors
     TuduMatteCard(
         containerColor = colors.bgSurface1,
-        accentRailColor = colors.financeWarn,
+        accentRailColor = colors.priorityAccent,
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -788,9 +997,9 @@ private fun MonthlyOverrunCalmCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.weight(1f),
             ) {
-                TuduIcon(glyph = TuduIconGlyph.INFO, tint = colors.financeWarn, size = 16.dp)
+                TuduIcon(glyph = TuduIconGlyph.INFO, tint = colors.priorityAccent, size = 16.dp)
                 BasicText(
-                    text = "Pace over budget by ${formatCadMinor(overrunMinor)}",
+                    text = "Pace over budget by ${MoneyFormatter.format(overrunMinor, currency)}",
                     style = AppTheme.typography.titleMd.tabular().copy(color = colors.textPrimary),
                 )
             }
@@ -813,7 +1022,7 @@ private fun MonthlyOverrunCalmCard(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             TuduButton(
-                text = "Raise to ${formatCadMinor(recommendedBudgetMinor)}",
+                text = "Raise to ${MoneyFormatter.format(recommendedBudgetMinor, currency)}",
                 style = TuduButtonStyle.SECONDARY_GLASS,
                 onClick = onRaiseToRecommended,
                 modifier = Modifier.weight(1f),
@@ -831,11 +1040,12 @@ private fun MonthlyOverrunCalmCard(
 private fun MonthEndSettlementPromptPill(
     previousMonthKey: String,
     netVarianceMinor: Long,
+    currency: CurrencyCode,
     onClick: () -> Unit,
 ) {
     val colors = AppTheme.colors
     val interaction = remember { MutableInteractionSource() }
-    val varianceColor = if (netVarianceMinor >= 0L) colors.financeBanked else colors.financeWarn
+    val varianceColor = if (netVarianceMinor >= 0L) colors.sagePositive else colors.priorityAccent
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -863,7 +1073,7 @@ private fun MonthEndSettlementPromptPill(
         ) {
             TuduIcon(glyph = TuduIconGlyph.SAVINGS, tint = varianceColor, size = 16.dp)
             BasicText(
-                text = "Settle ${formatMonthKeyLabel(previousMonthKey)} · ${formatCadMinor(netVarianceMinor, showPlusSign = true)}",
+                text = "Settle ${formatMonthKeyLabel(previousMonthKey)} · ${MoneyFormatter.format(netVarianceMinor, currency, showPlusSign = true)}",
                 style = AppTheme.typography.labelMd.tabular().copy(color = colors.textPrimary),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -876,14 +1086,16 @@ private fun MonthEndSettlementPromptPill(
 @Composable
 private fun SpendTransactionRowCard(
     item: SpendTransactionItem,
+    currency: CurrencyCode,
     onClick: () -> Unit,
 ) {
     val colors = AppTheme.colors
     val interaction = remember { MutableInteractionSource() }
     val isRefund = item.isRefundCredit
+    val txCurrency = CurrencyCode.fromWire(item.currencyCode.ifBlank { currency.code })
 
     TuduMatteCard(
-        containerColor = if (isRefund) colors.bgSurfaceLow.copy(alpha = 0.78f) else colors.bgSurfaceLow,
+        containerColor = if (isRefund) colors.bgSurface1.copy(alpha = 0.78f) else colors.bgSurface1,
         contentPadding = 14.dp,
         modifier = Modifier
             .fillMaxWidth()
@@ -916,7 +1128,7 @@ private fun SpendTransactionRowCard(
                 ) {
                     TuduIcon(
                         glyph = categoryGlyphFor(item.category, isRefund = isRefund),
-                        tint = if (isRefund) colors.financeSafe else colors.textSecondary,
+                        tint = if (isRefund) colors.sagePositive else colors.textSecondary,
                         size = 18.dp,
                     )
                 }
@@ -938,13 +1150,14 @@ private fun SpendTransactionRowCard(
                             append(item.category)
                             append(" · ")
                             append(item.sourceLabel)
+                            if (item.holdWarning) append(" · hold cleared")
                             if (item.hasSplits) append(" · Split (${item.splits.size})")
                             if (item.isMerged) append(" · Merged")
                         }
                     }
                     BasicText(
                         text = subtitle,
-                        style = AppTheme.typography.bodySm.copy(color = colors.textSecondary),
+                        style = AppTheme.typography.bodySm.tabular().copy(color = colors.textSecondary),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -954,11 +1167,11 @@ private fun SpendTransactionRowCard(
             Spacer(modifier = Modifier.width(10.dp))
 
             val amountText = if (isRefund) {
-                "+${formatCadMinor(item.homeAmountMinor)}"
+                "+${MoneyFormatter.format(item.homeAmountMinor, txCurrency)}"
             } else {
-                "-${formatCadMinor(item.homeAmountMinor)}"
+                MoneyFormatter.format(item.homeAmountMinor, txCurrency)
             }
-            val amountColor = if (isRefund) colors.financeSafe else colors.textPrimary
+            val amountColor = if (isRefund) colors.sagePositive else colors.textPrimary
             BasicText(
                 text = amountText,
                 style = AppTheme.typography.titleMd.tabular().copy(color = amountColor),
@@ -971,6 +1184,7 @@ private fun SpendTransactionRowCard(
 private fun ExcludedLargePurchasesSection(
     items: List<SpendTransactionItem>,
     totalMinor: Long,
+    currency: CurrencyCode,
     expanded: Boolean,
     onToggleExpanded: () -> Unit,
     onItemClick: (SpendTransactionItem) -> Unit,
@@ -986,37 +1200,51 @@ private fun ExcludedLargePurchasesSection(
     )
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(
+        TuduMatteCard(
+            containerColor = colors.bgSurface1,
+            contentPadding = 16.dp,
             modifier = Modifier
                 .fillMaxWidth()
-                .defaultMinSize(minHeight = 46.dp)
-                .clip(AppTheme.shapes.pill)
-                .background(colors.bgSurfaceLow, AppTheme.shapes.pill)
-                .border(1.dp, colors.borderHairline, AppTheme.shapes.pill)
                 .pillPressFeedback(pillInteraction, pressedScale = 0.985f)
                 .clickable(
                     interactionSource = pillInteraction,
                     indication = null,
                     role = Role.Button,
                     onClick = onToggleExpanded,
-                )
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+                ),
         ) {
-            BasicText(
-                text = "Excluded Large Purchases · ${formatCadMinor(totalMinor, includeCurrencyCode = true)} (${items.size})",
-                style = AppTheme.typography.labelMd.tabular().copy(color = colors.textSecondary),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            TuduIcon(
-                glyph = TuduIconGlyph.CHEVRON_DOWN,
-                tint = colors.textMuted,
-                size = 16.dp,
-                modifier = Modifier.graphicsLayer { rotationZ = chevronRotation },
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    BasicText(
+                        text = "Excluded Large Purchases",
+                        style = AppTheme.typography.titleMd.copy(color = colors.textPrimary),
+                    )
+                    val firstLabel = items.firstOrNull()?.let {
+                        "${it.merchantName} (${MoneyFormatter.format(it.homeAmountMinor, currency)})"
+                    }.orEmpty()
+                    val summaryText = if (items.size == 1) {
+                        "1 item · $firstLabel excluded"
+                    } else {
+                        "${items.size} items · ${MoneyFormatter.format(totalMinor, currency, includeCode = true)} excluded"
+                    }
+                    BasicText(
+                        text = summaryText,
+                        style = AppTheme.typography.bodySm.tabular().copy(color = colors.textSecondary),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                TuduIcon(
+                    glyph = TuduIconGlyph.CHEVRON_DOWN,
+                    tint = colors.textMuted,
+                    size = 18.dp,
+                    modifier = Modifier.graphicsLayer { rotationZ = chevronRotation },
+                )
+            }
         }
 
         AnimatedVisibility(
@@ -1061,7 +1289,7 @@ private fun ExcludedLargePurchasesSection(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 BasicText(
-                                    text = "-${formatCadMinor(item.homeAmountMinor)}",
+                                    text = MoneyFormatter.format(item.homeAmountMinor, currency),
                                     style = AppTheme.typography.labelLg.tabular().copy(color = colors.textSecondary),
                                 )
                                 TuduPill(

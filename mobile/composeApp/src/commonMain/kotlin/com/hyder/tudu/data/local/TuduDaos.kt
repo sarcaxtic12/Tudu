@@ -156,6 +156,15 @@ interface SpendDao {
     @Query("SELECT COUNT(*) FROM budget_allocations")
     suspend fun countBudgetAllocations(): Int
 
+    @Query("SELECT * FROM transactions WHERE deleted_at_utc IS NULL ORDER BY logical_date DESC, occurred_at_utc DESC")
+    suspend fun listAllActiveTransactions(): List<TransactionEntity>
+
+    @Query("DELETE FROM transaction_splits")
+    suspend fun clearAllSplitsLocal()
+
+    @Query("DELETE FROM transactions")
+    suspend fun clearAllTransactionsLocal()
+
     @Query("UPDATE transactions SET sync_state = 'synced', server_seq = :serverSeq WHERE id = :id")
     suspend fun markTransactionSynced(id: ByteArray, serverSeq: Long)
 
@@ -179,6 +188,15 @@ interface PinnedSyncDao {
 
     @Query("SELECT * FROM user_merchant_rules ORDER BY updated_at_utc DESC")
     suspend fun listMerchantRules(): List<UserMerchantRuleEntity>
+
+    @Query("DELETE FROM user_merchant_rules WHERE id = :id")
+    suspend fun deleteMerchantRuleById(id: ByteArray)
+
+    @Query("DELETE FROM balance_checkpoints")
+    suspend fun clearAllBalanceCheckpointsLocal()
+
+    @Query("DELETE FROM monthly_metric_rollups WHERE metric_key LIKE 'spend_%' OR metric_key = 'month_settled'")
+    suspend fun clearSpendMetricRollupsLocal()
 
     @Upsert
     suspend fun upsertBalanceCheckpoints(checkpoints: List<BalanceCheckpointEntity>)

@@ -51,6 +51,8 @@ import com.hyder.tudu.core.designsystem.TuduSwitch
 import com.hyder.tudu.core.designsystem.liquidGlassSurface
 import com.hyder.tudu.core.designsystem.tabular
 import com.hyder.tudu.data.CORE_SPEND_CATEGORIES
+import com.hyder.tudu.shared.CurrencyCode
+import com.hyder.tudu.shared.MoneyFormatter
 import com.hyder.tudu.shared.Temporal
 import kotlin.math.roundToInt
 
@@ -237,8 +239,9 @@ fun PendingInboxSheet(
 }
 
 @Composable
-private fun ReviewPairDiffCard(
+internal fun ReviewPairDiffCard(
     pair: PendingReviewPairItem,
+    currency: CurrencyCode = CurrencyCode.CAD,
     onMerge: () -> Unit,
     onKeepBoth: () -> Unit,
     onDismiss: () -> Unit,
@@ -247,9 +250,13 @@ private fun ReviewPairDiffCard(
     val confidencePct = (pair.confidenceScore * 100.0).roundToInt().coerceIn(0, 100)
     val hasHoldWarning = pair.primaryTx?.holdWarning == true || pair.secondaryTx?.holdWarning == true
 
-    TuduMatteCard(
-        containerColor = colors.bgSurfaceLow,
-        accentRailColor = colors.priorityPin,
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(AppTheme.shapes.card)
+            .background(colors.bgSurface1, AppTheme.shapes.card)
+            .border(1.dp, colors.alertAccent.copy(alpha = 0.45f), AppTheme.shapes.card)
+            .padding(AppTheme.spacing.cardPadding),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -259,11 +266,14 @@ private fun ReviewPairDiffCard(
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.weight(1f),
             ) {
-                TuduIcon(glyph = TuduIconGlyph.MERGE, tint = colors.priorityPin, size = 15.dp)
+                TuduIcon(glyph = TuduIconGlyph.MERGE, tint = colors.alertAccent, size = 15.dp)
                 BasicText(
-                    text = "Duplicate Match · $confidencePct%",
-                    style = AppTheme.typography.labelMd.tabular().copy(color = colors.textPrimary),
+                    text = "Possible Duplicate (CIBC vs Wallet) · $confidencePct%",
+                    style = AppTheme.typography.labelMd.tabular().copy(color = colors.alertAccent),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
             if (hasHoldWarning) {
@@ -272,8 +282,8 @@ private fun ReviewPairDiffCard(
                     size = TuduPillSize.SM,
                     variant = TuduPillVariant.TONAL,
                     leadingGlyph = TuduIconGlyph.WARNING,
-                    label = "Hold Warning",
-                    contentColor = colors.priorityPin,
+                    label = "Hold",
+                    contentColor = colors.alertAccent,
                 )
             }
         }
@@ -297,12 +307,14 @@ private fun ReviewPairDiffCard(
                 roleLabel = "PRIMARY",
                 tx = pair.primaryTx,
                 fallbackId = pair.primaryId,
+                currency = currency,
                 modifier = Modifier.weight(1f),
             )
             PairCandidateTile(
                 roleLabel = "SECONDARY",
                 tx = pair.secondaryTx,
                 fallbackId = pair.secondaryId,
+                currency = currency,
                 modifier = Modifier.weight(1f),
             )
         }
@@ -311,7 +323,7 @@ private fun ReviewPairDiffCard(
             Spacer(modifier = Modifier.height(8.dp))
             BasicText(
                 text = "Gas/transit provisional hold detected — verify final posted amount before merging.",
-                style = AppTheme.typography.labelSm.copy(color = colors.financeWarn),
+                style = AppTheme.typography.labelSm.copy(color = colors.alertAccent),
             )
         }
 
@@ -347,13 +359,14 @@ private fun PairCandidateTile(
     roleLabel: String,
     tx: SpendTransactionItem?,
     fallbackId: String,
+    currency: CurrencyCode = CurrencyCode.CAD,
     modifier: Modifier = Modifier,
 ) {
     val colors = AppTheme.colors
     Column(
         modifier = modifier
             .clip(AppTheme.shapes.subCard)
-            .background(colors.bgSurface1, AppTheme.shapes.subCard)
+            .background(colors.bgSurface2, AppTheme.shapes.subCard)
             .border(1.dp, colors.borderHairline, AppTheme.shapes.subCard)
             .padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -365,7 +378,7 @@ private fun PairCandidateTile(
         ) {
             BasicText(
                 text = tx?.sourceLabel ?: roleLabel,
-                style = AppTheme.typography.labelSm.copy(color = colors.accentPrimary),
+                style = AppTheme.typography.labelSm.copy(color = colors.priorityAccent),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -377,7 +390,7 @@ private fun PairCandidateTile(
             overflow = TextOverflow.Ellipsis,
         )
         BasicText(
-            text = tx?.let { formatCadMinor(it.homeAmountMinor, includeCurrencyCode = true) } ?: "—",
+            text = tx?.let { MoneyFormatter.format(it.homeAmountMinor, currency, includeCode = true) } ?: "—",
             style = AppTheme.typography.labelLg.tabular().copy(color = colors.textPrimary),
         )
         BasicText(
@@ -388,8 +401,9 @@ private fun PairCandidateTile(
 }
 
 @Composable
-private fun PendingCaptureCard(
+internal fun PendingCaptureCard(
     item: SpendTransactionItem,
+    currency: CurrencyCode = CurrencyCode.CAD,
     onApprove: (category: String?, isExcludedLarge: Boolean?, saveMerchantRule: Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -397,8 +411,8 @@ private fun PendingCaptureCard(
     var selectedCategory by remember(item.idHex) { mutableStateOf(item.category) }
     var saveRule by remember(item.idHex) { mutableStateOf(false) }
 
-    TuduMatteCard(containerColor = colors.bgSurfaceLow) {
-        // Top row: Merchant + CAD Amount
+    TuduMatteCard(containerColor = colors.bgSurface1) {
+        // Top row: Merchant + Formatted Amount
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -433,7 +447,7 @@ private fun PendingCaptureCard(
                             variant = TuduPillVariant.TONAL,
                             leadingGlyph = TuduIconGlyph.EXCLUDE,
                             label = "Large Purchase",
-                            contentColor = colors.priorityPin,
+                            contentColor = colors.priorityAccent,
                         )
                     }
                     if (item.holdWarning) {
@@ -443,7 +457,7 @@ private fun PendingCaptureCard(
                             variant = TuduPillVariant.TONAL,
                             leadingGlyph = TuduIconGlyph.WARNING,
                             label = "Hold",
-                            contentColor = colors.priorityPin,
+                            contentColor = colors.alertAccent,
                         )
                     }
                 }
@@ -451,7 +465,7 @@ private fun PendingCaptureCard(
 
             Spacer(modifier = Modifier.width(8.dp))
             BasicText(
-                text = formatCadMinor(item.homeAmountMinor, includeCurrencyCode = true),
+                text = MoneyFormatter.format(item.homeAmountMinor, currency, includeCode = true),
                 style = AppTheme.typography.titleLg.tabular().copy(color = colors.textPrimary),
             )
         }

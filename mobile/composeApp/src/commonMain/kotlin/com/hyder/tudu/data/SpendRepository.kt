@@ -1,5 +1,7 @@
 package com.hyder.tudu.data
 
+import androidx.room3.immediateTransaction
+import androidx.room3.useWriterConnection
 import com.hyder.tudu.data.local.BudgetAllocationEntity
 import com.hyder.tudu.data.local.EnvelopeEntity
 import com.hyder.tudu.data.local.MonthlyMetricRollupEntity
@@ -13,6 +15,7 @@ import com.hyder.tudu.shared.BudgetCategorySplitInput
 import com.hyder.tudu.shared.BudgetEngine
 import com.hyder.tudu.shared.BudgetTransactionInput
 import com.hyder.tudu.shared.MonthlyBudgetConfig
+import com.hyder.tudu.shared.OverspendHandling
 import com.hyder.tudu.shared.SixMonthColumnItem
 import com.hyder.tudu.shared.SpendStatsResult
 import com.hyder.tudu.shared.SyncTrigger
@@ -22,6 +25,7 @@ import com.hyder.tudu.shared.sync.ApproveInboxTransactionRequestDto
 import com.hyder.tudu.shared.sync.CibcCsvImportResponseDto
 import com.hyder.tudu.shared.sync.InboxPairResolutionResponseDto
 import com.hyder.tudu.shared.sync.InboxResponseDto
+import com.hyder.tudu.shared.sync.SpendResetResult
 import com.hyder.tudu.shared.sync.SpendTransactionDto
 import com.hyder.tudu.shared.sync.SplitItemInputDto
 import com.hyder.tudu.shared.sync.TuduSyncApiClient
@@ -198,6 +202,7 @@ class SpendRepository(
         cutoffHour: Int = Temporal.DEFAULT_CUTOFF_HOUR,
         currencyCode: String = "CAD",
         cardLast4: String? = null,
+        source: String = "MANUAL",
     ): TransactionEntity {
         val cleanMerchant = merchantName.trim()
         require(cleanMerchant.isNotEmpty()) { "Merchant name must not be blank" }
@@ -225,10 +230,11 @@ class SpendRepository(
         val cleanCardLast4 = cardLast4?.trim()?.takeIf { it.isNotEmpty() }
         val normalizedMerchant = normalizeMerchantKey(cleanMerchant)
 
+        val cleanSource = source.trim().ifEmpty { "MANUAL" }
         val metadata = TransactionMetadata(
             merchantName = cleanMerchant,
             category = cleanCategory,
-            source = "MANUAL",
+            source = cleanSource,
             cardLast4 = cleanCardLast4,
             largePurchaseFlagged = autoExcluded,
             extraFields = mapOf("normalized_merchant" to JsonPrimitive(normalizedMerchant)),
@@ -813,6 +819,9 @@ class SpendRepository(
         defaultActiveDaysMask: Int = Temporal.ACTIVE_DAYS_MON_FRI,
         budgetLocked: Boolean = false,
         largePurchaseThresholdMinor: Long = 15_000L,
+        rolloverEnabled: Boolean = true,
+        rolloverCeilingMinor: Long? = null,
+        overspendHandling: OverspendHandling = OverspendHandling.DEDUCT_NEXT_DAY,
     ): SpendStatsResult {
         val apiClient = apiClientProvider()
         if (apiClient != null) {
@@ -835,7 +844,56 @@ class SpendRepository(
             defaultActiveDaysMask = defaultActiveDaysMask,
             budgetLocked = budgetLocked,
             largePurchaseThresholdMinor = largePurchaseThresholdMinor,
+            rolloverEnabled = rolloverEnabled,
+            rolloverCeilingMinor = rolloverCeilingMinor,
+            overspendHandling = overspendHandling,
         )
+    }
+
+    suspend fun listAllTransactionsForExport(): List<TransactionEntity> =
+        db.spendDao().listAllActiveTransactions()
+
+    suspend fun saveMerchantRule(merchantName: String, category: String) {
+        val norm = normalizeMerchantKey(merchantName)
+        val cleanCategory = category.trim().ifEmpty { "Other" }
+        if (norm.isEmpty()) return
+        upsertLocalMerchantRule(
+            normalizedMerchant = norm,
+            coreCategory = cleanCategory,
+            nowUtc = clockUtcMs(),
+        )
+    }
+
+    suspend fun deleteMerchantRule(idBytes: ByteArray) {
+        db.pinnedSyncDao().deleteMerchantRuleById(idBytes)
+    }
+
+    /**
+     * Clears local Spend transactions, splits, balance checkpoints, and spend rollups strictly
+     * on-device without enqueueing any deletions to `sync_outbox`.
+     */
+    suspend fun clearLocalSpendLedger() {
+        db.useWriterConnection { transactor ->
+            transactor.immediateTransaction {
+                db.spendDao().clearAllSplitsLocal()
+                db.spendDao().clearAllTransactionsLocal()
+                db.pinnedSyncDao().clearAllBalanceCheckpointsLocal()
+                db.pinnedSyncDao().clearSpendMetricRollupsLocal()
+            }
+        }
+    }
+
+    /**
+     * Calls `POST /api/v1/spend/reset` on labserver and clears local Spend tables on success.
+     */
+    suspend fun resetSpendLedgerRemote(): Result<SpendResetResult> {
+        val apiClient = apiClientProvider()
+            ?: return Result.failure(IllegalStateException("Server connection required to reset spend ledger on labserver"))
+        val remote = apiClient.resetSpendLedger()
+        if (remote.isSuccess) {
+            clearLocalSpendLedger()
+        }
+        return remote
     }
 
     suspend fun loadRawNotificationLog(limit: Int = 100): List<RawCaptureLogEntry> {
@@ -915,6 +973,9 @@ class SpendRepository(
         defaultActiveDaysMask: Int,
         budgetLocked: Boolean,
         largePurchaseThresholdMinor: Long,
+        rolloverEnabled: Boolean = true,
+        rolloverCeilingMinor: Long? = null,
+        overspendHandling: OverspendHandling = OverspendHandling.DEDUCT_NEXT_DAY,
     ): SpendStatsResult {
         val monthAllocs = db.spendDao().getBudgetAllocationsForMonth(monthKey)
         val initialAssigned = if (monthAllocs.isNotEmpty()) {
@@ -966,6 +1027,9 @@ class SpendRepository(
                 activeDaysMask = activeMask,
                 budgetLocked = budgetLocked,
                 largePurchaseThresholdMinor = largePurchaseThresholdMinor,
+                rolloverEnabled = rolloverEnabled,
+                rolloverCeilingMinor = rolloverCeilingMinor,
+                overspendHandling = overspendHandling,
             ),
             monthTransactions = monthInputs,
             sixMonthBudgets = sixMonthBudgets,

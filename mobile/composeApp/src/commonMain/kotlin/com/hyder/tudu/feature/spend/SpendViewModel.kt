@@ -3,19 +3,28 @@ package com.hyder.tudu.feature.spend
 import com.hyder.tudu.data.CORE_SPEND_CATEGORIES
 import com.hyder.tudu.data.SpendRepository
 import com.hyder.tudu.data.TransactionMetadata
+import com.hyder.tudu.data.UserSettingsRepository
 import com.hyder.tudu.data.local.BudgetAllocationEntity
 import com.hyder.tudu.data.local.MonthlyMetricRollupEntity
 import com.hyder.tudu.data.local.TransactionEntity
 import com.hyder.tudu.data.local.TransactionSplitEntity
+import com.hyder.tudu.data.local.UserMerchantRuleEntity
 import com.hyder.tudu.shared.AppPreferencesStore
 import com.hyder.tudu.shared.BudgetCategorySplitInput
 import com.hyder.tudu.shared.BudgetEngine
 import com.hyder.tudu.shared.BudgetTransactionInput
+import com.hyder.tudu.shared.CurrencyCode
+import com.hyder.tudu.shared.MoneyFormatter
 import com.hyder.tudu.shared.MonthlyBudgetConfig
+import com.hyder.tudu.shared.NoOpSpendAlertsBridge
+import com.hyder.tudu.shared.NoOpWorkspaceSnapshotBridge
+import com.hyder.tudu.shared.SpendAlertsBridge
+import com.hyder.tudu.shared.SpendSettingsConfig
 import com.hyder.tudu.shared.SpendStatsResult
 import com.hyder.tudu.shared.Temporal
 import com.hyder.tudu.shared.UserPreferencesSnapshot
 import com.hyder.tudu.shared.UuidV7
+import com.hyder.tudu.shared.WorkspaceSnapshotBridge
 import com.hyder.tudu.shared.sync.ArchivePageState
 import com.hyder.tudu.shared.sync.ArchivePager
 import com.hyder.tudu.shared.sync.InboxPairDto
@@ -30,6 +39,8 @@ import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -45,10 +56,13 @@ enum class SpendHorizon(val label: String) {
     MONTH("Month"),
 }
 
-enum class SpendTabMode(val label: String) {
+enum class SpendSubTab(val label: String) {
     LEDGER("Ledger"),
+    PENDING("Pending"),
     STATS("Stats"),
 }
+
+typealias SpendTabMode = SpendSubTab
 
 data class SpendTransactionItem(
     val idBytes: ByteArray,
@@ -170,12 +184,19 @@ data class SpendArchiveState(
 )
 
 data class SpendUiState(
-    val tabMode: SpendTabMode = SpendTabMode.LEDGER,
+    val tabMode: SpendSubTab = SpendSubTab.LEDGER,
     val horizon: SpendHorizon = SpendHorizon.DAY,
     val selectedMonthKey: String = "2026-12",
     val todayLogicalDate: String = "2026-12-14",
     val activeDaysMask: Int = Temporal.ACTIVE_DAYS_MON_FRI,
+    val activeDayOrdinal: Int = 1,
+    val totalActiveDaysInMonth: Int = 22,
     val budgetModeWire: String = "MONTHLY",
+    val primaryCurrency: CurrencyCode = CurrencyCode.CAD,
+    val spendSettings: SpendSettingsConfig = SpendSettingsConfig(),
+    val isSpendSettingsOpen: Boolean = false,
+    val virtualRoundUpMinor: Long = 0L,
+    val merchantRules: List<UserMerchantRuleEntity> = emptyList(),
     val monthlyBudgetMinor: Long = 0L,
     val initialMonthlyBudgetMinor: Long = 0L,
     val budgetLocked: Boolean = false,
@@ -226,6 +247,9 @@ class SpendViewModel(
     private val scope: CoroutineScope,
     private val repository: SpendRepository,
     private val preferencesStore: AppPreferencesStore,
+    private val userSettingsRepository: UserSettingsRepository? = null,
+    private val workspaceSnapshotBridge: WorkspaceSnapshotBridge = NoOpWorkspaceSnapshotBridge,
+    private val spendAlertsBridge: SpendAlertsBridge = NoOpSpendAlertsBridge,
     private val archivePagerFactory: (() -> ArchivePager?)? = null,
     private val clockUtcMs: () -> Long = { Clock.System.now().toEpochMilliseconds() },
     private val tzIana: String = Temporal.DEFAULT_TZ_IANA,
@@ -237,6 +261,7 @@ class SpendViewModel(
     private var activeArchivePager: ArchivePager? = null
     private var statsJob: Job? = null
     private val inboxMutex = Mutex()
+    private var lastAlertedLogicalDate: String? = null
 
     private val initialToday: String = currentTodayLogicalDate()
     private val initialMonth: String = initialToday.take(7)
@@ -259,13 +284,15 @@ class SpendViewModel(
                 repository.observeAllSplits(),
                 repository.observeAllActiveBudgetAllocations(),
                 repository.observeMonthlyMetricRollups(),
-            ) { txs, splits, allocs, rollups ->
+                repository.observeMerchantRules(),
+            ) { txs, splits, allocs, rollups, rules ->
                 SpendDbSnapshot(
                     transactions = txs,
                     pending = txs.filter { it.status == "PENDING_INBOX" },
                     splits = splits,
                     allocations = allocs,
                     rollups = rollups,
+                    merchantRules = rules,
                 )
             }.collect { snap ->
                 _inputs.update {
@@ -275,22 +302,214 @@ class SpendViewModel(
                         splits = snap.splits,
                         budgetAllocations = snap.allocations,
                         monthlyRollups = snap.rollups,
+                        merchantRules = snap.merchantRules,
                     )
                 }
                 recomputeState()
-                if (_uiState.value.tabMode == SpendTabMode.STATS) {
+                if (_uiState.value.tabMode == SpendSubTab.STATS) {
                     refreshStats()
+                }
+            }
+        }
+        if (userSettingsRepository != null) {
+            scope.launch {
+                userSettingsRepository.observeSettings().collect { doc ->
+                    _inputs.update { it.copy(spendSettings = doc.spendSettings) }
+                    recomputeState()
+                    if (_uiState.value.tabMode == SpendSubTab.STATS) {
+                        refreshStats()
+                    }
                 }
             }
         }
         refreshInbox()
     }
 
-    fun setTabMode(mode: SpendTabMode) {
+    fun setTabMode(mode: SpendSubTab) {
         if (_uiState.value.tabMode == mode) return
         _uiState.update { it.copy(tabMode = mode) }
-        if (mode == SpendTabMode.STATS) {
-            refreshStats()
+        when (mode) {
+            SpendSubTab.STATS -> refreshStats()
+            SpendSubTab.PENDING -> refreshInbox()
+            SpendSubTab.LEDGER -> Unit
+        }
+    }
+
+    fun openSpendSettings() {
+        _uiState.update { it.copy(isSpendSettingsOpen = true) }
+    }
+
+    fun closeSpendSettings() {
+        _uiState.update { it.copy(isSpendSettingsOpen = false) }
+    }
+
+    fun saveSpendSettings(config: SpendSettingsConfig) {
+        val safeMask = if (config.activeDaysMask == 0) Temporal.ACTIVE_DAYS_MON_FRI else config.activeDaysMask
+        val sanitized = config.copy(
+            primaryCurrency = config.currencyCode.code,
+            activeDaysMask = safeMask,
+            rolloverCeilingMinor = config.rolloverCeilingMinor?.coerceAtLeast(0L),
+            holdAutoReleaseHours = config.holdAutoReleaseHours.coerceIn(1, 24 * 30),
+            allowanceThresholdPct = if (config.allowanceThresholdPct in setOf(0, 80, 90)) {
+                config.allowanceThresholdPct
+            } else {
+                80
+            },
+        )
+        scope.launch {
+            val nowUtc = clockUtcMs()
+            _inputs.update {
+                it.copy(
+                    spendSettings = sanitized,
+                    preferences = it.preferences.copy(defaultActiveDaysMask = safeMask),
+                )
+            }
+            preferencesStore.save(_inputs.value.preferences)
+            userSettingsRepository?.updateSpendSettings(nowUtc) { sanitized }
+
+            val monthKey = _uiState.value.selectedMonthKey
+            val monthDays = Temporal.daysInMonth(monthKey)
+            val activeDayCount = monthDays.count { Temporal.isDayActive(it, safeMask) }.coerceAtLeast(1)
+            val configuredCap = sanitized.monthlyCapMinor
+            val configuredDaily = sanitized.dailyAllowanceMinor
+            val targetMonthlyBudget = when {
+                configuredCap != null && configuredCap > 0L -> configuredCap
+                configuredDaily != null && configuredDaily > 0L ->
+                    configuredDaily * activeDayCount.toLong()
+                else -> null
+            }
+            if (targetMonthlyBudget != null) {
+                repository.saveMonthlyBudget(
+                    monthKey = monthKey,
+                    budgetMinor = targetMonthlyBudget,
+                    activeDaysMask = safeMask,
+                    modeWire = _uiState.value.budgetModeWire,
+                )
+            }
+
+            spendAlertsBridge.scheduleWeeklySpendDigest(sanitized.weeklySpendDigest)
+
+            _uiState.update {
+                it.copy(
+                    isSpendSettingsOpen = false,
+                    statusBanner = "Spend settings saved",
+                )
+            }
+            recomputeState()
+            if (_uiState.value.tabMode == SpendSubTab.STATS) {
+                refreshStats()
+            }
+        }
+    }
+
+    fun addOrUpdateMerchantRule(merchantName: String, category: String) {
+        val cleanMerchant = merchantName.trim()
+        if (cleanMerchant.isEmpty()) return
+        scope.launch {
+            repository.saveMerchantRule(cleanMerchant, category)
+            _uiState.update { it.copy(statusBanner = "Saved rule: $cleanMerchant → $category") }
+        }
+    }
+
+    fun deleteMerchantRule(idBytes: ByteArray) {
+        scope.launch {
+            repository.deleteMerchantRule(idBytes)
+            _uiState.update { it.copy(statusBanner = "Merchant rule removed") }
+        }
+    }
+
+    fun exportLedgerCsv() {
+        scope.launch {
+            val today = currentTodayLogicalDate()
+            val currency = _inputs.value.spendSettings.currencyCode
+            val splitsByTxId = _inputs.value.splits.groupBy { UuidV7.formatBytes(it.transactionId) }
+            val items = repository.listAllTransactionsForExport().map { mapEntityToItem(it, splitsByTxId) }
+            val csv = buildLedgerCsv(items = items, currency = currency)
+            val result = workspaceSnapshotBridge.exportFile(
+                suggestedFileName = "tudu-spend-$today.csv",
+                mimeType = "text/csv",
+                content = csv,
+            )
+            _uiState.update { state ->
+                val message = when {
+                    result == null -> "Export cancelled"
+                    result.isSuccess -> result.getOrNull()?.takeIf { it.isNotBlank() }
+                        ?: "Exported ${items.size} transactions to CSV"
+                    else -> result.exceptionOrNull()?.message ?: "CSV export failed"
+                }
+                state.copy(statusBanner = message)
+            }
+        }
+    }
+
+    fun exportLedgerJson() {
+        scope.launch {
+            val nowUtc = clockUtcMs()
+            val today = currentTodayLogicalDate()
+            val currency = _inputs.value.spendSettings.currencyCode
+            val splitsByTxId = _inputs.value.splits.groupBy { UuidV7.formatBytes(it.transactionId) }
+            val items = repository.listAllTransactionsForExport().map { mapEntityToItem(it, splitsByTxId) }
+            val jsonStr = buildLedgerJson(items = items, currency = currency, exportedAtUtc = nowUtc)
+            val result = workspaceSnapshotBridge.exportFile(
+                suggestedFileName = "tudu-spend-$today.json",
+                mimeType = "application/json",
+                content = jsonStr,
+            )
+            _uiState.update { state ->
+                val message = when {
+                    result == null -> "Export cancelled"
+                    result.isSuccess -> result.getOrNull()?.takeIf { it.isNotBlank() }
+                        ?: "Exported ${items.size} transactions to JSON"
+                    else -> result.exceptionOrNull()?.message ?: "JSON export failed"
+                }
+                state.copy(statusBanner = message)
+            }
+        }
+    }
+
+    fun resetRolloverAndLedger(syncToServer: Boolean) {
+        scope.launch {
+            if (syncToServer) {
+                val remote = repository.resetSpendLedgerRemote()
+                if (remote.isFailure) {
+                    _uiState.update {
+                        it.copy(
+                            statusBanner = remote.exceptionOrNull()?.message
+                                ?: "Server reset failed — local data untouched",
+                        )
+                    }
+                    return@launch
+                }
+            } else {
+                repository.clearLocalSpendLedger()
+            }
+
+            val updatedInputs = _inputs.updateAndGet { current ->
+                current.copy(
+                    preferences = current.preferences.copy(
+                        settledMonths = emptySet(),
+                        lockedBudgetMonths = emptySet(),
+                        bankedSavingsYtdMinor = 0L,
+                    ),
+                    reviewPairs = emptyList(),
+                    dismissedOverrunMonths = emptySet(),
+                )
+            }
+            preferencesStore.save(updatedInputs.preferences)
+            lastAlertedLogicalDate = null
+            recomputeState()
+            if (_uiState.value.tabMode == SpendSubTab.STATS) {
+                refreshStats()
+            }
+            _uiState.update {
+                it.copy(
+                    statusBanner = if (syncToServer) {
+                        "Spend ledger & rollover reset locally and on labserver"
+                    } else {
+                        "Local spend ledger & rollover reset"
+                    },
+                )
+            }
         }
     }
 
@@ -343,11 +562,12 @@ class SpendViewModel(
         category: String,
         notes: String? = null,
         isExcludedLarge: Boolean = false,
-        currencyCode: String = "CAD",
+        currencyCode: String = _inputs.value.spendSettings.currencyCode.code,
         cardLast4: String? = null,
+        source: String = "MANUAL",
     ) {
-        val cleanMerchant = merchantName.trim()
-        if (cleanMerchant.isEmpty() || amountMinor <= 0L) return
+        val cleanMerchant = merchantName.trim().ifEmpty { category.trim().ifEmpty { "Expense" } }
+        if (amountMinor <= 0L) return
         scope.launch {
             runCatching {
                 val selectedMonth = _uiState.value.selectedMonthKey
@@ -366,9 +586,10 @@ class SpendViewModel(
                     cutoffHour = preferences.logicalDayCutoffHour,
                     currencyCode = currencyCode,
                     cardLast4 = cardLast4,
+                    source = source,
                 )
             }.onSuccess { saved ->
-                val formatted = formatCadMinor(saved.homeAmountMinor)
+                val formatted = MoneyFormatter.format(saved.homeAmountMinor, CurrencyCode.fromWire(saved.currencyCode))
                 val excludedNote = if (saved.isExcludedLarge == 1) " (Excluded large)" else ""
                 _uiState.update {
                     it.copy(statusBanner = "Logged $cleanMerchant · $formatted$excludedNote")
@@ -815,6 +1036,7 @@ class SpendViewModel(
         statsJob?.cancel()
         statsJob = scope.launch {
             val current = _uiState.value
+            val spendCfg = _inputs.value.spendSettings
             _uiState.update { it.copy(statsLoading = true) }
             val result = runCatching {
                 repository.loadMonthlyStats(
@@ -824,6 +1046,9 @@ class SpendViewModel(
                     defaultActiveDaysMask = current.activeDaysMask,
                     budgetLocked = current.budgetLocked,
                     largePurchaseThresholdMinor = preferences.largePurchaseThresholdMinor,
+                    rolloverEnabled = spendCfg.rolloverEnabled,
+                    rolloverCeilingMinor = spendCfg.rolloverCeilingMinor,
+                    overspendHandling = spendCfg.overspendPolicy,
                 )
             }.getOrNull()
             _uiState.update {
@@ -957,15 +1182,31 @@ class SpendViewModel(
         val standalonePending = pendingAll.filterNot { it.idHex in pairedTxIds }
         val pendingCount = activePairs.size + standalonePending.size
 
-        // Budget allocation strictly for selectedMonth
+        // Budget allocation strictly for selectedMonth (falling back to SpendSettingsConfig if unset)
+        val spendSettings = inputs.spendSettings
+        val primaryCurrency = spendSettings.currencyCode
         val monthAllocs = inputs.budgetAllocations.filter { it.monthKey == selectedMonth }
-        val currentBudgetMinor = monthAllocs.sumOf { it.currentAssignedMinor }
+        val activeDaysMask = monthAllocs.firstOrNull()?.activeDaysMask ?: spendSettings.activeDaysMask
+        val monthDays = Temporal.daysInMonth(selectedMonth)
+        val activeDayCount = monthDays.count { Temporal.isDayActive(it, activeDaysMask) }.coerceAtLeast(1)
+        val configuredCap = spendSettings.monthlyCapMinor
+        val configuredDaily = spendSettings.dailyAllowanceMinor
+        val fallbackBudgetMinor = when {
+            configuredCap != null && configuredCap > 0L -> configuredCap
+            configuredDaily != null && configuredDaily > 0L ->
+                configuredDaily * activeDayCount.toLong()
+            else -> 0L
+        }
+        val currentBudgetMinor = if (monthAllocs.isNotEmpty()) {
+            monthAllocs.sumOf { it.currentAssignedMinor }
+        } else {
+            fallbackBudgetMinor
+        }
         val initialBudgetMinor = if (monthAllocs.isNotEmpty()) {
             monthAllocs.sumOf { it.initialAssignedMinor }
         } else {
             currentBudgetMinor
         }
-        val activeDaysMask = monthAllocs.firstOrNull()?.activeDaysMask ?: prefs.defaultActiveDaysMask
         val budgetLocked = selectedMonth in prefs.lockedBudgetMonths
 
         val monthItems = allItems.filter {
@@ -994,11 +1235,13 @@ class SpendViewModel(
                 activeDaysMask = activeDaysMask,
                 budgetLocked = budgetLocked,
                 largePurchaseThresholdMinor = prefs.largePurchaseThresholdMinor,
+                rolloverEnabled = spendSettings.rolloverEnabled,
+                rolloverCeilingMinor = spendSettings.rolloverCeilingMinor,
+                overspendHandling = spendSettings.overspendPolicy,
             ),
             transactions = monthBudgetInputs,
         )
 
-        val monthDays = Temporal.daysInMonth(selectedMonth)
         val asOfDate = when {
             today.startsWith(selectedMonth) -> today
             selectedMonth < today.take(7) -> monthDays.last()
@@ -1007,6 +1250,38 @@ class SpendViewModel(
         val todaySafe = BudgetEngine.computeTodaySafeToSpend(rollover, asOfDate)
         val asOfIndex = rollover.daily.indexOfFirst { it.date == asOfDate }.coerceAtLeast(0)
         val asOfRow = rollover.daily.getOrNull(asOfIndex)
+        val activeDayOrdinal = rollover.daily
+            .count { it.isActiveDay && it.date <= asOfDate }
+            .coerceIn(if (rollover.totalActiveDays > 0) 1 else 0, rollover.totalActiveDays)
+        val virtualRoundUpMinor = BudgetEngine.computeVirtualRoundUpMinor(
+            monthItems
+                .filter { !it.isRefundCredit && !it.isExcludedLarge }
+                .map { it.homeAmountMinor },
+        )
+
+        // Evaluate daily allowance threshold alert (deduped once per logical day)
+        val thresholdPct = spendSettings.allowanceThresholdPct
+        val effectiveTodayAllowance = asOfRow?.effectiveAllowanceMinor ?: 0L
+        if (
+            thresholdPct > 0 &&
+            today.startsWith(selectedMonth) &&
+            todaySafe.isActiveDay &&
+            effectiveTodayAllowance > 0L &&
+            todaySafe.spentTodayMinor > 0L &&
+            lastAlertedLogicalDate != today
+        ) {
+            val percentUsed = ((todaySafe.spentTodayMinor * 100L) / effectiveTodayAllowance).toInt()
+            if (percentUsed >= thresholdPct) {
+                lastAlertedLogicalDate = today
+                spendAlertsBridge.notifyAllowanceThresholdIfNeeded(
+                    logicalDate = today,
+                    thresholdPct = thresholdPct,
+                    percentUsed = percentUsed,
+                    spentFormatted = MoneyFormatter.format(todaySafe.spentTodayMinor, primaryCurrency),
+                    allowanceFormatted = MoneyFormatter.format(effectiveTodayAllowance, primaryCurrency),
+                )
+            }
+        }
 
         // Compute horizon-specific rollover breakdown (Day / Week / Month)
         val (horizonSafeMinor, horizonBaseMinor, horizonPriorMinor, horizonSpentMinor) = when (state.horizon) {
@@ -1219,7 +1494,13 @@ class SpendViewModel(
             state.copy(
                 todayLogicalDate = today,
                 activeDaysMask = activeDaysMask,
+                activeDayOrdinal = activeDayOrdinal,
+                totalActiveDaysInMonth = rollover.totalActiveDays,
                 budgetModeWire = prefs.defaultBudgetModeWire,
+                primaryCurrency = primaryCurrency,
+                spendSettings = spendSettings,
+                virtualRoundUpMinor = virtualRoundUpMinor,
+                merchantRules = inputs.merchantRules,
                 monthlyBudgetMinor = currentBudgetMinor,
                 initialMonthlyBudgetMinor = initialBudgetMinor,
                 budgetLocked = budgetLocked,
@@ -1322,11 +1603,13 @@ class SpendViewModel(
 
     private data class SpendInputs(
         val preferences: UserPreferencesSnapshot,
+        val spendSettings: SpendSettingsConfig = SpendSettingsConfig(),
         val transactions: List<TransactionEntity> = emptyList(),
         val pendingTransactions: List<TransactionEntity> = emptyList(),
         val splits: List<TransactionSplitEntity> = emptyList(),
         val budgetAllocations: List<BudgetAllocationEntity> = emptyList(),
         val monthlyRollups: List<MonthlyMetricRollupEntity> = emptyList(),
+        val merchantRules: List<UserMerchantRuleEntity> = emptyList(),
         val reviewPairs: List<InboxPairDto> = emptyList(),
         val dismissedOverrunMonths: Set<String> = emptySet(),
     )
@@ -1337,6 +1620,7 @@ class SpendViewModel(
         val splits: List<TransactionSplitEntity>,
         val allocations: List<BudgetAllocationEntity>,
         val rollups: List<MonthlyMetricRollupEntity>,
+        val merchantRules: List<UserMerchantRuleEntity>,
     )
 
     private data class HorizonCalc(
@@ -1459,7 +1743,92 @@ fun shiftMonthKey(monthKey: String, deltaMonths: Int): String {
 fun formatActiveDaysSummary(activeDaysMask: Int): String {
     if (activeDaysMask == Temporal.ACTIVE_DAYS_ALL) return "Every day"
     if (activeDaysMask == Temporal.ACTIVE_DAYS_MON_FRI) return "Mon–Fri"
+    if (activeDaysMask == 0b1000001) return "Weekends"
     val labels = arrayOf("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat")
     val active = (0..6).filter { (activeDaysMask and (1 shl it)) != 0 }.map { labels[it] }
     return if (active.isEmpty()) "Mon–Fri" else active.joinToString(", ")
+}
+
+/**
+ * Pure RFC-4180 CSV serializer for Spend ledger exports (zero floating-point money).
+ */
+fun buildLedgerCsv(
+    items: List<SpendTransactionItem>,
+    currency: CurrencyCode = CurrencyCode.CAD,
+): String {
+    val sb = StringBuilder()
+    sb.append("id,logical_date,occurred_at_utc,merchant,category,source,card_last4,amount,amount_minor,currency,entry_type,status,excluded_large,notes\r\n")
+    for (item in items) {
+        val txCurrency = CurrencyCode.fromWire(item.currencyCode.ifBlank { currency.code })
+        val formattedAmount = MoneyFormatter.format(
+            minor = item.homeAmountMinor,
+            currency = txCurrency,
+            useThousandsGrouping = false,
+        )
+        val fields = listOf(
+            item.idHex,
+            item.logicalDate,
+            item.occurredAtUtc.toString(),
+            item.merchantName,
+            item.category,
+            item.source,
+            item.cardLast4.orEmpty(),
+            formattedAmount,
+            item.homeAmountMinor.toString(),
+            txCurrency.code,
+            item.entryType,
+            item.status,
+            item.isExcludedLarge.toString(),
+            item.notes.orEmpty(),
+        )
+        sb.append(fields.joinToString(",") { escapeCsvField(it) })
+        sb.append("\r\n")
+    }
+    return sb.toString()
+}
+
+private fun escapeCsvField(raw: String): String {
+    val needsQuoting = raw.any { it == ',' || it == '"' || it == '\r' || it == '\n' }
+    if (!needsQuoting) return raw
+    return "\"${raw.replace("\"", "\"\"")}\""
+}
+
+/**
+ * Pure JSON serializer for Spend ledger exports preserving exact integer minor units.
+ */
+fun buildLedgerJson(
+    items: List<SpendTransactionItem>,
+    currency: CurrencyCode = CurrencyCode.CAD,
+    exportedAtUtc: Long = 0L,
+): String {
+    val txObjects = items.map { item ->
+        val txCurrency = CurrencyCode.fromWire(item.currencyCode.ifBlank { currency.code })
+        JsonObject(
+            mapOf(
+                "id" to JsonPrimitive(item.idHex),
+                "logical_date" to JsonPrimitive(item.logicalDate),
+                "occurred_at_utc" to JsonPrimitive(item.occurredAtUtc),
+                "merchant" to JsonPrimitive(item.merchantName),
+                "category" to JsonPrimitive(item.category),
+                "source" to JsonPrimitive(item.source),
+                "card_last4" to (item.cardLast4?.let { JsonPrimitive(it) } ?: JsonNull),
+                "amount_minor" to JsonPrimitive(item.amountMinor),
+                "home_amount_minor" to JsonPrimitive(item.homeAmountMinor),
+                "amount_formatted" to JsonPrimitive(MoneyFormatter.format(item.homeAmountMinor, txCurrency)),
+                "currency" to JsonPrimitive(txCurrency.code),
+                "entry_type" to JsonPrimitive(item.entryType),
+                "status" to JsonPrimitive(item.status),
+                "is_excluded_large" to JsonPrimitive(item.isExcludedLarge),
+                "notes" to (item.notes?.let { JsonPrimitive(it) } ?: JsonNull),
+            ),
+        )
+    }
+    return JsonObject(
+        mapOf(
+            "exported_at_utc" to JsonPrimitive(exportedAtUtc),
+            "primary_currency" to JsonPrimitive(currency.code),
+            "transaction_count" to JsonPrimitive(items.size),
+            "transactions" to JsonArray(txObjects),
+        ),
+    ).toString()
 }

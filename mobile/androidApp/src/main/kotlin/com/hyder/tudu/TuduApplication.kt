@@ -8,8 +8,10 @@ import com.hyder.tudu.app.AndroidKeystoreTokenStore
 import com.hyder.tudu.app.AndroidLiveTimerBridge
 import com.hyder.tudu.app.AndroidPermissionsBridge
 import com.hyder.tudu.app.AndroidPreferencesStore
+import com.hyder.tudu.app.AndroidSpendAlertsBridge
 import com.hyder.tudu.app.AndroidSyncTrigger
 import com.hyder.tudu.app.AndroidTransactionIngestSource
+import com.hyder.tudu.app.AndroidWorkspaceSnapshotBridge
 import com.hyder.tudu.app.TuduAppController
 import com.hyder.tudu.app.TuduAppDependencies
 import com.hyder.tudu.data.FocusRepository
@@ -35,6 +37,12 @@ class TuduApplication : Application() {
     lateinit var csvFilePickerBridge: AndroidCsvFilePickerBridge
         private set
 
+    lateinit var workspaceSnapshotBridge: AndroidWorkspaceSnapshotBridge
+        private set
+
+    lateinit var spendAlertsBridge: AndroidSpendAlertsBridge
+        private set
+
     lateinit var appDependencies: TuduAppDependencies
         private set
 
@@ -56,6 +64,8 @@ class TuduApplication : Application() {
         val syncTrigger = AndroidSyncTrigger(this, localStore, tokenStore, preferencesStore)
         val ingestSource = AndroidTransactionIngestSource(this, preferencesStore)
         csvFilePickerBridge = AndroidCsvFilePickerBridge()
+        workspaceSnapshotBridge = AndroidWorkspaceSnapshotBridge(this)
+        spendAlertsBridge = AndroidSpendAlertsBridge(this)
 
         val sharedSpendApiClient by lazy {
             TuduSyncApiClient(endpointProvider = tokenStore, tokenStore = tokenStore)
@@ -135,6 +145,8 @@ class TuduApplication : Application() {
             },
             ingestSource = ingestSource,
             csvFilePicker = csvFilePickerBridge,
+            workspaceSnapshotBridge = workspaceSnapshotBridge,
+            spendAlertsBridge = spendAlertsBridge,
             healthClientFactory = {
                 if (tokenStore.getBaseUrl().isNullOrBlank()) {
                     null

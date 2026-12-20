@@ -6,6 +6,7 @@ import androidx.sqlite.execSQL
 import com.hyder.tudu.app.InMemoryPreferencesStore
 import com.hyder.tudu.data.SpendRepository
 import com.hyder.tudu.data.TransactionMetadata
+import com.hyder.tudu.data.UserSettingsRepository
 import com.hyder.tudu.data.local.IncrementalVacuumDriver
 import com.hyder.tudu.data.local.MonthlyMetricRollupEntity
 import com.hyder.tudu.data.local.RawNotificationOutboxEntity
@@ -16,12 +17,19 @@ import com.hyder.tudu.data.local.TaskEntity
 import com.hyder.tudu.data.local.TransactionEntity
 import com.hyder.tudu.data.local.TuduDatabase
 import com.hyder.tudu.feature.settings.SettingsViewModel
+import com.hyder.tudu.feature.spend.SpendComposerDraft
+import com.hyder.tudu.feature.spend.SpendSubTab
 import com.hyder.tudu.feature.spend.SpendTabMode
 import com.hyder.tudu.feature.spend.SpendViewModel
 import com.hyder.tudu.shared.CsvFilePickerBridge
+import com.hyder.tudu.shared.CurrencyCode
+import com.hyder.tudu.shared.OverspendHandling
 import com.hyder.tudu.shared.SecureTokenStore
+import com.hyder.tudu.shared.SpendAlertsBridge
+import com.hyder.tudu.shared.SpendSettingsConfig
 import com.hyder.tudu.shared.Temporal
 import com.hyder.tudu.shared.UuidV7
+import com.hyder.tudu.shared.WorkspaceSnapshotBridge
 import com.hyder.tudu.shared.sync.InboxPairDto
 import com.hyder.tudu.shared.sync.InboxResponseDto
 import com.hyder.tudu.shared.sync.MutableServerEndpointProvider
@@ -1180,6 +1188,245 @@ class Phase4SpendViewModelTest {
             }
             assertEquals(1, csvPicker.pickCount)
             assertEquals(sampleCsv, capturedCsvPayload)
+        } finally {
+            vmScope.cancel()
+            apiClient.close()
+            db.close()
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun phase5SpendSettingsRoundTripRolloverRulesRoundUpThresholdDedupAndExports() = runBlocking {
+        val (db, dir) = openTempDatabase()
+        val vmScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val exportedFiles = mutableListOf<Triple<String, String, String>>()
+        val fakeExportBridge = object : WorkspaceSnapshotBridge {
+            override suspend fun exportFile(
+                suggestedFileName: String,
+                mimeType: String,
+                content: String,
+            ): Result<String> {
+                exportedFiles.add(Triple(suggestedFileName, mimeType, content))
+                return Result.success("Saved $suggestedFileName")
+            }
+        }
+        val thresholdAlerts = mutableListOf<String>()
+        val weeklyDigestSchedules = mutableListOf<Boolean>()
+        val fakeAlertsBridge = object : SpendAlertsBridge {
+            override fun notifyAllowanceThresholdIfNeeded(
+                logicalDate: String,
+                thresholdPct: Int,
+                percentUsed: Int,
+                spentFormatted: String,
+                allowanceFormatted: String,
+            ): Boolean {
+                thresholdAlerts.add("$logicalDate|$thresholdPct|$percentUsed|$spentFormatted|$allowanceFormatted")
+                return true
+            }
+
+            override fun scheduleWeeklySpendDigest(enabled: Boolean) {
+                weeklyDigestSchedules.add(enabled)
+            }
+        }
+        try {
+            val localStore = RoomSyncLocalStore(db, defaultClientId = "jvm-test")
+            val prefs = InMemoryPreferencesStore()
+            var nowUtc = baseNowUtc
+            val spendRepo = SpendRepository(db = db, localStore = localStore, clockUtcMs = { nowUtc })
+            val userSettingsRepo = UserSettingsRepository(
+                db = db,
+                localStore = localStore,
+                preferencesStore = prefs,
+            )
+            val vm = SpendViewModel(
+                scope = vmScope,
+                repository = spendRepo,
+                preferencesStore = prefs,
+                userSettingsRepository = userSettingsRepo,
+                workspaceSnapshotBridge = fakeExportBridge,
+                spendAlertsBridge = fakeAlertsBridge,
+                clockUtcMs = { nowUtc },
+            )
+
+            // 1. Open & save Spend Settings (USD, $550 cap, $50 rollover ceiling, RESET_AT_CUTOFF, round-up ON, 80% threshold, weekly digest ON)
+            vm.openSpendSettings()
+            assertTrue(vm.uiState.value.isSpendSettingsOpen)
+
+            val savedConfig = SpendSettingsConfig(
+                primaryCurrency = CurrencyCode.USD.code,
+                dailyAllowanceMinor = 2_500L,
+                monthlyCapMinor = 55_000L,
+                activeDaysMask = Temporal.ACTIVE_DAYS_MON_FRI,
+                rolloverEnabled = true,
+                rolloverCeilingMinor = 5_000L,
+                overspendHandling = OverspendHandling.RESET_AT_CUTOFF.wireValue,
+                autoDetectCardHolds = true,
+                requirePendingApproval = true,
+                holdAutoReleaseHours = 48,
+                autoTagByMerchant = true,
+                roundUpSpareChange = true,
+                allowanceThresholdPct = 80,
+                weeklySpendDigest = true,
+            )
+            vm.saveSpendSettings(savedConfig)
+            awaitCondition(description = "spend settings saved & observed") {
+                !vm.uiState.value.isSpendSettingsOpen &&
+                    vm.uiState.value.primaryCurrency == CurrencyCode.USD &&
+                    vm.uiState.value.monthlyBudgetMinor == 55_000L &&
+                    vm.uiState.value.spendSettings.rolloverCeilingMinor == 5_000L &&
+                    vm.uiState.value.spendSettings.roundUpSpareChange
+            }
+            assertEquals(listOf(true), weeklyDigestSchedules)
+            // Rollover ceiling ($50.00 = 5_000L) caps accumulated prior rollover on Dec 14
+            assertTrue(vm.uiState.value.priorRolloverMinor <= 5_000L)
+            // Persisted into user_settings table & sync_outbox
+            val persistedDoc = userSettingsRepo.getSettings()
+            assertEquals("USD", persistedDoc.spendSettings.primaryCurrency)
+            assertEquals(5_000L, persistedDoc.spendSettings.rolloverCeilingMinor)
+            assertEquals(OverspendHandling.RESET_AT_CUTOFF.wireValue, persistedDoc.spendSettings.overspendHandling)
+
+            // 2. Log expenses to trigger virtual round-up + threshold alert (>= 80%) and verify dedup (fires once per logical day)
+            // Base daily ~$23.91 + capped $50.00 rollover = ~$73.91 effective allowance. Spend $65.40 (~88%) -> triggers 80% alert.
+            nowUtc += 1_000L
+            vm.logQuickExpense(
+                merchantName = "Cafe, \"North\"",
+                amountMinor = 6_540L,
+                category = "Dining & Coffee",
+                notes = "Team lunch, patio",
+                currencyCode = "USD",
+                source = "CIBC",
+            )
+            awaitCondition(description = "threshold alert fires once and virtual round-up computes") {
+                thresholdAlerts.size == 1 && vm.uiState.value.virtualRoundUpMinor == 60L
+            }
+            // Second expense on same logical day ($4.50 -> +50c round-up = 110c) MUST NOT fire a duplicate alert
+            nowUtc += 1_000L
+            vm.logQuickExpense(
+                merchantName = "Tim Hortons",
+                amountMinor = 450L,
+                category = "Dining & Coffee",
+                currencyCode = "USD",
+                source = "WALLET",
+            )
+            awaitCondition(description = "second expense updates round-up without duplicate threshold alert") {
+                vm.uiState.value.virtualRoundUpMinor == 110L
+            }
+            assertEquals(1, thresholdAlerts.size)
+
+            // 3. Exclude toggle on D1 SpendComposerDraft + logQuickExpense(isExcludedLarge = true)
+            val draft = SpendComposerDraft(
+                merchantInput = "Electronics",
+                amountInput = "12.00",
+                currencyCode = "USD",
+                excludeFromBudget = true,
+            )
+            assertTrue(draft.canSubmit)
+            assertEquals(1_200L, draft.parsedMinor)
+            nowUtc += 1_000L
+            vm.logQuickExpense(
+                merchantName = draft.merchantInput,
+                amountMinor = draft.parsedMinor!!,
+                category = "Shopping",
+                isExcludedLarge = draft.excludeFromBudget,
+                currencyCode = draft.currencyCode,
+            )
+            awaitCondition(description = "manually excluded expense lands in excluded drawer") {
+                vm.uiState.value.excludedLargeItems.any { it.merchantName == "Electronics" }
+            }
+
+            // 4. CSV & JSON exports preserve RFC-4180 escaping & exact integer minor units
+            vm.exportLedgerCsv()
+            vm.exportLedgerJson()
+            awaitCondition(description = "CSV and JSON exports complete") {
+                exportedFiles.size == 2
+            }
+            val csvExport = exportedFiles.first { it.second == "text/csv" }
+            assertTrue(csvExport.first.endsWith(".csv"))
+            assertTrue(csvExport.third.contains("id,logical_date,occurred_at_utc,merchant,category,source"))
+            assertTrue(csvExport.third.contains("\"Cafe, \"\"North\"\"\""))
+            assertTrue(csvExport.third.contains(",6540,USD,"))
+
+            val jsonExport = exportedFiles.first { it.second == "application/json" }
+            assertTrue(jsonExport.first.endsWith(".json"))
+            val parsedJson = wireJson.parseToJsonElement(jsonExport.third).jsonObject
+            assertEquals("USD", parsedJson["primary_currency"]?.jsonPrimitive?.content)
+            assertEquals(3, parsedJson["transactions"]?.jsonArray?.size)
+
+            // 5. Switch sub-tab to PENDING
+            vm.setTabMode(SpendSubTab.PENDING)
+            assertEquals(SpendSubTab.PENDING, vm.uiState.value.tabMode)
+        } finally {
+            vmScope.cancel()
+            db.close()
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun phase5ResetRolloverAndLedgerSupportsLocalOnlyVsSyncedServerReset() = runBlocking {
+        val (db, dir) = openTempDatabase()
+        val vmScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        var serverResetCalls = 0
+        val engine = MockEngine { req ->
+            when {
+                req.method == HttpMethod.Get && req.url.encodedPath == "/api/v1/inbox" -> {
+                    respond(wireJson.encodeToString(InboxResponseDto()), HttpStatusCode.OK, jsonHeaders)
+                }
+                req.method == HttpMethod.Post && req.url.encodedPath == "/api/v1/spend/reset" -> {
+                    serverResetCalls += 1
+                    respond(
+                        content = """{"ok":true,"cleared_transactions":1,"cleared_splits":0,"cleared_checkpoints":0,"cleared_rollups":0}""",
+                        status = HttpStatusCode.OK,
+                        headers = jsonHeaders,
+                    )
+                }
+                else -> respond("""{"error":"unhandled ${req.url.encodedPath}"}""", HttpStatusCode.NotFound, jsonHeaders)
+            }
+        }
+        val apiClient = createMockApiClient(engine)
+        try {
+            val localStore = RoomSyncLocalStore(db, defaultClientId = "jvm-test")
+            val prefs = InMemoryPreferencesStore()
+            var nowUtc = baseNowUtc
+            val repo = SpendRepository(
+                db = db,
+                localStore = localStore,
+                apiClientProvider = { apiClient },
+                clockUtcMs = { nowUtc },
+            )
+            val vm = SpendViewModel(
+                scope = vmScope,
+                repository = repo,
+                preferencesStore = prefs,
+                clockUtcMs = { nowUtc },
+            )
+
+            // Seed local transaction
+            vm.logQuickExpense("Local Coffee", 500L, "Dining & Coffee")
+            awaitCondition(description = "first tx persisted") {
+                db.spendDao().countTransactions() == 1
+            }
+            val outboxBeforeLocalReset = db.syncOutboxDao().countPending()
+
+            // 1. Local-only reset: clears local Room transactions without calling labserver or adding outbox deletes
+            vm.resetRolloverAndLedger(syncToServer = false)
+            awaitCondition(description = "local-only reset clears transactions") {
+                db.spendDao().countTransactions() == 0 && vm.uiState.value.dailyGroups.isEmpty()
+            }
+            assertEquals(0, serverResetCalls)
+            assertEquals(outboxBeforeLocalReset, db.syncOutboxDao().countPending())
+
+            // 2. Seed another transaction & run synced reset -> calls POST /api/v1/spend/reset and clears local Room
+            nowUtc += 1_000L
+            vm.logQuickExpense("Synced Coffee", 600L, "Dining & Coffee")
+            awaitCondition(description = "second tx persisted") {
+                db.spendDao().countTransactions() == 1
+            }
+            vm.resetRolloverAndLedger(syncToServer = true)
+            awaitCondition(description = "synced reset calls server and clears local transactions") {
+                serverResetCalls == 1 && db.spendDao().countTransactions() == 0
+            }
         } finally {
             vmScope.cancel()
             apiClient.close()

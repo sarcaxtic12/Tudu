@@ -72,9 +72,12 @@ import com.hyder.tudu.feature.spend.MonthEndSettlementSheet
 import com.hyder.tudu.feature.spend.PendingInboxSheet
 import com.hyder.tudu.feature.spend.SpendComposerCard
 import com.hyder.tudu.feature.spend.SpendComposerDraft
+import com.hyder.tudu.feature.spend.SpendComposerExcludeFooterButton
 import com.hyder.tudu.feature.spend.SpendLedgerScreen
+import com.hyder.tudu.feature.spend.SpendPendingScreen
+import com.hyder.tudu.feature.spend.SpendSettingsScreen
 import com.hyder.tudu.feature.spend.SpendStatsScreen
-import com.hyder.tudu.feature.spend.SpendTabMode
+import com.hyder.tudu.feature.spend.SpendSubTab
 import com.hyder.tudu.feature.spend.SpendTopBar
 import com.hyder.tudu.feature.spend.TransactionArchiveSheet
 import com.hyder.tudu.feature.spend.TransactionDetailSheet
@@ -152,7 +155,7 @@ fun TuduApp(
     }
 
     fun openNewSpendComposer() {
-        spendDraft = SpendComposerDraft()
+        spendDraft = SpendComposerDraft(currencyCode = spendState.primaryCurrency.code)
         activeComposer = ActiveComposer.SPEND
     }
 
@@ -172,22 +175,30 @@ fun TuduApp(
 
             ActiveComposer.SPEND -> {
                 val minor = spendDraft.parsedMinor ?: return
-                val merchant = spendDraft.merchantInput.trim()
-                if (merchant.isEmpty() || minor <= 0L) return
+                if (minor <= 0L) return
+                val category = sharedDropdownState.spendCategory ?: "Other"
+                val merchant = spendDraft.merchantInput.trim().ifEmpty { category }
                 val selectedCardLast4 = settingsState.paymentInstruments
                     .firstOrNull { it.id == spendDraft.paymentInstrumentId }
                     ?.last4
+                val resolvedSource = when (spendDraft.accountLabel.trim().uppercase()) {
+                    "CIBC" -> "CIBC"
+                    "GOOGLE WALLET", "WALLET" -> "WALLET"
+                    "CASH" -> "CASH"
+                    else -> spendDraft.accountLabel.trim().ifEmpty { "MANUAL" }
+                }
                 haptics?.perform(HapticCue.CONFIRM)
                 spendViewModel.logQuickExpense(
                     merchantName = merchant,
                     amountMinor = minor,
-                    category = sharedDropdownState.spendCategory ?: "Other",
+                    category = category,
                     notes = spendDraft.notesInput.trim().takeIf { it.isNotEmpty() },
                     isExcludedLarge = spendDraft.excludeFromBudget,
                     currencyCode = spendDraft.currencyCode,
                     cardLast4 = selectedCardLast4,
+                    source = resolvedSource,
                 )
-                spendDraft = SpendComposerDraft()
+                spendDraft = SpendComposerDraft(currencyCode = spendState.primaryCurrency.code)
                 controller.resetComposerSelections()
                 activeComposer = ActiveComposer.NONE
             }
@@ -336,21 +347,20 @@ fun TuduApp(
 
                 TuduTab.SPEND -> {
                     when (spendState.tabMode) {
-                        SpendTabMode.LEDGER -> SpendLedgerScreen(
+                        SpendSubTab.LEDGER -> SpendLedgerScreen(
                             state = spendState,
                             haptics = haptics,
                             onSelectTabMode = { mode ->
                                 spendViewModel.setTabMode(mode)
-                                if (mode == SpendTabMode.STATS && activeComposer == ActiveComposer.SPEND) {
+                                if (mode != SpendSubTab.LEDGER && activeComposer == ActiveComposer.SPEND) {
                                     activeComposer = ActiveComposer.NONE
                                 }
                             },
                             onSelectHorizon = { spendViewModel.setHorizon(it) },
                             onShiftMonth = { spendViewModel.shiftMonth(it) },
-                            onOpenInbox = { spendViewModel.openInboxSheet() },
                             onOpenSettings = {
                                 haptics?.perform(HapticCue.CONFIRM)
-                                showSettingsSheet = true
+                                spendViewModel.openSpendSettings()
                             },
                             onOpenBudgetSheet = { spendViewModel.openBudgetSheet() },
                             onRaiseBudgetToRecommended = { spendViewModel.raiseBudgetToRecommended() },
@@ -370,7 +380,27 @@ fun TuduApp(
                             },
                         )
 
-                        SpendTabMode.STATS -> Column(modifier = Modifier.fillMaxSize()) {
+                        SpendSubTab.PENDING -> SpendPendingScreen(
+                            state = spendState,
+                            haptics = haptics,
+                            onSelectTabMode = { spendViewModel.setTabMode(it) },
+                            onShiftMonth = { spendViewModel.shiftMonth(it) },
+                            onOpenSettings = {
+                                haptics?.perform(HapticCue.CONFIRM)
+                                spendViewModel.openSpendSettings()
+                            },
+                            onApproveAll = { spendViewModel.approveAllPending() },
+                            onRefresh = { spendViewModel.refreshInbox() },
+                            onMergePair = { spendViewModel.mergeReviewPair(it) },
+                            onKeepBothPair = { spendViewModel.keepBothReviewPair(it) },
+                            onDismissPair = { spendViewModel.dismissReviewPair(it) },
+                            onApproveItem = { idBytes, category, isExcludedLarge, saveRule ->
+                                spendViewModel.approvePendingItem(idBytes, category, isExcludedLarge, saveRule)
+                            },
+                            onDismissItem = { idBytes -> spendViewModel.dismissPendingItem(idBytes) },
+                        )
+
+                        SpendSubTab.STATS -> Column(modifier = Modifier.fillMaxSize()) {
                             SpendTopBar(
                                 tabMode = spendState.tabMode,
                                 selectedMonthKey = spendState.selectedMonthKey,
@@ -378,10 +408,9 @@ fun TuduApp(
                                 haptics = haptics,
                                 onSelectTabMode = { spendViewModel.setTabMode(it) },
                                 onShiftMonth = { spendViewModel.shiftMonth(it) },
-                                onOpenInbox = { spendViewModel.openInboxSheet() },
                                 onOpenSettings = {
                                     haptics?.perform(HapticCue.CONFIRM)
-                                    showSettingsSheet = true
+                                    spendViewModel.openSpendSettings()
                                 },
                             )
                             SpendStatsScreen(
@@ -392,6 +421,9 @@ fun TuduApp(
                                 showLastMonthCurve = spendState.statsShowLastMonth,
                                 showAllCategories = spendState.statsShowAllCategories,
                                 isLoading = spendState.statsLoading,
+                                currency = spendState.primaryCurrency,
+                                showVirtualRoundUp = spendState.spendSettings.roundUpSpareChange,
+                                virtualRoundUpMinor = spendState.virtualRoundUpMinor,
                                 lastMonthCumulativeMinor = spendState.lastMonthCumulativeMinor,
                                 onToggleIncludeExcluded = { spendViewModel.setStatsIncludeExcluded(it) },
                                 onToggleShowLastMonth = { spendViewModel.toggleStatsLastMonth() },
@@ -543,7 +575,7 @@ fun TuduApp(
             // Floating Bottom Navigation Bar, Contextual +/X Pill, Active Timer Mini-Bar & Composer Card
             val canSubmitComposer = when (activeComposer) {
                 ActiveComposer.TASK -> false // TaskComposerCard renders Add/Save in its top-right header
-                ActiveComposer.SPEND -> spendDraft.canSubmit
+                ActiveComposer.SPEND -> false // SpendComposerCard renders Add in its top-right header
                 ActiveComposer.NONE -> false
             }
             val submitLabel = when (activeComposer) {
@@ -553,20 +585,30 @@ fun TuduApp(
             }
             val composerIsFullHeight = when (activeComposer) {
                 ActiveComposer.TASK -> tasksState.composerState.isFullHeight
-                ActiveComposer.SPEND -> sharedDropdownState.composerMode == ComposerMode.ADVANCED
+                ActiveComposer.SPEND -> false
                 ActiveComposer.NONE -> false
             }
-            val composerFooterAction: (@Composable () -> Unit)? = if (
-                activeComposer == ActiveComposer.TASK && !tasksState.composerState.isFullHeight
-            ) {
-                {
-                    TaskComposerDueDateFooterButton(
-                        expanded = tasksState.composerState.isDueDateReminderExpanded,
-                        onClick = { tasksViewModel.toggleDueDateReminderExpanded() },
-                    )
+            val composerFooterAction: (@Composable () -> Unit)? = when {
+                activeComposer == ActiveComposer.TASK && !tasksState.composerState.isFullHeight -> {
+                    {
+                        TaskComposerDueDateFooterButton(
+                            expanded = tasksState.composerState.isDueDateReminderExpanded,
+                            onClick = { tasksViewModel.toggleDueDateReminderExpanded() },
+                        )
+                    }
                 }
-            } else {
-                null
+                activeComposer == ActiveComposer.SPEND -> {
+                    {
+                        SpendComposerExcludeFooterButton(
+                            excluded = spendDraft.excludeFromBudget,
+                            onClick = {
+                                haptics?.perform(HapticCue.SEGMENT_TICK)
+                                spendDraft = spendDraft.copy(excludeFromBudget = !spendDraft.excludeFromBudget)
+                            },
+                        )
+                    }
+                }
+                else -> null
             }
 
             FloatingBottomNavBar(
@@ -635,11 +677,9 @@ fun TuduApp(
                         {
                             SpendComposerCard(
                                 draft = spendDraft,
-                                composerMode = sharedDropdownState.composerMode,
                                 selectedCategory = sharedDropdownState.spendCategory,
                                 paymentInstruments = settingsState.paymentInstruments,
                                 onSelectCategory = { controller.setSharedSpendCategory(it) },
-                                onToggleComposerMode = { controller.toggleComposerMode() },
                                 onDraftChange = { transform -> spendDraft = transform(spendDraft) },
                                 onSubmit = ::submitActiveComposer,
                             )
@@ -747,6 +787,53 @@ fun TuduApp(
                         spendViewModel.deleteTransaction(txIdBytes)
                     },
                     onClose = { spendViewModel.closeTransactionDetail() },
+                )
+            }
+
+            // Dedicated Full-Screen Spend Settings Route (14_spend_settings)
+            if (spendState.isSpendSettingsOpen) {
+                SpendSettingsScreen(
+                    config = spendState.spendSettings,
+                    currentMonthlyBudgetMinor = spendState.monthlyBudgetMinor,
+                    merchantRules = spendState.merchantRules,
+                    paymentInstruments = settingsState.paymentInstruments,
+                    ignoreKeywords = settingsState.ignoreKeywords,
+                    csvImportInProgress = settingsState.csvImportInProgress,
+                    csvImportStatus = settingsState.csvImportStatus,
+                    onSave = { updated ->
+                        haptics?.perform(HapticCue.CONFIRM)
+                        spendViewModel.saveSpendSettings(updated)
+                    },
+                    onOpenBudgetCustomization = { spendViewModel.openBudgetSheet() },
+                    onImportCibcCsv = { settingsViewModel.importCibcCsv() },
+                    onOpenRawNotificationLog = { settingsViewModel.openRawNotificationLog() },
+                    onAddMerchantRule = { merchant, category ->
+                        haptics?.perform(HapticCue.CONFIRM)
+                        spendViewModel.addOrUpdateMerchantRule(merchant, category)
+                    },
+                    onDeleteMerchantRule = { idBytes ->
+                        haptics?.perform(HapticCue.SEGMENT_TICK)
+                        spendViewModel.deleteMerchantRule(idBytes)
+                    },
+                    onAddPaymentInstrument = { label, last4, kind ->
+                        settingsViewModel.addPaymentInstrument(label, last4, kind)
+                    },
+                    onRemovePaymentInstrument = { settingsViewModel.removePaymentInstrument(it) },
+                    onAddIgnoreKeyword = { settingsViewModel.addIgnoreKeyword(it) },
+                    onRemoveIgnoreKeyword = { settingsViewModel.removeIgnoreKeyword(it) },
+                    onExportCsv = {
+                        haptics?.perform(HapticCue.CONFIRM)
+                        spendViewModel.exportLedgerCsv()
+                    },
+                    onExportJson = {
+                        haptics?.perform(HapticCue.CONFIRM)
+                        spendViewModel.exportLedgerJson()
+                    },
+                    onResetLedger = { syncToServer ->
+                        haptics?.perform(HapticCue.REJECT)
+                        spendViewModel.resetRolloverAndLedger(syncToServer)
+                    },
+                    onBack = { spendViewModel.closeSpendSettings() },
                 )
             }
 

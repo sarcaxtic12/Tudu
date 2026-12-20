@@ -355,6 +355,11 @@ data class UserSettingsDocument(
 interface WorkspaceSnapshotBridge {
     suspend fun saveSnapshotJson(suggestedFileName: String, snapshotJson: String): Result<String>? = null
     suspend fun pickSnapshotJson(): Result<String>? = null
+    suspend fun exportFile(
+        suggestedFileName: String,
+        mimeType: String,
+        content: String,
+    ): Result<String>? = saveSnapshotJson(suggestedFileName, content)
 }
 
 object NoOpWorkspaceSnapshotBridge : WorkspaceSnapshotBridge
@@ -371,6 +376,19 @@ interface SpendAlertsBridge {
         spentFormatted: String,
         allowanceFormatted: String,
     ) = Unit
+
+    fun notifyAllowanceThresholdIfNeeded(
+        logicalDate: String,
+        thresholdPct: Int,
+        percentUsed: Int,
+        spentFormatted: String,
+        allowanceFormatted: String,
+    ): Boolean {
+        notifyAllowanceThreshold(percentUsed, spentFormatted, allowanceFormatted)
+        return true
+    }
+
+    fun scheduleWeeklySpendDigest(enabled: Boolean) = Unit
 
     fun notifyWeeklySpendDigest(
         title: String,

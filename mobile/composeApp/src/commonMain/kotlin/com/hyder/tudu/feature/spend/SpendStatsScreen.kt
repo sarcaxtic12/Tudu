@@ -43,6 +43,7 @@ import com.hyder.tudu.core.designsystem.TuduMatteCard
 import com.hyder.tudu.core.designsystem.pillPressFeedback
 import com.hyder.tudu.core.designsystem.tabular
 import com.hyder.tudu.shared.CategoryBreakdownItem
+import com.hyder.tudu.shared.CurrencyCode
 import com.hyder.tudu.shared.MerchantLeaderboardItem
 import com.hyder.tudu.shared.SpendStatsResult
 import kotlin.math.abs
@@ -60,6 +61,9 @@ fun SpendStatsScreen(
     showLastMonthCurve: Boolean,
     showAllCategories: Boolean,
     isLoading: Boolean,
+    currency: CurrencyCode = CurrencyCode.CAD,
+    showVirtualRoundUp: Boolean = false,
+    virtualRoundUpMinor: Long = 0L,
     lastMonthCumulativeMinor: List<Long> = emptyList(),
     onToggleIncludeExcluded: (Boolean) -> Unit,
     onToggleShowLastMonth: () -> Unit,
@@ -81,6 +85,7 @@ fun SpendStatsScreen(
                 SpendStatsEmptyOrLoadingCard(
                     isLoading = isLoading,
                     monthKey = monthKey,
+                    currency = currency,
                 )
             }
             return@LazyColumn
@@ -91,6 +96,9 @@ fun SpendStatsScreen(
             RolloverHeroCard(
                 stats = stats,
                 bankedSavingsYtdMinor = bankedSavingsYtdMinor,
+                currency = currency,
+                showVirtualRoundUp = showVirtualRoundUp,
+                virtualRoundUpMinor = virtualRoundUpMinor.takeIf { it > 0L } ?: stats.virtualRoundUpMinor,
                 onSettleMonthClick = onSettleMonthClick,
             )
         }
@@ -101,6 +109,7 @@ fun SpendStatsScreen(
                 stats = stats,
                 showLastMonthCurve = showLastMonthCurve,
                 lastMonthCumulativeMinor = lastMonthCumulativeMinor,
+                currency = currency,
                 onToggleShowLastMonth = onToggleShowLastMonth,
             )
         }
@@ -111,6 +120,7 @@ fun SpendStatsScreen(
                 categories = stats.categoryBreakdown,
                 palette = categoryPalette,
                 showAllCategories = showAllCategories,
+                currency = currency,
                 onToggleShowAllCategories = onToggleShowAllCategories,
                 onCategoryClick = onCategoryClick,
             )
@@ -120,6 +130,7 @@ fun SpendStatsScreen(
         item(key = "stats_card_top_merchants") {
             TopMerchantsCard(
                 merchants = stats.topMerchants,
+                currency = currency,
                 onMerchantClick = onMerchantClick,
             )
         }
@@ -130,6 +141,7 @@ fun SpendStatsScreen(
                 stats = stats,
                 monthKey = monthKey,
                 includeExcluded = includeExcluded,
+                currency = currency,
                 onToggleIncludeExcluded = onToggleIncludeExcluded,
             )
         }
@@ -140,6 +152,7 @@ fun SpendStatsScreen(
 private fun SpendStatsEmptyOrLoadingCard(
     isLoading: Boolean,
     monthKey: String,
+    currency: CurrencyCode,
 ) {
     val colors = AppTheme.colors
     TuduMatteCard(
@@ -157,7 +170,7 @@ private fun SpendStatsEmptyOrLoadingCard(
             text = if (isLoading) {
                 "Computing daily rollover pace, category shares, and 6-month history."
             } else {
-                "Log a CAD expense or approve captured notifications in the Pending Inbox to populate stats."
+                "Log a ${currency.code} expense or approve captured notifications in Pending to populate stats."
             },
             style = AppTheme.typography.bodySm.copy(color = colors.textSecondary),
         )
@@ -168,12 +181,15 @@ private fun SpendStatsEmptyOrLoadingCard(
 private fun RolloverHeroCard(
     stats: SpendStatsResult,
     bankedSavingsYtdMinor: Long,
+    currency: CurrencyCode,
+    showVirtualRoundUp: Boolean,
+    virtualRoundUpMinor: Long,
     onSettleMonthClick: (() -> Unit)?,
 ) {
     val colors = AppTheme.colors
     val hero = stats.hero
     val isOverrun = hero.isOverrun
-    val statusColor = if (isOverrun) colors.financeOver else colors.financeSafe
+    val statusColor = if (isOverrun) colors.alertAccent else colors.sagePositive
     val trendGlyph = if (isOverrun) TuduIconGlyph.TREND_UP else TuduIconGlyph.TREND_DOWN
 
     val expectedPaceMinor = remember(stats.dailyPace, hero.currentBudgetMinor) {
@@ -188,10 +204,10 @@ private fun RolloverHeroCard(
     }
 
     val varianceHeadline = if (isOverrun) {
-        "${formatCadGrouped(abs(hero.overrunMinor))} Over Budget"
+        "${formatCadGrouped(abs(hero.overrunMinor), currency = currency)} Over Budget"
     } else {
         val underMinor = hero.remainingPoolMinor.coerceAtLeast(0L)
-        "${formatCadGrouped(underMinor, showPlus = true)} Under Budget"
+        "${formatCadGrouped(underMinor, showPlus = true, currency = currency)} Under Budget"
     }
 
     TuduMatteCard(
@@ -209,7 +225,7 @@ private fun RolloverHeroCard(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 BasicText(
-                    text = "Monthly Pace",
+                    text = "Rollover & Banked YTD",
                     style = AppTheme.typography.labelSm.copy(color = colors.textSecondary),
                     modifier = Modifier.semantics { heading() },
                 )
@@ -246,20 +262,20 @@ private fun RolloverHeroCard(
             Row(
                 modifier = Modifier
                     .clip(AppTheme.shapes.pill)
-                    .background(colors.financeBanked.copy(alpha = 0.14f), AppTheme.shapes.pill)
-                    .border(1.dp, colors.financeBanked.copy(alpha = 0.30f), AppTheme.shapes.pill)
+                    .background(colors.sageContainer, AppTheme.shapes.pill)
+                    .border(1.dp, colors.sagePositive.copy(alpha = 0.30f), AppTheme.shapes.pill)
                     .padding(horizontal = 10.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
                 TuduIcon(
                     glyph = TuduIconGlyph.SAVINGS,
-                    tint = colors.financeBanked,
+                    tint = colors.sagePositive,
                     size = 12.dp,
                 )
                 BasicText(
-                    text = "Banked YTD: ${formatCadGrouped(bankedSavingsYtdMinor)}",
-                    style = AppTheme.typography.labelSm.tabular().copy(color = colors.financeBanked),
+                    text = "+${formatCadGrouped(bankedSavingsYtdMinor, currency = currency)} YTD",
+                    style = AppTheme.typography.labelSm.tabular().copy(color = colors.sagePositive),
                     maxLines = 1,
                     softWrap = false,
                 )
@@ -283,13 +299,31 @@ private fun RolloverHeroCard(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             BasicText(
-                text = "${formatCadGrouped(hero.displayedSpendMinor)} spent",
+                text = "${formatCadGrouped(hero.displayedSpendMinor, currency = currency)} spent",
                 style = AppTheme.typography.labelSm.tabular().copy(color = colors.textSecondary),
             )
             BasicText(
-                text = "Target: ${formatCadGrouped(hero.currentBudgetMinor)}",
+                text = "Target: ${formatCadGrouped(hero.currentBudgetMinor, currency = currency)}",
                 style = AppTheme.typography.labelSm.tabular().copy(color = colors.textSecondary),
             )
+        }
+
+        if (showVirtualRoundUp && virtualRoundUpMinor > 0L) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                modifier = Modifier
+                    .clip(AppTheme.shapes.pill)
+                    .background(colors.sageContainer, AppTheme.shapes.pill)
+                    .border(1.dp, colors.sagePositive.copy(alpha = 0.28f), AppTheme.shapes.pill)
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                BasicText(
+                    text = "Round-up spare change: +${formatCadGrouped(virtualRoundUpMinor, currency = currency)}",
+                    style = AppTheme.typography.labelSm.tabular().copy(color = colors.sagePositive),
+                )
+            }
         }
 
         if (hero.excludedSpendMinor > 0L || hero.budgetLocked || onSettleMonthClick != null) {
@@ -312,7 +346,7 @@ private fun RolloverHeroCard(
                     }
                     if (hero.excludedSpendMinor > 0L) {
                         BasicText(
-                            text = "Excluded: ${formatCadGrouped(hero.excludedSpendMinor)}",
+                            text = "Excluded: ${formatCadGrouped(hero.excludedSpendMinor, currency = currency)}",
                             style = AppTheme.typography.labelSm.tabular().copy(color = colors.textMuted),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -337,6 +371,7 @@ private fun DailySpendPaceCard(
     stats: SpendStatsResult,
     showLastMonthCurve: Boolean,
     lastMonthCumulativeMinor: List<Long>,
+    currency: CurrencyCode,
     onToggleShowLastMonth: () -> Unit,
 ) {
     val colors = AppTheme.colors
@@ -351,7 +386,7 @@ private fun DailySpendPaceCard(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             BasicText(
-                text = "Daily Spend Pace",
+                text = "Cumulative Spend Pace",
                 style = AppTheme.typography.titleMd.copy(color = colors.textPrimary),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -363,7 +398,7 @@ private fun DailySpendPaceCard(
             TuduChip(
                 text = "Last Mo",
                 style = if (showLastMonthCurve) TuduChipStyle.GLASS_PILL else TuduChipStyle.NEUTRAL,
-                dotColor = if (showLastMonthCurve) colors.accentPrimary else colors.textMuted,
+                dotColor = if (showLastMonthCurve) colors.slateFocus else colors.textMuted,
                 onClick = onToggleShowLastMonth,
             )
         }
@@ -375,6 +410,7 @@ private fun DailySpendPaceCard(
             budgetCapMinor = stats.hero.currentBudgetMinor,
             showLastMonthCurve = showLastMonthCurve,
             lastMonthCumulativeMinor = lastMonthCumulativeMinor,
+            currency = currency,
         )
     }
 }
@@ -384,6 +420,7 @@ private fun CategoryBreakdownCard(
     categories: List<CategoryBreakdownItem>,
     palette: List<Color>,
     showAllCategories: Boolean,
+    currency: CurrencyCode,
     onToggleShowAllCategories: () -> Unit,
     onCategoryClick: (String) -> Unit,
 ) {
@@ -414,7 +451,7 @@ private fun CategoryBreakdownCard(
             )
             Spacer(modifier = Modifier.width(8.dp))
             BasicText(
-                text = if (totalMinor > 0L) "${formatCadGrouped(totalMinor)} CAD" else "CAD",
+                text = if (totalMinor > 0L) formatCadGrouped(totalMinor, includeCurrencyCode = true, currency = currency) else currency.code,
                 style = AppTheme.typography.labelSm.tabular().copy(color = colors.textSecondary),
                 maxLines = 1,
                 softWrap = false,
@@ -444,6 +481,7 @@ private fun CategoryBreakdownCard(
                 CategoryBreakdownRow(
                     item = item,
                     swatchColor = swatchColor,
+                    currency = currency,
                     onClick = { onCategoryClick(item.category) },
                 )
             }
@@ -465,12 +503,13 @@ private fun CategoryBreakdownCard(
 private fun CategoryBreakdownRow(
     item: CategoryBreakdownItem,
     swatchColor: Color,
+    currency: CurrencyCode,
     onClick: () -> Unit,
 ) {
     val colors = AppTheme.colors
     val interactionSource = remember(item.category) { MutableInteractionSource() }
     val displayName = formatCategoryLabel(item.category)
-    val amountText = formatCadGrouped(item.totalMinor)
+    val amountText = formatCadGrouped(item.totalMinor, currency = currency)
     val percentText = formatBasisPointsPercent(item.basisPoints)
 
     Column(
@@ -544,6 +583,7 @@ private fun CategoryBreakdownRow(
 @Composable
 private fun TopMerchantsCard(
     merchants: List<MerchantLeaderboardItem>,
+    currency: CurrencyCode,
     onMerchantClick: (String) -> Unit,
 ) {
     val colors = AppTheme.colors
@@ -596,7 +636,8 @@ private fun TopMerchantsCard(
                     merchant = merchant,
                     fraction = (merchant.totalMinor.coerceAtLeast(0L).toFloat() / maxTotalMinor.toFloat())
                         .coerceIn(0f, 1f),
-                    barColor = colors.accentPrimary.copy(alpha = barAlpha),
+                    barColor = colors.slateFocus.copy(alpha = barAlpha),
+                    currency = currency,
                     onClick = { onMerchantClick(merchant.merchant) },
                 )
             }
@@ -609,12 +650,13 @@ private fun MerchantLeaderboardRow(
     merchant: MerchantLeaderboardItem,
     fraction: Float,
     barColor: Color,
+    currency: CurrencyCode,
     onClick: () -> Unit,
 ) {
     val colors = AppTheme.colors
     val interactionSource = remember(merchant.merchant) { MutableInteractionSource() }
     val visitsLabel = "${merchant.visitCount}x"
-    val totalLabel = formatCadGrouped(merchant.totalMinor)
+    val totalLabel = formatCadGrouped(merchant.totalMinor, currency = currency)
 
     Column(
         modifier = Modifier
@@ -686,6 +728,7 @@ private fun SixMonthComparisonCard(
     stats: SpendStatsResult,
     monthKey: String,
     includeExcluded: Boolean,
+    currency: CurrencyCode,
     onToggleIncludeExcluded: (Boolean) -> Unit,
 ) {
     val colors = AppTheme.colors
@@ -712,7 +755,7 @@ private fun SixMonthComparisonCard(
             TuduChip(
                 text = if (includeExcluded) "Hide Excluded" else "Show Excluded",
                 style = if (includeExcluded) TuduChipStyle.GLASS_PILL else TuduChipStyle.NEUTRAL,
-                dotColor = if (includeExcluded) colors.financeOver else colors.textMuted,
+                dotColor = if (includeExcluded) colors.alertAccent else colors.textMuted,
                 onClick = { onToggleIncludeExcluded(!includeExcluded) },
             )
         }
@@ -723,6 +766,7 @@ private fun SixMonthComparisonCard(
             columns = stats.sixMonthComparison,
             includeExcluded = includeExcluded,
             currentMonthKey = monthKey,
+            currency = currency,
         )
 
         Spacer(modifier = Modifier.height(10.dp))
@@ -732,8 +776,8 @@ private fun SixMonthComparisonCard(
             horizontalArrangement = Arrangement.spacedBy(14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            SolidLegendItem(label = "Under Cap", swatchColor = colors.financeSafe)
-            SolidLegendItem(label = "Over Cap", swatchColor = colors.financeOver)
+            SolidLegendItem(label = "Under Cap", swatchColor = colors.sagePositive)
+            SolidLegendItem(label = "Over Cap", swatchColor = colors.alertAccent)
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
