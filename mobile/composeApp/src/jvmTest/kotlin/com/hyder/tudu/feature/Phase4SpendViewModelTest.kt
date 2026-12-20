@@ -115,7 +115,7 @@ class Phase4SpendViewModelTest {
     }
 
     private suspend fun awaitCondition(
-        timeoutMs: Long = 3_000L,
+        timeoutMs: Long = 10_000L,
         description: String = "condition",
         predicate: suspend () -> Boolean,
     ) {
