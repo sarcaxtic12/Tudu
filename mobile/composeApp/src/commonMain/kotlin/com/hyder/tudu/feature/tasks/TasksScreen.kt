@@ -40,13 +40,18 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.hyder.tudu.core.designsystem.AppTheme
+import com.hyder.tudu.core.designsystem.PillAnimationPreset
 import com.hyder.tudu.core.designsystem.TuduButton
 import com.hyder.tudu.core.designsystem.TuduButtonStyle
 import com.hyder.tudu.core.designsystem.TuduChip
 import com.hyder.tudu.core.designsystem.TuduChipStyle
+import com.hyder.tudu.core.designsystem.TuduDropdown
 import com.hyder.tudu.core.designsystem.TuduIcon
 import com.hyder.tudu.core.designsystem.TuduIconGlyph
 import com.hyder.tudu.core.designsystem.TuduMatteCard
+import com.hyder.tudu.core.designsystem.TuduPill
+import com.hyder.tudu.core.designsystem.TuduPillSize
+import com.hyder.tudu.core.designsystem.TuduPillVariant
 import com.hyder.tudu.core.designsystem.TuduTopUtilityBar
 import com.hyder.tudu.core.designsystem.pillPressFeedback
 import com.hyder.tudu.core.designsystem.tabular
@@ -112,14 +117,15 @@ fun TasksScreen(
             },
             trailingActions = {
                 val filterActive = state.filter.activeFilterCount > 0
-                TuduChip(
-                    text = if (filterActive) "Filter (${state.filter.activeFilterCount})" else "Filter",
-                    style = TuduChipStyle.GLASS_PILL,
+                TuduPill(
+                    onClick = onToggleFilterDrawer,
+                    size = TuduPillSize.MD,
+                    variant = TuduPillVariant.GLASS,
                     leadingGlyph = TuduIconGlyph.FILTER,
-                    onClick = {
-                        haptics?.perform(HapticCue.SEGMENT_TICK)
-                        onToggleFilterDrawer()
-                    },
+                    badgeDot = filterActive,
+                    selected = state.showFilterDrawer || filterActive,
+                    animationPreset = PillAnimationPreset.POP,
+                    contentDescription = "Filter tasks",
                 )
             },
         )
@@ -195,10 +201,11 @@ fun TasksScreen(
                 if (hiddenPinnedCount > 0 || (state.showAllPinned && state.pinnedTasks.size > 3)) {
                     item(key = "pinned_expander") {
                         Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                            TuduChip(
-                                text = if (state.showAllPinned) "Show fewer pinned" else "+$hiddenPinnedCount more pinned",
-                                style = TuduChipStyle.NEUTRAL,
+                            TuduPill(
                                 onClick = onToggleShowAllPinned,
+                                size = TuduPillSize.SM,
+                                variant = TuduPillVariant.TONAL,
+                                label = if (state.showAllPinned) "Show fewer pinned" else "+$hiddenPinnedCount more pinned",
                             )
                         }
                     }
@@ -289,33 +296,13 @@ fun TasksScreen(
                     modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    val interactionSource = remember { MutableInteractionSource() }
-                    Row(
-                        modifier = Modifier
-                            .defaultMinSize(minHeight = AppTheme.spacing.minTouchTarget)
-                            .clip(AppTheme.shapes.pill)
-                            .background(colors.bgSurfaceLow, AppTheme.shapes.pill)
-                            .border(1.dp, colors.borderHairline, AppTheme.shapes.pill)
-                            .pillPressFeedback(interactionSource)
-                            .clickable(
-                                interactionSource = interactionSource,
-                                indication = null,
-                                role = Role.Button,
-                                onClick = {
-                                    haptics?.perform(HapticCue.SEGMENT_TICK)
-                                    onOpenArchive()
-                                },
-                            )
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        TuduIcon(glyph = TuduIconGlyph.ARCHIVE, tint = colors.textMuted, size = 14.dp)
-                        BasicText(
-                            text = state.archiveSummary.formatText(),
-                            style = AppTheme.typography.labelSm.tabular().copy(color = colors.textSecondary),
-                        )
-                    }
+                    TuduPill(
+                        onClick = onOpenArchive,
+                        size = TuduPillSize.MD,
+                        variant = TuduPillVariant.TONAL,
+                        leadingGlyph = TuduIconGlyph.ARCHIVE,
+                        label = state.archiveSummary.formatText(),
+                    )
                 }
             }
         }
@@ -344,6 +331,24 @@ private fun SectionHeaderRow(
     }
 }
 
+private enum class TaskStatusFilterOption(
+    val label: String,
+    val overdueOnly: Boolean,
+    val showCompletedToday: Boolean,
+) {
+    ALL("All", overdueOnly = false, showCompletedToday = true),
+    OVERDUE_ONLY("Overdue only", overdueOnly = true, showCompletedToday = true),
+    OPEN_ONLY("Hide done", overdueOnly = false, showCompletedToday = false),
+    OVERDUE_OPEN("Overdue & open", overdueOnly = true, showCompletedToday = false),
+}
+
+private fun taskPriorityLabel(priority: TaskPriority): String = when (priority) {
+    TaskPriority.LOW -> "Low"
+    TaskPriority.NORMAL -> "Normal"
+    TaskPriority.MEDIUM -> "Medium"
+    TaskPriority.HIGH -> "High"
+}
+
 @Composable
 private fun TaskFilterDrawer(
     filter: TaskFilterState,
@@ -355,49 +360,92 @@ private fun TaskFilterDrawer(
     onClear: () -> Unit,
 ) {
     val colors = AppTheme.colors
+    val currentStatus = TaskStatusFilterOption.entries.firstOrNull {
+        it.overdueOnly == filter.overdueOnly && it.showCompletedToday == filter.showCompletedToday
+    } ?: TaskStatusFilterOption.ALL
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(colors.bgSurfaceLow.copy(alpha = 0.85f))
+            .background(colors.bgSurfaceLow.copy(alpha = 0.90f))
             .border(1.dp, colors.borderHairline)
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            TuduChip(
-                text = "High",
-                style = if (filter.priority == TaskPriority.HIGH) TuduChipStyle.PRIORITY_PIN else TuduChipStyle.NEUTRAL,
-                leadingGlyph = TuduIconGlyph.PIN,
-                onClick = { onSelectPriority(TaskPriority.HIGH) },
+            TuduDropdown(
+                selected = filter.priority,
+                options = TaskPriority.entries,
+                optionLabel = ::taskPriorityLabel,
+                onSelect = { chosen ->
+                    if (chosen != filter.priority) {
+                        onSelectPriority(chosen)
+                    }
+                },
+                prefixLabel = "Priority",
+                noneLabel = "All",
+                allowNone = true,
+                size = TuduPillSize.SM,
+                fillWidth = true,
+                modifier = Modifier.weight(1f),
             )
-            TuduChip(
-                text = "Overdue",
-                style = if (filter.overdueOnly) TuduChipStyle.OVERDUE else TuduChipStyle.NEUTRAL,
-                onClick = onToggleOverdue,
+            TuduDropdown(
+                selected = currentStatus,
+                options = TaskStatusFilterOption.entries,
+                optionLabel = { it.label },
+                onSelect = { chosen ->
+                    if (chosen != null) {
+                        if (chosen.overdueOnly != filter.overdueOnly) onToggleOverdue()
+                        if (chosen.showCompletedToday != filter.showCompletedToday) onToggleShowCompleted()
+                    }
+                },
+                prefixLabel = "Status",
+                size = TuduPillSize.SM,
+                fillWidth = true,
+                modifier = Modifier.weight(1f),
             )
-            TuduChip(
-                text = if (filter.showCompletedToday) "Done: Shown" else "Done: Hidden",
-                style = if (!filter.showCompletedToday) TuduChipStyle.GLASS_PILL else TuduChipStyle.NEUTRAL,
-                onClick = onToggleShowCompleted,
-            )
-            availableTags.forEach { tag ->
-                TuduChip(
-                    text = tag,
-                    style = if (filter.tag == tag) TuduChipStyle.GLASS_PILL else TuduChipStyle.NEUTRAL,
-                    onClick = { onSelectTag(tag) },
-                )
-            }
-            if (filter.activeFilterCount > 0) {
-                TuduChip(
-                    text = "Clear",
-                    style = TuduChipStyle.NEUTRAL,
-                    leadingGlyph = TuduIconGlyph.CLOSE,
-                    onClick = onClear,
-                )
+        }
+
+        if (availableTags.isNotEmpty() || filter.activeFilterCount > 0) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (availableTags.isNotEmpty()) {
+                    TuduDropdown(
+                        selected = filter.tag,
+                        options = availableTags,
+                        optionLabel = { it },
+                        onSelect = { chosen ->
+                            if (chosen != filter.tag) {
+                                onSelectTag(chosen)
+                            }
+                        },
+                        prefixLabel = "Tag",
+                        noneLabel = "All",
+                        allowNone = true,
+                        size = TuduPillSize.SM,
+                        fillWidth = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                } else {
+                    Spacer(modifier = Modifier.weight(1f))
+                }
+
+                if (filter.activeFilterCount > 0) {
+                    TuduPill(
+                        onClick = onClear,
+                        size = TuduPillSize.SM,
+                        variant = TuduPillVariant.OUTLINED,
+                        leadingGlyph = TuduIconGlyph.CLOSE,
+                        label = "Clear filters",
+                    )
+                }
             }
         }
     }
@@ -544,12 +592,12 @@ private fun PinnedPriorityTaskCard(
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    TuduChip(text = "Queue Focus", style = TuduChipStyle.NEUTRAL, onClick = onQueueFocus)
-                    TuduChip(text = "Edit", style = TuduChipStyle.NEUTRAL, leadingGlyph = TuduIconGlyph.EDIT, onClick = onEdit)
-                    TuduChip(text = "Unpin", style = TuduChipStyle.NEUTRAL, onClick = onUnpin)
-                    if (canMoveUp) TuduChip(text = "Move Up", style = TuduChipStyle.NEUTRAL, onClick = onMoveUp)
-                    if (canMoveDown) TuduChip(text = "Move Down", style = TuduChipStyle.NEUTRAL, onClick = onMoveDown)
-                    TuduChip(text = "Delete", style = TuduChipStyle.NEUTRAL, leadingGlyph = TuduIconGlyph.TRASH, onClick = onDelete)
+                    TuduPill(onClick = onQueueFocus, size = TuduPillSize.SM, variant = TuduPillVariant.TONAL, label = "Queue Focus")
+                    TuduPill(onClick = onEdit, size = TuduPillSize.SM, variant = TuduPillVariant.TONAL, leadingGlyph = TuduIconGlyph.EDIT, label = "Edit")
+                    TuduPill(onClick = onUnpin, size = TuduPillSize.SM, variant = TuduPillVariant.TONAL, label = "Unpin")
+                    if (canMoveUp) TuduPill(onClick = onMoveUp, size = TuduPillSize.SM, variant = TuduPillVariant.TONAL, label = "Move Up")
+                    if (canMoveDown) TuduPill(onClick = onMoveDown, size = TuduPillSize.SM, variant = TuduPillVariant.TONAL, label = "Move Down")
+                    TuduPill(onClick = onDelete, size = TuduPillSize.SM, variant = TuduPillVariant.DANGER, leadingGlyph = TuduIconGlyph.TRASH, label = "Delete")
                 }
             }
         }
@@ -705,55 +753,58 @@ private fun GroupedTaskMatteCard(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             if (task.isOpen) {
-                                TuduChip(
-                                    text = "Start Focus",
-                                    style = TuduChipStyle.GLASS_PILL,
+                                TuduPill(
+                                    onClick = { onStartFocusNow(task) },
+                                    size = TuduPillSize.SM,
+                                    variant = TuduPillVariant.GLASS,
                                     leadingGlyph = TuduIconGlyph.PLAY,
-                                    onClick = {
-                                        haptics?.perform(HapticCue.CONFIRM)
-                                        onStartFocusNow(task)
-                                    },
+                                    label = "Start Focus",
+                                    animationPreset = PillAnimationPreset.POP,
                                 )
-                                TuduChip(
-                                    text = "Queue",
-                                    style = TuduChipStyle.NEUTRAL,
-                                    onClick = {
-                                        haptics?.perform(HapticCue.SEGMENT_TICK)
-                                        onQueueInFocus(task)
-                                    },
+                                TuduPill(
+                                    onClick = { onQueueInFocus(task) },
+                                    size = TuduPillSize.SM,
+                                    variant = TuduPillVariant.TONAL,
+                                    label = "Queue",
                                 )
-                                TuduChip(
-                                    text = "Pin High",
-                                    style = TuduChipStyle.PRIORITY_PIN,
-                                    leadingGlyph = TuduIconGlyph.PIN,
+                                TuduPill(
                                     onClick = { onTogglePin(task.id) },
+                                    size = TuduPillSize.SM,
+                                    variant = TuduPillVariant.TONAL,
+                                    leadingGlyph = TuduIconGlyph.PIN,
+                                    label = "Pin High",
+                                    contentColor = colors.priorityPin,
                                 )
                             }
-                            TuduChip(
-                                text = "Edit",
-                                style = TuduChipStyle.NEUTRAL,
-                                leadingGlyph = TuduIconGlyph.EDIT,
+                            TuduPill(
                                 onClick = { onEditTask(task) },
+                                size = TuduPillSize.SM,
+                                variant = TuduPillVariant.TONAL,
+                                leadingGlyph = TuduIconGlyph.EDIT,
+                                label = "Edit",
                             )
                             if (index > 0 && task.isOpen) {
-                                TuduChip(
-                                    text = "Up",
-                                    style = TuduChipStyle.NEUTRAL,
+                                TuduPill(
                                     onClick = { onMoveTask(sectionIds, task.id, -1) },
+                                    size = TuduPillSize.SM,
+                                    variant = TuduPillVariant.TONAL,
+                                    label = "Up",
                                 )
                             }
                             if (index < tasks.lastIndex && task.isOpen) {
-                                TuduChip(
-                                    text = "Down",
-                                    style = TuduChipStyle.NEUTRAL,
+                                TuduPill(
                                     onClick = { onMoveTask(sectionIds, task.id, 1) },
+                                    size = TuduPillSize.SM,
+                                    variant = TuduPillVariant.TONAL,
+                                    label = "Down",
                                 )
                             }
-                            TuduChip(
-                                text = "Delete",
-                                style = TuduChipStyle.NEUTRAL,
-                                leadingGlyph = TuduIconGlyph.TRASH,
+                            TuduPill(
                                 onClick = { onDeleteTask(task.id) },
+                                size = TuduPillSize.SM,
+                                variant = TuduPillVariant.DANGER,
+                                leadingGlyph = TuduIconGlyph.TRASH,
+                                label = "Delete",
                             )
                         }
                     }

@@ -37,14 +37,17 @@ import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
 import com.hyder.tudu.core.designsystem.AppTheme
+import com.hyder.tudu.core.designsystem.PillAnimationPreset
 import com.hyder.tudu.core.designsystem.TuduButton
 import com.hyder.tudu.core.designsystem.TuduButtonStyle
-import com.hyder.tudu.core.designsystem.TuduChip
-import com.hyder.tudu.core.designsystem.TuduChipStyle
-import com.hyder.tudu.core.designsystem.TuduDropdownPill
+import com.hyder.tudu.core.designsystem.TuduDropdown
 import com.hyder.tudu.core.designsystem.TuduIcon
 import com.hyder.tudu.core.designsystem.TuduIconGlyph
 import com.hyder.tudu.core.designsystem.TuduMatteCard
+import com.hyder.tudu.core.designsystem.TuduPill
+import com.hyder.tudu.core.designsystem.TuduPillSize
+import com.hyder.tudu.core.designsystem.TuduPillVariant
+import com.hyder.tudu.core.designsystem.TuduSwitch
 import com.hyder.tudu.core.designsystem.liquidGlassSurface
 import com.hyder.tudu.core.designsystem.tabular
 import com.hyder.tudu.data.CORE_SPEND_CATEGORIES
@@ -137,10 +140,12 @@ fun PendingInboxSheet(
                         style = AppTheme.typography.labelMd.copy(color = colors.textMuted),
                     )
                 }
-                TuduButton(
-                    text = "Close",
-                    style = TuduButtonStyle.GHOST,
+                TuduPill(
                     onClick = onClose,
+                    size = TuduPillSize.MD,
+                    variant = TuduPillVariant.GLASS,
+                    label = "Done",
+                    animationPreset = PillAnimationPreset.POP,
                 )
             }
 
@@ -262,10 +267,13 @@ private fun ReviewPairDiffCard(
                 )
             }
             if (hasHoldWarning) {
-                TuduChip(
-                    text = "Hold Warning",
-                    style = TuduChipStyle.PRIORITY_PIN,
+                TuduPill(
+                    onClick = null,
+                    size = TuduPillSize.SM,
+                    variant = TuduPillVariant.TONAL,
                     leadingGlyph = TuduIconGlyph.WARNING,
+                    label = "Hold Warning",
+                    contentColor = colors.priorityPin,
                 )
             }
         }
@@ -408,26 +416,34 @@ private fun PendingCaptureCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    TuduChip(
-                        text = item.sourceLabel,
-                        style = TuduChipStyle.NEUTRAL,
+                    TuduPill(
+                        onClick = null,
+                        size = TuduPillSize.SM,
+                        variant = TuduPillVariant.TONAL,
+                        label = item.sourceLabel,
                     )
                     BasicText(
                         text = Temporal.formatShortDate(item.logicalDate),
                         style = AppTheme.typography.labelSm.tabular().copy(color = colors.textMuted),
                     )
                     if (item.largePurchaseFlagged || item.isExcludedLarge) {
-                        TuduChip(
-                            text = "Large Purchase",
-                            style = TuduChipStyle.PRIORITY_PIN,
+                        TuduPill(
+                            onClick = null,
+                            size = TuduPillSize.SM,
+                            variant = TuduPillVariant.TONAL,
                             leadingGlyph = TuduIconGlyph.EXCLUDE,
+                            label = "Large Purchase",
+                            contentColor = colors.priorityPin,
                         )
                     }
                     if (item.holdWarning) {
-                        TuduChip(
-                            text = "Hold",
-                            style = TuduChipStyle.PRIORITY_PIN,
+                        TuduPill(
+                            onClick = null,
+                            size = TuduPillSize.SM,
+                            variant = TuduPillVariant.TONAL,
                             leadingGlyph = TuduIconGlyph.WARNING,
+                            label = "Hold",
+                            contentColor = colors.priorityPin,
                         )
                     }
                 }
@@ -442,28 +458,37 @@ private fun PendingCaptureCard(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        // Inline category selector + Remember rule chip
+        // Inline category selector + Remember merchant rule switch
+        TuduDropdown(
+            selected = selectedCategory,
+            options = CORE_SPEND_CATEGORIES,
+            optionLabel = { it },
+            onSelect = { chosen ->
+                if (chosen != null && chosen != selectedCategory) {
+                    selectedCategory = chosen
+                    saveRule = true
+                }
+            },
+            prefixLabel = "Category",
+            size = TuduPillSize.SM,
+            fillWidth = true,
+        )
+
+        Spacer(modifier = Modifier.height(6.dp))
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            TuduDropdownPill(
-                label = selectedCategory,
-                options = CORE_SPEND_CATEGORIES,
-                optionLabel = { it },
-                onSelect = { chosen ->
-                    if (chosen != selectedCategory) {
-                        selectedCategory = chosen
-                        saveRule = true
-                    }
-                },
+            BasicText(
+                text = "Save category rule for merchant",
+                style = AppTheme.typography.bodySm.copy(color = colors.textSecondary),
+                modifier = Modifier.weight(1f),
             )
-
-            TuduChip(
-                text = if (saveRule) "Save rule ✓" else "Save rule",
-                style = if (saveRule) TuduChipStyle.GLASS_PILL else TuduChipStyle.NEUTRAL,
-                onClick = { saveRule = !saveRule },
+            TuduSwitch(
+                checked = saveRule,
+                onCheckedChange = { saveRule = it },
             )
         }
 

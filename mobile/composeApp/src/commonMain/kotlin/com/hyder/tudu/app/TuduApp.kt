@@ -270,6 +270,8 @@ fun TuduApp(
                     state = focusState,
                     openTasksFromTab1 = tasksState.allOpenTasks,
                     haptics = haptics,
+                    sharedDropdownState = sharedDropdownState,
+                    onSelectSharedDuration = { controller.setSharedDurationMinutes(it) },
                     onOpenSettings = {
                         haptics?.perform(HapticCue.CONFIRM)
                         showSettingsSheet = true

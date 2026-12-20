@@ -1,22 +1,31 @@
 package com.hyder.tudu.feature.settings
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -32,42 +41,84 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
 import com.hyder.tudu.core.designsystem.AppTheme
+import com.hyder.tudu.core.designsystem.PillAnimationPreset
 import com.hyder.tudu.core.designsystem.ThemePolarity
-import com.hyder.tudu.core.designsystem.TuduButton
-import com.hyder.tudu.core.designsystem.TuduButtonStyle
-import com.hyder.tudu.core.designsystem.TuduChip
-import com.hyder.tudu.core.designsystem.TuduChipStyle
+import com.hyder.tudu.core.designsystem.TuduDropdown
+import com.hyder.tudu.core.designsystem.TuduHelpPopover
 import com.hyder.tudu.core.designsystem.TuduIcon
 import com.hyder.tudu.core.designsystem.TuduIconGlyph
-import com.hyder.tudu.core.designsystem.TuduMatteCard
+import com.hyder.tudu.core.designsystem.TuduPill
+import com.hyder.tudu.core.designsystem.TuduPillSize
+import com.hyder.tudu.core.designsystem.TuduPillVariant
 import com.hyder.tudu.core.designsystem.TuduSegmentedSwitcher
+import com.hyder.tudu.core.designsystem.TuduSlider
 import com.hyder.tudu.core.designsystem.TuduSwitch
 import com.hyder.tudu.core.designsystem.TuduTextField
 import com.hyder.tudu.core.designsystem.liquidGlassSurface
-import com.hyder.tudu.core.designsystem.pillPressFeedback
 import com.hyder.tudu.core.designsystem.tabular
 import com.hyder.tudu.feature.spend.formatActiveDaysSummary
 import com.hyder.tudu.shared.LateStartDefaultAction
+import kotlin.math.roundToInt
 
 private enum class DefaultBudgetModeOption(val wire: String, val label: String) {
     WEEKLY("WEEKLY", "Weekly"),
     MONTHLY("MONTHLY", "Monthly"),
 }
 
+private enum class SettingsSection {
+    APPEARANCE,
+    SCHEDULE_FOCUS,
+    SPENDING_AUTO_LOG,
+    SERVER_SYNC,
+    ANDROID_PERMISSIONS,
+}
+
 private val SETTINGS_DAY_PILL_LABELS = listOf("S", "M", "T", "W", "T", "F", "S")
+private val LATE_START_GRACE_STEPS = listOf(0, 5, 10, 15)
+private val DEFAULT_BREAK_STEPS = listOf(5, 10, 15)
+
+private fun lateStartActionPlainLabel(action: LateStartDefaultAction): String = when (action) {
+    LateStartDefaultAction.ASK -> "Ask me each time"
+    LateStartDefaultAction.SHIFT_WINDOW -> "Push end time back"
+    LateStartDefaultAction.TRIM_BREAKS -> "Shorten breaks"
+    LateStartDefaultAction.SCALE_BLOCKS -> "Shorten focus blocks"
+}
+
+private fun paymentInstrumentKindLabel(kind: String): String = when (kind) {
+    PaymentInstrumentConfig.KIND_DEBIT_INTERAC -> "Debit Interac"
+    PaymentInstrumentConfig.KIND_VISA_DEBIT -> "Visa Debit"
+    PaymentInstrumentConfig.KIND_CREDIT_CARD -> "Credit Card"
+    else -> kind
+}
+
+@Composable
+private fun settingsRowLabelStyle(): TextStyle =
+    AppTheme.typography.bodyLg.copy(
+        fontSize = 15.sp,
+        fontWeight = FontWeight.Medium,
+        color = AppTheme.colors.textPrimary,
+    )
 
 /**
- * Shared Matte / Liquid Glass Settings Sheet accessible from the top-right Settings
+ * Shared flat-section Liquid Glass Settings Sheet accessible from the top-right Settings
  * button across Tasks, Focus, and Spend tabs.
+ *
+ * Uses 5 collapsible accordion sections separated by crisp 1dp hairlines with zero nested
+ * cards-within-cards. Only Appearance is expanded by default.
  */
 @Composable
 fun SettingsSheet(
@@ -113,6 +164,18 @@ fun SettingsSheet(
         onBackCompleted = onClose,
     )
 
+    var expandedSections by remember {
+        mutableStateOf(setOf(SettingsSection.APPEARANCE))
+    }
+
+    fun toggleSection(section: SettingsSection) {
+        expandedSections = if (section in expandedSections) {
+            expandedSections - section
+        } else {
+            expandedSections + section
+        }
+    }
+
     var ignoreKeywordDraft by remember { mutableStateOf("") }
     var instrumentLabelDraft by remember { mutableStateOf("") }
     var instrumentLast4Draft by remember { mutableStateOf("") }
@@ -136,7 +199,7 @@ fun SettingsSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .fillMaxHeight(0.88f)
+                .fillMaxHeight(0.90f)
                 .liquidGlassSurface(
                     shape = AppTheme.shapes.sheetTop,
                     baseColor = colors.bgSurface1.copy(alpha = 0.96f),
@@ -148,9 +211,10 @@ fun SettingsSheet(
                     onClick = {},
                 )
                 .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
+                .padding(horizontal = 20.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            // Grab handle
             Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                 Box(
                     modifier = Modifier
@@ -161,6 +225,7 @@ fun SettingsSheet(
                 )
             }
 
+            // Sheet Header
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -170,24 +235,32 @@ fun SettingsSheet(
                     text = "Settings",
                     style = AppTheme.typography.headlineMd.copy(color = colors.textPrimary),
                 )
-                TuduButton(
-                    text = "Done",
-                    style = TuduButtonStyle.GHOST,
+                TuduPill(
                     onClick = onClose,
+                    label = "Done",
+                    size = TuduPillSize.MD,
+                    variant = TuduPillVariant.GLASS,
+                    animationPreset = PillAnimationPreset.POP,
                 )
             }
 
+            SettingsHairlineDivider()
+
+            // Flat Collapsible Accordion Sections
             Column(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                // 1. Appearance & Accessibility
-                TuduMatteCard(containerColor = colors.bgSurfaceLow) {
-                    SectionTitle("APPEARANCE & ACCESSIBILITY")
-                    Spacer(modifier = Modifier.height(10.dp))
+                // 1. Appearance (expanded by default)
+                SettingsAccordionSection(
+                    title = "Appearance",
+                    helpTitle = "Appearance",
+                    helpBody = "Choose light, dark, or system theme, and tune contrast, motion, and glass translucency. Changes apply immediately.",
+                    expanded = SettingsSection.APPEARANCE in expandedSections,
+                    onToggle = { toggleSection(SettingsSection.APPEARANCE) },
+                ) {
                     TuduSegmentedSwitcher(
                         options = listOf(ThemePolarity.SYSTEM, ThemePolarity.LIGHT, ThemePolarity.DARK),
                         selectedOption = state.polarity,
@@ -201,102 +274,122 @@ fun SettingsSheet(
                         },
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    SettingsToggleRow("High Contrast", state.highContrast, onToggleHighContrast)
-                    SettingsToggleRow("Reduced Motion", state.reducedMotion, onToggleReducedMotion)
-                    SettingsToggleRow("Reduced Transparency", state.reducedTransparency, onToggleReducedTransparency)
+                    Spacer(modifier = Modifier.height(8.dp))
+                    SettingsToggleRow(
+                        label = "High contrast",
+                        helper = "Sharpen outlines and text contrast",
+                        checked = state.highContrast,
+                        onCheckedChange = onToggleHighContrast,
+                    )
+                    SettingsToggleRow(
+                        label = "Reduced motion",
+                        helper = "Replace spring transitions with instant snaps",
+                        checked = state.reducedMotion,
+                        onCheckedChange = onToggleReducedMotion,
+                    )
+                    SettingsToggleRow(
+                        label = "Reduced transparency",
+                        helper = "Use more opaque surfaces over blurred glass",
+                        checked = state.reducedTransparency,
+                        onCheckedChange = onToggleReducedTransparency,
+                    )
                 }
 
-                // 2. Day Cutoff & Focus Rules
-                TuduMatteCard(containerColor = colors.bgSurfaceLow) {
-                    SectionTitle("DAY CUTOFF & FOCUS SCHEDULE")
-                    Spacer(modifier = Modifier.height(10.dp))
+                SettingsHairlineDivider()
+
+                // 2. Schedule & Focus (collapsed by default)
+                SettingsAccordionSection(
+                    title = "Schedule & Focus",
+                    helpTitle = "Schedule & Focus",
+                    helpBody = "Control when your daily task list resets, how late-starting focus sessions adjust, and your default break length.",
+                    expanded = SettingsSection.SCHEDULE_FOCUS in expandedSections,
+                    onToggle = { toggleSection(SettingsSection.SCHEDULE_FOCUS) },
+                ) {
+                    val cutoffClamped = state.logicalDayCutoffHour.coerceIn(0, 6)
+                    TuduSlider(
+                        value = cutoffClamped.toFloat(),
+                        onValueChange = { onSelectCutoffHour(it.roundToInt().coerceIn(0, 6)) },
+                        valueRange = 0f..6f,
+                        steps = 5,
+                        label = "Day resets at",
+                        valueText = "${cutoffClamped.toString().padStart(2, '0')}:00",
+                    )
+                    BasicText(
+                        text = "Completed tasks archive automatically after this hour.",
+                        style = AppTheme.typography.bodySm.copy(color = colors.textMuted),
+                    )
+
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    val graceIndex = LATE_START_GRACE_STEPS.indexOf(state.lateStartSilentThresholdMinutes)
+                        .let { idx -> if (idx >= 0) idx else 1 }
+                    val graceMinutes = LATE_START_GRACE_STEPS[graceIndex]
+                    TuduSlider(
+                        value = graceIndex.toFloat(),
+                        onValueChange = { next ->
+                            val idx = next.roundToInt().coerceIn(0, LATE_START_GRACE_STEPS.lastIndex)
+                            onSelectLateStartThreshold(LATE_START_GRACE_STEPS[idx])
+                        },
+                        valueRange = 0f..3f,
+                        steps = 2,
+                        label = "Late-start grace window",
+                        valueText = if (graceMinutes == 0) "Always ask" else "${graceMinutes}m",
+                    )
+                    BasicText(
+                        text = "Wait this long past your start time before prompting to adjust the timeline.",
+                        style = AppTheme.typography.bodySm.copy(color = colors.textMuted),
+                    )
+
+                    Spacer(modifier = Modifier.height(14.dp))
 
                     BasicText(
-                        text = "Logical Day Cutoff (Auto-Archive Hour)",
-                        style = AppTheme.typography.bodyMd.copy(color = colors.textPrimary),
+                        text = "When a block starts late",
+                        style = settingsRowLabelStyle(),
                     )
                     Spacer(modifier = Modifier.height(6.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        listOf(0, 2, 3, 4, 5, 6).forEach { hour ->
-                            val label = "${hour.toString().padStart(2, '0')}:00"
-                            TuduChip(
-                                text = label,
-                                style = if (state.logicalDayCutoffHour == hour) TuduChipStyle.GLASS_PILL else TuduChipStyle.NEUTRAL,
-                                onClick = { onSelectCutoffHour(hour) },
-                            )
-                        }
-                    }
+                    TuduDropdown(
+                        selected = state.lateStartDefaultAction,
+                        options = LateStartDefaultAction.entries,
+                        optionLabel = ::lateStartActionPlainLabel,
+                        onSelect = { chosen ->
+                            if (chosen != null) onSelectLateStartDefaultAction(chosen)
+                        },
+                        fillWidth = true,
+                    )
 
-                    Spacer(modifier = Modifier.height(12.dp))
-                    BasicText(
-                        text = "Late-Start Silent Threshold",
-                        style = AppTheme.typography.bodyMd.copy(color = colors.textPrimary),
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        listOf(0, 5, 10, 15).forEach { mins ->
-                            TuduChip(
-                                text = if (mins == 0) "Always prompt" else "${mins}m",
-                                style = if (state.lateStartSilentThresholdMinutes == mins) TuduChipStyle.GLASS_PILL else TuduChipStyle.NEUTRAL,
-                                onClick = { onSelectLateStartThreshold(mins) },
-                            )
-                        }
-                    }
+                    Spacer(modifier = Modifier.height(14.dp))
 
-                    Spacer(modifier = Modifier.height(12.dp))
-                    BasicText(
-                        text = "Late-Start Default Action",
-                        style = AppTheme.typography.bodyMd.copy(color = colors.textPrimary),
+                    val breakIndex = DEFAULT_BREAK_STEPS.indexOf(state.defaultBreakMinutes)
+                        .let { idx -> if (idx >= 0) idx else 1 }
+                    val breakMinutes = DEFAULT_BREAK_STEPS[breakIndex]
+                    TuduSlider(
+                        value = breakIndex.toFloat(),
+                        onValueChange = { next ->
+                            val idx = next.roundToInt().coerceIn(0, DEFAULT_BREAK_STEPS.lastIndex)
+                            onSelectDefaultBreak(DEFAULT_BREAK_STEPS[idx])
+                        },
+                        valueRange = 0f..2f,
+                        steps = 1,
+                        label = "Break length",
+                        valueText = "${breakMinutes}m",
                     )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        LateStartDefaultAction.entries.forEach { action ->
-                            TuduChip(
-                                text = action.label,
-                                style = if (state.lateStartDefaultAction == action) TuduChipStyle.GLASS_PILL else TuduChipStyle.NEUTRAL,
-                                onClick = { onSelectLateStartDefaultAction(action) },
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(12.dp))
-                    BasicText(
-                        text = "Default Break Duration",
-                        style = AppTheme.typography.bodyMd.copy(color = colors.textPrimary),
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf(5, 10, 15).forEach { mins ->
-                            TuduChip(
-                                text = "${mins}m",
-                                style = if (state.defaultBreakMinutes == mins) TuduChipStyle.GLASS_PILL else TuduChipStyle.NEUTRAL,
-                                onClick = { onSelectDefaultBreak(mins) },
-                            )
-                        }
-                    }
                 }
 
-                // 3. Spend Defaults & Capture
-                TuduMatteCard(containerColor = colors.bgSurfaceLow) {
-                    SectionTitle("SPEND DEFAULTS & CAPTURE")
-                    Spacer(modifier = Modifier.height(10.dp))
+                SettingsHairlineDivider()
 
-                    // Default Budget Mode (Weekly | Monthly)
+                // 3. Spending & Auto-Log (collapsed by default)
+                SettingsAccordionSection(
+                    title = "Spending & Auto-Log",
+                    helpTitle = "Spending & Auto-Log",
+                    helpBody = "Set your default budget cycle, active spending days, large-purchase filter, ignored alert words, and linked payment cards.",
+                    expanded = SettingsSection.SPENDING_AUTO_LOG in expandedSections,
+                    onToggle = { toggleSection(SettingsSection.SPENDING_AUTO_LOG) },
+                ) {
                     BasicText(
-                        text = "Default Budget Mode",
-                        style = AppTheme.typography.bodyMd.copy(color = colors.textPrimary),
+                        text = "Budget mode",
+                        style = settingsRowLabelStyle(),
                     )
-                    Spacer(modifier = Modifier.height(6.dp))
+                    Spacer(modifier = Modifier.height(8.dp))
                     val selectedBudgetMode = if (state.defaultBudgetModeWire.equals("WEEKLY", ignoreCase = true)) {
                         DefaultBudgetModeOption.WEEKLY
                     } else {
@@ -310,83 +403,62 @@ fun SettingsSheet(
                         modifier = Modifier.fillMaxWidth(),
                     )
 
-                    Spacer(modifier = Modifier.height(14.dp))
+                    Spacer(modifier = Modifier.height(16.dp))
 
-                    // Default Active Days (7 S M T W T F S pills)
+                    // Active days (7 equal-width circular TuduPills that never overflow)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             BasicText(
-                                text = "Default Active Days",
-                                style = AppTheme.typography.bodyMd.copy(color = colors.textPrimary),
+                                text = "Active days",
+                                style = settingsRowLabelStyle(),
                             )
                             BasicText(
-                                text = "Global default for new months",
-                                style = AppTheme.typography.labelSm.copy(color = colors.textMuted),
+                                text = "Default spending days for new months",
+                                style = AppTheme.typography.bodySm.copy(color = colors.textMuted),
                             )
                         }
+                        Spacer(modifier = Modifier.width(8.dp))
                         BasicText(
                             text = formatActiveDaysSummary(state.defaultActiveDaysMask),
-                            style = AppTheme.typography.labelSm.copy(color = colors.accentPrimary),
+                            style = AppTheme.typography.labelMd.copy(color = colors.accentPrimary),
                         )
                     }
                     Spacer(modifier = Modifier.height(8.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         SETTINGS_DAY_PILL_LABELS.forEachIndexed { bitIndex, label ->
                             val bit = 1 shl bitIndex
                             val isActive = (state.defaultActiveDaysMask and bit) != 0
-                            val interaction = remember(bitIndex) { MutableInteractionSource() }
-                            Box(
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        if (isActive) colors.primaryAction else colors.bgSurface2,
-                                        CircleShape,
-                                    )
-                                    .border(
-                                        1.dp,
-                                        if (isActive) colors.primaryAction else colors.borderHairline,
-                                        CircleShape,
-                                    )
-                                    .pillPressFeedback(interaction)
-                                    .clickable(
-                                        interactionSource = interaction,
-                                        indication = null,
-                                        role = Role.Checkbox,
-                                        onClick = { onToggleDefaultActiveDay(bit) },
-                                    ),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                BasicText(
-                                    text = label,
-                                    style = AppTheme.typography.labelMd.copy(
-                                        color = if (isActive) colors.onPrimaryAction else colors.textSecondary,
-                                    ),
-                                )
-                            }
+                            TuduPill(
+                                onClick = { onToggleDefaultActiveDay(bit) },
+                                size = TuduPillSize.SM,
+                                variant = if (isActive) TuduPillVariant.PRIMARY else TuduPillVariant.TONAL,
+                                label = label,
+                                selected = isActive,
+                                animationPreset = PillAnimationPreset.POP,
+                                modifier = Modifier.weight(1f),
+                            )
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(14.dp))
+                    Spacer(modifier = Modifier.height(16.dp))
 
-                    // Large-Purchase Auto-Exclude Threshold
+                    // Large-purchase auto-exclude threshold
                     BasicText(
-                        text = "Large-Purchase Auto-Exclude Threshold",
-                        style = AppTheme.typography.bodyMd.copy(color = colors.textPrimary),
+                        text = "Large-purchase auto-exclude",
+                        style = settingsRowLabelStyle(),
                     )
                     BasicText(
-                        text = "Single charges above this amount (or 40% of monthly cap) auto-flag for exclusion",
-                        style = AppTheme.typography.labelSm.copy(color = colors.textMuted),
+                        text = "Charges above this amount (or 40% of your monthly cap) auto-flag for exclusion.",
+                        style = AppTheme.typography.bodySm.copy(color = colors.textMuted),
                     )
-                    Spacer(modifier = Modifier.height(6.dp))
+                    Spacer(modifier = Modifier.height(8.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -401,6 +473,7 @@ fun SettingsSheet(
                             },
                             placeholder = "150.00",
                             singleLine = true,
+                            tabularNumerals = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                             trailingContent = {
                                 BasicText(
@@ -410,34 +483,35 @@ fun SettingsSheet(
                             },
                             modifier = Modifier.weight(1f),
                         )
-                        TuduButton(
-                            text = "Save",
-                            style = TuduButtonStyle.SECONDARY_GLASS,
+                        TuduPill(
                             onClick = { onSaveLargePurchaseThreshold(state.largePurchaseThresholdInput) },
+                            size = TuduPillSize.MD,
+                            variant = TuduPillVariant.GLASS,
+                            label = "Save",
                         )
                     }
                     state.largePurchaseThresholdStatus?.let { msg ->
                         Spacer(modifier = Modifier.height(4.dp))
                         BasicText(
                             text = msg,
-                            style = AppTheme.typography.labelSm.tabular().copy(
+                            style = AppTheme.typography.bodySm.tabular().copy(
                                 color = if (msg.startsWith("Saved")) colors.financeSafe else colors.financeOver,
                             ),
                         )
                     }
 
-                    Spacer(modifier = Modifier.height(14.dp))
+                    Spacer(modifier = Modifier.height(16.dp))
 
-                    // Ignore Keywords
+                    // Ignore keywords
                     BasicText(
-                        text = "Ignore Keywords",
-                        style = AppTheme.typography.bodyMd.copy(color = colors.textPrimary),
+                        text = "Ignore keywords",
+                        style = settingsRowLabelStyle(),
                     )
                     BasicText(
-                        text = "Drop notifications matching these words before capture",
-                        style = AppTheme.typography.labelSm.copy(color = colors.textMuted),
+                        text = "Skip bank alerts containing these words before capture.",
+                        style = AppTheme.typography.bodySm.copy(color = colors.textMuted),
                     )
-                    Spacer(modifier = Modifier.height(6.dp))
+                    Spacer(modifier = Modifier.height(8.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -450,44 +524,47 @@ fun SettingsSheet(
                             singleLine = true,
                             modifier = Modifier.weight(1f),
                         )
-                        TuduButton(
-                            text = "Add",
-                            style = TuduButtonStyle.SECONDARY_GLASS,
-                            enabled = ignoreKeywordDraft.trim().isNotEmpty(),
+                        TuduPill(
                             onClick = {
                                 onAddIgnoreKeyword(ignoreKeywordDraft)
                                 ignoreKeywordDraft = ""
                             },
+                            size = TuduPillSize.MD,
+                            variant = TuduPillVariant.GLASS,
+                            label = "Add",
+                            enabled = ignoreKeywordDraft.trim().isNotEmpty(),
                         )
                     }
                     if (state.ignoreKeywords.isNotEmpty()) {
                         Spacer(modifier = Modifier.height(8.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             state.ignoreKeywords.forEach { kw ->
-                                TuduChip(
-                                    text = "$kw ×",
-                                    style = TuduChipStyle.NEUTRAL,
+                                TuduPill(
                                     onClick = { onRemoveIgnoreKeyword(kw) },
+                                    size = TuduPillSize.SM,
+                                    variant = TuduPillVariant.TONAL,
+                                    trailingGlyph = TuduIconGlyph.CLOSE,
+                                    label = kw,
                                 )
                             }
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(14.dp))
+                    Spacer(modifier = Modifier.height(16.dp))
 
-                    // Payment Instruments Mapping (CIBC Advantage Debit Interac / Visa Debit / Credit Card)
+                    // Payment instruments (flat rows separated by hairlines + TuduDropdown for kind)
                     BasicText(
-                        text = "Payment Instruments",
-                        style = AppTheme.typography.bodyMd.copy(color = colors.textPrimary),
+                        text = "Payment instruments",
+                        style = settingsRowLabelStyle(),
                     )
                     BasicText(
-                        text = "Map CIBC Debit Interac, Visa Debit, and credit card last-4 digits",
-                        style = AppTheme.typography.labelSm.copy(color = colors.textMuted),
+                        text = "Match CIBC Debit Interac, Visa Debit, and credit card last-4 digits.",
+                        style = AppTheme.typography.bodySm.copy(color = colors.textMuted),
                     )
-                    Spacer(modifier = Modifier.height(6.dp))
+                    Spacer(modifier = Modifier.height(8.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -503,111 +580,110 @@ fun SettingsSheet(
                         TuduTextField(
                             value = instrumentLast4Draft,
                             onValueChange = { next ->
-                                val digits = next.filter { it.isDigit() }.take(4)
-                                instrumentLast4Draft = digits
+                                instrumentLast4Draft = next.filter { it.isDigit() }.take(4)
                             },
                             placeholder = "Last 4",
                             singleLine = true,
+                            tabularNumerals = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             modifier = Modifier.weight(0.85f),
                         )
                     }
                     Spacer(modifier = Modifier.height(8.dp))
                     Row(
-                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        PaymentInstrumentConfig.VALID_KINDS.forEach { kind ->
-                            val kindLabel = when (kind) {
-                                PaymentInstrumentConfig.KIND_DEBIT_INTERAC -> "Debit Interac"
-                                PaymentInstrumentConfig.KIND_VISA_DEBIT -> "Visa Debit"
-                                PaymentInstrumentConfig.KIND_CREDIT_CARD -> "Credit Card"
-                                else -> kind
-                            }
-                            TuduChip(
-                                text = kindLabel,
-                                style = if (instrumentKindDraft == kind) TuduChipStyle.GLASS_PILL else TuduChipStyle.NEUTRAL,
-                                onClick = { instrumentKindDraft = kind },
-                            )
-                        }
+                        TuduDropdown(
+                            selected = instrumentKindDraft,
+                            options = PaymentInstrumentConfig.VALID_KINDS,
+                            optionLabel = ::paymentInstrumentKindLabel,
+                            onSelect = { chosen ->
+                                if (chosen != null) instrumentKindDraft = chosen
+                            },
+                            prefixLabel = "Type",
+                            fillWidth = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TuduPill(
+                            onClick = {
+                                onAddPaymentInstrument(
+                                    instrumentLabelDraft,
+                                    instrumentLast4Draft,
+                                    instrumentKindDraft,
+                                )
+                                instrumentLabelDraft = ""
+                                instrumentLast4Draft = ""
+                            },
+                            size = TuduPillSize.MD,
+                            variant = TuduPillVariant.GLASS,
+                            leadingGlyph = TuduIconGlyph.BANK,
+                            label = "Add",
+                            enabled = instrumentLabelDraft.trim().isNotEmpty() && instrumentLast4Draft.length == 4,
+                        )
                     }
-                    Spacer(modifier = Modifier.height(8.dp))
-                    TuduButton(
-                        text = "Add Payment Instrument",
-                        style = TuduButtonStyle.SECONDARY_GLASS,
-                        leadingGlyph = TuduIconGlyph.BANK,
-                        enabled = instrumentLabelDraft.trim().isNotEmpty() && instrumentLast4Draft.length == 4,
-                        onClick = {
-                            onAddPaymentInstrument(
-                                instrumentLabelDraft,
-                                instrumentLast4Draft,
-                                instrumentKindDraft,
-                            )
-                            instrumentLabelDraft = ""
-                            instrumentLast4Draft = ""
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
                     if (state.paymentInstruments.isNotEmpty()) {
                         Spacer(modifier = Modifier.height(10.dp))
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            state.paymentInstruments.forEach { inst ->
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(AppTheme.shapes.subCard)
-                                        .background(colors.bgSurface1, AppTheme.shapes.subCard)
-                                        .border(1.dp, colors.borderHairline, AppTheme.shapes.subCard)
-                                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
+                        state.paymentInstruments.forEachIndexed { idx, inst ->
+                            if (idx > 0) SettingsHairlineDivider()
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
                                 ) {
-                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                        BasicText(
-                                            text = "${inst.label} · ••${inst.last4}",
-                                            style = AppTheme.typography.bodySm.tabular().copy(color = colors.textPrimary),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        BasicText(
-                                            text = inst.kindDisplayLabel,
-                                            style = AppTheme.typography.labelSm.copy(color = colors.textMuted),
-                                        )
-                                    }
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    TuduChip(
-                                        text = "Remove",
-                                        style = TuduChipStyle.NEUTRAL,
-                                        onClick = { onRemovePaymentInstrument(inst.id) },
+                                    BasicText(
+                                        text = "${inst.label} · ••${inst.last4}",
+                                        style = settingsRowLabelStyle().tabular(),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    BasicText(
+                                        text = inst.kindDisplayLabel,
+                                        style = AppTheme.typography.bodySm.copy(color = colors.textMuted),
                                     )
                                 }
+                                Spacer(modifier = Modifier.width(8.dp))
+                                TuduPill(
+                                    onClick = { onRemovePaymentInstrument(inst.id) },
+                                    size = TuduPillSize.SM,
+                                    variant = TuduPillVariant.OUTLINED,
+                                    label = "Remove",
+                                )
                             }
                         }
                     }
 
                     Spacer(modifier = Modifier.height(14.dp))
-                    PermissionDivider()
-                    Spacer(modifier = Modifier.height(4.dp))
+                    SettingsHairlineDivider()
+                    Spacer(modifier = Modifier.height(14.dp))
 
-                    // Monthly CIBC CSV Import & Raw Notification Capture Log
+                    // CIBC CSV import & Raw capture log
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        TuduButton(
-                            text = if (state.csvImportInProgress) "Importing..." else "Import CIBC CSV",
-                            style = TuduButtonStyle.SECONDARY_GLASS,
-                            leadingGlyph = TuduIconGlyph.UPLOAD,
-                            enabled = !state.csvImportInProgress,
+                        TuduPill(
                             onClick = onImportCibcCsv,
+                            size = TuduPillSize.MD,
+                            variant = TuduPillVariant.GLASS,
+                            leadingGlyph = TuduIconGlyph.UPLOAD,
+                            label = if (state.csvImportInProgress) "Importing..." else "Import CIBC CSV",
+                            enabled = !state.csvImportInProgress,
                             modifier = Modifier.weight(1f),
                         )
-                        TuduButton(
-                            text = "Raw Capture Log",
-                            style = TuduButtonStyle.SECONDARY_GLASS,
-                            leadingGlyph = TuduIconGlyph.RECEIPT,
+                        TuduPill(
                             onClick = onOpenRawNotificationLog,
+                            size = TuduPillSize.MD,
+                            variant = TuduPillVariant.GLASS,
+                            leadingGlyph = TuduIconGlyph.RECEIPT,
+                            label = "Raw Capture Log",
                             modifier = Modifier.weight(1f),
                         )
                     }
@@ -615,80 +691,101 @@ fun SettingsSheet(
                         Spacer(modifier = Modifier.height(6.dp))
                         BasicText(
                             text = status,
-                            style = AppTheme.typography.labelSm.tabular().copy(
+                            style = AppTheme.typography.bodySm.tabular().copy(
                                 color = if (status.startsWith("Imported:")) colors.financeSafe else colors.textSecondary,
                             ),
                         )
                     }
                 }
 
-                // 4. Server & Keystore Bearer Token + /api/health + Sync Now
-                TuduMatteCard(containerColor = colors.bgSurfaceLow) {
-                    SectionTitle("SERVER & SYNC (TAILSCALE FUNNEL :10000)")
-                    Spacer(modifier = Modifier.height(10.dp))
+                SettingsHairlineDivider()
 
+                // 4. Server Sync (collapsed by default)
+                SettingsAccordionSection(
+                    title = "Server Sync",
+                    helpTitle = "Server Sync",
+                    helpBody = "Connect to your private Tudu server over Tailscale Funnel to back up and sync tasks, focus blocks, and spending.",
+                    expanded = SettingsSection.SERVER_SYNC in expandedSections,
+                    onToggle = { toggleSection(SettingsSection.SERVER_SYNC) },
+                ) {
+                    BasicText(
+                        text = "Server URL",
+                        style = settingsRowLabelStyle(),
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
                     TuduTextField(
                         value = state.serverBaseUrl,
                         onValueChange = onServerUrlChange,
                         placeholder = "https://your-host.ts.net:10000",
                         singleLine = true,
                     )
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(12.dp))
+                    BasicText(
+                        text = "API token",
+                        style = settingsRowLabelStyle(),
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
                     TuduTextField(
                         value = state.apiTokenInput,
                         onValueChange = onApiTokenChange,
-                        placeholder = if (state.hasStoredToken) "Token saved in Keystore (enter new to replace)" else "Bearer API Token",
+                        placeholder = if (state.hasStoredToken) "Token saved in Keystore (enter new to replace)" else "Bearer API token",
                         singleLine = true,
                         visualTransformation = PasswordVisualTransformation(),
                     )
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        TuduPill(
+                            onClick = onSaveCredentials,
+                            size = TuduPillSize.MD,
+                            variant = TuduPillVariant.GLASS,
+                            label = "Save",
+                            modifier = Modifier.weight(1f),
+                        )
+                        TuduPill(
+                            onClick = onTestHealth,
+                            size = TuduPillSize.MD,
+                            variant = TuduPillVariant.GLASS,
+                            label = if (state.healthCheckInProgress) "Testing..." else "Test connection",
+                            enabled = !state.healthCheckInProgress,
+                            modifier = Modifier.weight(1.3f),
+                        )
+                    }
+
                     Spacer(modifier = Modifier.height(10.dp))
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        TuduButton(
-                            text = "Save",
-                            style = TuduButtonStyle.SECONDARY_GLASS,
-                            onClick = onSaveCredentials,
-                            modifier = Modifier.weight(1f),
-                        )
-                        TuduButton(
-                            text = if (state.healthCheckInProgress) "Testing..." else "Test /api/health",
-                            style = TuduButtonStyle.SECONDARY_GLASS,
-                            enabled = !state.healthCheckInProgress,
-                            onClick = onTestHealth,
-                            modifier = Modifier.weight(1.4f),
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        TuduButton(
-                            text = if (state.syncInProgress) "Syncing..." else "Sync Now",
-                            style = TuduButtonStyle.PRIMARY_MONOCHROME,
-                            leadingGlyph = TuduIconGlyph.SYNC,
-                            enabled = !state.syncInProgress,
+                        TuduPill(
                             onClick = onSyncNow,
+                            size = TuduPillSize.MD,
+                            variant = TuduPillVariant.PRIMARY,
+                            leadingGlyph = TuduIconGlyph.SYNC,
+                            label = if (state.syncInProgress) "Syncing..." else "Sync now",
+                            enabled = !state.syncInProgress,
+                            animationPreset = PillAnimationPreset.POP,
                             modifier = Modifier.weight(1f),
                         )
                         if (state.hasStoredToken) {
-                            TuduButton(
-                                text = "Clear Token",
-                                style = TuduButtonStyle.GHOST,
+                            TuduPill(
                                 onClick = onClearToken,
+                                size = TuduPillSize.MD,
+                                variant = TuduPillVariant.OUTLINED,
+                                label = "Clear token",
                             )
                         }
                     }
 
                     state.healthStatusMessage?.let { msg ->
-                        Spacer(modifier = Modifier.height(8.dp))
+                        Spacer(modifier = Modifier.height(10.dp))
                         BasicText(
                             text = msg,
-                            style = AppTheme.typography.labelMd.tabular().copy(
+                            style = AppTheme.typography.bodySm.tabular().copy(
                                 color = when (state.healthCheckOk) {
                                     true -> colors.financeSafe
                                     false -> colors.priorityUrgent
@@ -701,85 +798,90 @@ fun SettingsSheet(
                         Spacer(modifier = Modifier.height(4.dp))
                         BasicText(
                             text = msg,
-                            style = AppTheme.typography.labelSm.tabular().copy(color = colors.textSecondary),
+                            style = AppTheme.typography.bodySm.tabular().copy(color = colors.textSecondary),
                         )
                     }
                 }
 
-                // 5. Android Setup Checklist
-                TuduMatteCard(containerColor = colors.bgSurfaceLow) {
+                SettingsHairlineDivider()
+
+                // 5. Android Permissions (collapsed by default)
+                SettingsAccordionSection(
+                    title = "Android Permissions",
+                    helpTitle = "Android Permissions",
+                    helpBody = "Grant system permissions so Tudu can read CIBC & Google Wallet alerts, ring exact focus alarms, and stay active in the background.",
+                    expanded = SettingsSection.ANDROID_PERMISSIONS in expandedSections,
+                    onToggle = { toggleSection(SettingsSection.ANDROID_PERMISSIONS) },
+                ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.End,
                     ) {
-                        SectionTitle("ANDROID SETUP CHECKLIST")
-                        TuduChip(
-                            text = "Refresh",
-                            style = TuduChipStyle.NEUTRAL,
+                        TuduPill(
                             onClick = onRefreshPermissions,
+                            size = TuduPillSize.SM,
+                            variant = TuduPillVariant.TONAL,
+                            leadingGlyph = TuduIconGlyph.SYNC,
+                            label = "Refresh status",
                         )
                     }
-                    Spacer(modifier = Modifier.height(10.dp))
+                    Spacer(modifier = Modifier.height(8.dp))
 
-                    // 1. App Info (Restricted Settings for Android 15-17 sideloaded APKs)
+                    // 1. App Info (Restricted Settings)
                     ChecklistActionRow(
-                        label = "App Info (Restricted Settings)",
-                        subtitle = "Android 15–17: tap ⋮ → Allow restricted settings if Notification Access is greyed out",
-                        actionText = "Open App Info",
+                        label = "App info (Restricted settings)",
+                        subtitle = "Android 15–17: tap ⋮ → Allow restricted settings if Notification Access is greyed out.",
+                        actionText = "Open",
                         onClick = onOpenAppInfoSettings,
                     )
-                    PermissionDivider()
+                    SettingsHairlineDivider()
 
                     // 2. Notification Access (CIBC & Wallet)
                     PermissionStatusRow(
-                        label = "Notification Access (CIBC & Wallet)",
-                        subtitle = "Captures CIBC Mobile Banking & Google Wallet purchase alerts",
+                        label = "Notification access (CIBC & Wallet)",
+                        subtitle = "Captures CIBC Mobile Banking & Google Wallet purchase alerts.",
                         granted = state.permissions.notificationListenerEnabled,
                         onConfigure = onOpenNotificationAccess,
                     )
-                    PermissionDivider()
+                    SettingsHairlineDivider()
 
                     // 3. Exact Alarms (Task Reminders)
                     PermissionStatusRow(
-                        label = "Exact Alarms (Task Reminders)",
-                        subtitle = "Precise block-end chime & high-priority reminders",
+                        label = "Exact alarms (Task reminders)",
+                        subtitle = "Precise block-end chime and high-priority reminders.",
                         granted = state.permissions.exactAlarmsGranted,
                         onConfigure = onOpenExactAlarms,
                     )
-                    PermissionDivider()
+                    SettingsHairlineDivider()
 
                     // 4. Notifications & Live Timer
                     PermissionStatusRow(
                         label = "Notifications & Live Timer",
                         subtitle = if (state.permissions.promotedLiveUpdatesAllowed) {
-                            "Lock-screen Live Updates & task reminders active"
+                            "Lock-screen Live Updates and task reminders are active."
                         } else {
-                            "Notifications enabled; Live Updates restricted"
+                            "Notifications enabled; lock-screen Live Updates are restricted."
                         },
                         granted = state.permissions.notificationsGranted,
                         onConfigure = onRequestNotifications,
                     )
-                    PermissionDivider()
+                    SettingsHairlineDivider()
 
                     // 5. Battery Optimization (Unrestricted)
                     PermissionStatusRow(
-                        label = "Battery Optimization (Unrestricted)",
-                        subtitle = "Unrestricted background Focus timer & alert capture",
+                        label = "Battery optimization (Unrestricted)",
+                        subtitle = "Keeps the background Focus timer and alert capture reliable.",
                         granted = state.permissions.batteryOptimizationIgnored,
                         onConfigure = onOpenBatteryOptimization,
                     )
 
-                    // Subtle troubleshooting hint banner when redacted notifications detected
+                    // Flat redacted-alerts warning row (zero nested card)
                     if (state.redactedNotificationCount > 0) {
-                        Spacer(modifier = Modifier.height(12.dp))
+                        SettingsHairlineDivider()
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(AppTheme.shapes.subCard)
-                                .background(colors.bgSurface1, AppTheme.shapes.subCard)
-                                .border(1.dp, colors.financeWarn.copy(alpha = 0.45f), AppTheme.shapes.subCard)
-                                .padding(12.dp),
+                                .padding(vertical = 10.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             Row(
@@ -789,23 +891,24 @@ fun SettingsSheet(
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     modifier = Modifier.weight(1f),
                                 ) {
                                     TuduIcon(
                                         glyph = TuduIconGlyph.WARNING,
                                         tint = colors.financeWarn,
-                                        size = 15.dp,
+                                        size = 16.dp,
                                     )
                                     BasicText(
-                                        text = "${state.redactedNotificationCount} Redacted Alert${if (state.redactedNotificationCount == 1) "" else "s"} Detected",
-                                        style = AppTheme.typography.labelMd.tabular().copy(color = colors.financeWarn),
+                                        text = "${state.redactedNotificationCount} redacted alert${if (state.redactedNotificationCount == 1) "" else "s"} detected",
+                                        style = settingsRowLabelStyle().tabular().copy(color = colors.financeWarn),
                                     )
                                 }
-                                TuduChip(
-                                    text = "Dismiss",
-                                    style = TuduChipStyle.NEUTRAL,
+                                TuduPill(
                                     onClick = onResetRedactedCount,
+                                    size = TuduPillSize.SM,
+                                    variant = TuduPillVariant.OUTLINED,
+                                    label = "Dismiss",
                                 )
                             }
                             BasicText(
@@ -816,48 +919,156 @@ fun SettingsSheet(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(24.dp))
             }
         }
     }
 }
 
 @Composable
-private fun SectionTitle(text: String) {
-    BasicText(
-        text = text,
-        style = AppTheme.typography.labelSm.copy(color = AppTheme.colors.textMuted),
+private fun SettingsAccordionSection(
+    title: String,
+    helpTitle: String,
+    helpBody: String,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val colors = AppTheme.colors
+    val motion = AppTheme.motion
+    val chevronRotationState = animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = motion.resolve(motion.standardFast),
+        label = "settingsAccordionChevron_$title",
+    )
+
+    val expandSpec: FiniteAnimationSpec<IntSize> = if (motion.reducedMotion) {
+        snap()
+    } else {
+        spring(
+            dampingRatio = motion.spatialDefault.dampingRatio,
+            stiffness = motion.spatialDefault.stiffness,
+        )
+    }
+    val shrinkSpec: FiniteAnimationSpec<IntSize> = if (motion.reducedMotion) {
+        snap()
+    } else {
+        spring(
+            dampingRatio = motion.standardDefault.dampingRatio,
+            stiffness = motion.standardDefault.stiffness,
+        )
+    }
+    val fadeEnterSpec: FiniteAnimationSpec<Float> = if (motion.reducedMotion) {
+        snap()
+    } else {
+        spring(
+            dampingRatio = motion.effectsDefault.dampingRatio,
+            stiffness = motion.effectsDefault.stiffness,
+        )
+    }
+    val fadeExitSpec: FiniteAnimationSpec<Float> = if (motion.reducedMotion) {
+        snap()
+    } else {
+        spring(
+            dampingRatio = motion.effectsFast.dampingRatio,
+            stiffness = motion.effectsFast.stiffness,
+        )
+    }
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = 52.dp)
+                .clickable(
+                    interactionSource = remember(title) { MutableInteractionSource() },
+                    indication = null,
+                    role = Role.Button,
+                    onClick = onToggle,
+                )
+                .padding(vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.weight(1f),
+            ) {
+                BasicText(
+                    text = title,
+                    style = AppTheme.typography.titleLg.copy(color = colors.textPrimary),
+                )
+                TuduHelpPopover(
+                    title = helpTitle,
+                    body = helpBody,
+                )
+            }
+            TuduIcon(
+                glyph = TuduIconGlyph.CHEVRON_DOWN,
+                tint = colors.textSecondary,
+                size = 18.dp,
+                modifier = Modifier.graphicsLayer {
+                    rotationZ = chevronRotationState.value
+                },
+            )
+        }
+
+        AnimatedVisibility(
+            visible = expanded,
+            enter = expandVertically(animationSpec = expandSpec) + fadeIn(animationSpec = fadeEnterSpec),
+            exit = shrinkVertically(animationSpec = shrinkSpec) + fadeOut(animationSpec = fadeExitSpec),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp, bottom = 16.dp),
+                content = content,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettingsHairlineDivider() {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(1.dp)
+            .background(AppTheme.colors.borderHairline),
     )
 }
 
 @Composable
 private fun SettingsToggleRow(
     label: String,
+    helper: String,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 6.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        BasicText(
-            text = label,
-            style = AppTheme.typography.bodyMd.copy(color = AppTheme.colors.textPrimary),
-        )
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            BasicText(
+                text = label,
+                style = settingsRowLabelStyle(),
+            )
+            BasicText(
+                text = helper,
+                style = AppTheme.typography.bodySm.copy(color = AppTheme.colors.textMuted),
+            )
+        }
+        Spacer(modifier = Modifier.width(12.dp))
         TuduSwitch(checked = checked, onCheckedChange = onCheckedChange)
     }
-}
-
-@Composable
-private fun PermissionDivider() {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 8.dp)
-            .height(1.dp)
-            .background(AppTheme.colors.borderHairline),
-    )
 }
 
 @Composable
@@ -869,25 +1080,28 @@ private fun ChecklistActionRow(
 ) {
     val colors = AppTheme.colors
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 10.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             BasicText(
                 text = label,
-                style = AppTheme.typography.bodyMd.copy(color = colors.textPrimary),
+                style = settingsRowLabelStyle(),
             )
             BasicText(
                 text = subtitle,
-                style = AppTheme.typography.labelSm.copy(color = colors.textMuted),
+                style = AppTheme.typography.bodySm.copy(color = colors.textMuted),
             )
         }
-        Spacer(modifier = Modifier.width(8.dp))
-        TuduChip(
-            text = actionText,
-            style = TuduChipStyle.GLASS_PILL,
+        Spacer(modifier = Modifier.width(12.dp))
+        TuduPill(
             onClick = onClick,
+            size = TuduPillSize.SM,
+            variant = TuduPillVariant.GLASS,
+            label = actionText,
         )
     }
 }
@@ -901,26 +1115,31 @@ private fun PermissionStatusRow(
 ) {
     val colors = AppTheme.colors
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 10.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             BasicText(
                 text = label,
-                style = AppTheme.typography.bodyMd.copy(color = colors.textPrimary),
+                style = settingsRowLabelStyle(),
             )
             BasicText(
                 text = subtitle,
-                style = AppTheme.typography.labelSm.copy(color = colors.textMuted),
+                style = AppTheme.typography.bodySm.copy(color = colors.textMuted),
             )
         }
-        Spacer(modifier = Modifier.width(8.dp))
-        TuduChip(
-            text = if (granted) "Granted" else "Needs Action",
-            style = if (granted) TuduChipStyle.NEUTRAL else TuduChipStyle.PRIORITY_PIN,
-            dotColor = if (granted) colors.financeSafe else colors.financeWarn,
+        Spacer(modifier = Modifier.width(12.dp))
+        TuduPill(
             onClick = onConfigure,
+            size = TuduPillSize.SM,
+            variant = if (granted) TuduPillVariant.TONAL else TuduPillVariant.GLASS,
+            label = if (granted) "Granted" else "Needs action",
+            contentColor = if (granted) colors.financeSafe else colors.financeWarn,
+            badgeDot = !granted,
+            badgeColor = colors.financeWarn,
         )
     }
 }

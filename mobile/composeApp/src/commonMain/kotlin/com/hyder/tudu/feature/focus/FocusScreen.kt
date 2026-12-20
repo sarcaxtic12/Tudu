@@ -44,17 +44,24 @@ import androidx.compose.ui.unit.dp
 import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
+import com.hyder.tudu.app.SharedDropdownState
 import com.hyder.tudu.core.designsystem.AppTheme
+import com.hyder.tudu.core.designsystem.PillAnimationPreset
 import com.hyder.tudu.core.designsystem.TuduButton
 import com.hyder.tudu.core.designsystem.TuduButtonStyle
 import com.hyder.tudu.core.designsystem.TuduChip
 import com.hyder.tudu.core.designsystem.TuduChipStyle
+import com.hyder.tudu.core.designsystem.TuduDropdown
 import com.hyder.tudu.core.designsystem.TuduIcon
 import com.hyder.tudu.core.designsystem.TuduIconGlyph
 import com.hyder.tudu.core.designsystem.TuduMatteCard
+import com.hyder.tudu.core.designsystem.TuduModeTogglePill
+import com.hyder.tudu.core.designsystem.TuduPill
+import com.hyder.tudu.core.designsystem.TuduPillSize
+import com.hyder.tudu.core.designsystem.TuduPillVariant
+import com.hyder.tudu.core.designsystem.TuduSegmentedSwitcher
 import com.hyder.tudu.core.designsystem.TuduTopUtilityBar
 import com.hyder.tudu.core.designsystem.liquidGlassSurface
-import com.hyder.tudu.core.designsystem.pillPressFeedback
 import com.hyder.tudu.core.designsystem.tabular
 import com.hyder.tudu.data.DailySessionSummary
 import com.hyder.tudu.data.TaskItem
@@ -74,6 +81,15 @@ import com.hyder.tudu.shared.SegmenterPrompt
 import com.hyder.tudu.shared.TaskLifecycleEngine
 import com.hyder.tudu.shared.WorkSegmenterEngine
 import kotlin.math.abs
+
+private val FOCUS_BLOCK_DURATION_OPTIONS: List<Int> = listOf(15, 25, 30, 45, 60, 90)
+
+private enum class BreakOverrideChoice(val label: String, val override: BreakOverride) {
+    MIN_5("5 min", BreakOverride.Minutes(5)),
+    MIN_10("10 min", BreakOverride.Minutes(10)),
+    MIN_15("15 min", BreakOverride.Minutes(15)),
+    SKIP("Skip break", BreakOverride.Skip),
+}
 
 /**
  * Tab 2 — Focus / Work Segmenter Screen modeled on Stitch's `tudu_focus/code.html`.
@@ -110,6 +126,8 @@ fun FocusScreen(
     onOpenDailySummary: () -> Unit,
     onDismissDailySummary: () -> Unit,
     modifier: Modifier = Modifier,
+    sharedDropdownState: SharedDropdownState = SharedDropdownState(),
+    onSelectSharedDuration: (Int?) -> Unit = {},
 ) {
     val colors = AppTheme.colors
     val window = state.session.config.window
@@ -146,14 +164,12 @@ fun FocusScreen(
                     }
                 },
                 trailingActions = {
-                    TuduChip(
-                        text = modeLabel,
-                        style = TuduChipStyle.GLASS_PILL,
-                        dotColor = colors.accentPrimary,
-                        onClick = {
-                            haptics?.perform(HapticCue.SEGMENT_TICK)
-                            onToggleMode()
-                        },
+                    TuduModeTogglePill(
+                        valueLabel = modeLabel,
+                        onToggle = onToggleMode,
+                        size = TuduPillSize.MD,
+                        variant = TuduPillVariant.GLASS,
+                        contentDescription = "Switch schedule mode: $modeLabel",
                     )
                 },
             )
@@ -197,7 +213,7 @@ fun FocusScreen(
                     is SegmenterPrompt.LateStart -> item(key = "prompt_late_start") {
                         ScheduleDecisionBanner(
                             title = "Starting ${prompt.lateMinutes}m after ${TaskLifecycleEngine.formatMinuteOfDay(window.startMinuteOfDay)}",
-                            subtitle = "Beyond your ${state.session.config.lateStartSilentThresholdMinutes}m silent threshold:",
+                            subtitle = "Beyond your ${state.session.config.lateStartSilentThresholdMinutes}m grace window:",
                             actions = listOf(
                                 "Cut Breaks" to { onResolveLateStart(LateStartResolution.TRIM_BREAKS) },
                                 "Push End Time" to { onResolveLateStart(LateStartResolution.SHIFT_WINDOW) },
@@ -348,6 +364,7 @@ fun FocusScreen(
                                 },
                                 onResize = { newMin ->
                                     haptics?.perform(HapticCue.SEGMENT_TICK)
+                                    onSelectSharedDuration(newMin)
                                     onResizeWorkBlock(block.id, newMin)
                                 },
                                 onMoveUp = {
@@ -363,42 +380,24 @@ fun FocusScreen(
                     }
                 }
 
-                // Quiet Footer Pill: + Pull from Tasks (N pinned)
+                // Quiet Footer Pill: Pull from Tasks (N pinned)
                 item(key = "pull_from_tasks_pill") {
                     Box(
                         modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         val pullLabel = if (pinnedCandidates.isNotEmpty()) {
-                            "+ Pull from Tasks (${pinnedCandidates.size} pinned)"
+                            "Pull from Tasks (${pinnedCandidates.size} pinned)"
                         } else {
-                            "+ Pull from Tasks (${openTasksFromTab1.size} open)"
+                            "Pull from Tasks (${openTasksFromTab1.size} open)"
                         }
-                        val interactionSource = remember { MutableInteractionSource() }
-                        Row(
-                            modifier = Modifier
-                                .defaultMinSize(minHeight = AppTheme.spacing.minTouchTarget)
-                                .clip(AppTheme.shapes.pill)
-                                .background(colors.bgSurfaceLow, AppTheme.shapes.pill)
-                                .border(1.dp, colors.borderHairline, AppTheme.shapes.pill)
-                                .pillPressFeedback(interactionSource)
-                                .clickable(
-                                    interactionSource = interactionSource,
-                                    indication = null,
-                                    role = Role.Button,
-                                    onClick = {
-                                        haptics?.perform(HapticCue.SEGMENT_TICK)
-                                        onOpenPullTasks()
-                                    },
-                                )
-                                .padding(horizontal = 16.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            BasicText(
-                                text = pullLabel,
-                                style = AppTheme.typography.labelMd.tabular().copy(color = colors.textSecondary),
-                            )
-                        }
+                        TuduPill(
+                            onClick = onOpenPullTasks,
+                            size = TuduPillSize.MD,
+                            variant = TuduPillVariant.TONAL,
+                            leadingGlyph = TuduIconGlyph.PLUS,
+                            label = pullLabel,
+                        )
                     }
                 }
             }
@@ -417,11 +416,30 @@ fun FocusScreen(
 
         // Pull Tasks Picker Sheet
         if (state.showPullTasksSheet) {
+            val sharedDurMin = sharedDropdownState.durationMinutes
             PullTasksPickerSheet(
                 openTasks = openTasksFromTab1,
                 queuedTaskIds = state.queuedTasks.map { it.taskId }.toSet(),
-                onPullSingle = onPullTask,
-                onPullAllPinned = { onPullAllPinned(pinnedCandidates) },
+                selectedSharedDurationMinutes = sharedDurMin,
+                onSelectSharedDuration = onSelectSharedDuration,
+                onPullSingle = { task ->
+                    val adjusted = if (sharedDurMin != null && task.estimatedSec == null) {
+                        task.copy(estimatedSec = sharedDurMin * 60)
+                    } else {
+                        task
+                    }
+                    onPullTask(adjusted)
+                },
+                onPullAllPinned = {
+                    val adjusted = pinnedCandidates.map { task ->
+                        if (sharedDurMin != null && task.estimatedSec == null) {
+                            task.copy(estimatedSec = sharedDurMin * 60)
+                        } else {
+                            task
+                        }
+                    }
+                    onPullAllPinned(adjusted)
+                },
                 onDismiss = onClosePullTasks,
             )
         }
@@ -636,10 +654,11 @@ private fun ScheduleDecisionBanner(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             actions.forEachIndexed { idx, (label, onClick) ->
-                TuduChip(
-                    text = label,
-                    style = if (idx == 0) TuduChipStyle.GLASS_PILL else TuduChipStyle.NEUTRAL,
+                TuduPill(
                     onClick = onClick,
+                    size = TuduPillSize.SM,
+                    variant = if (idx == 0) TuduPillVariant.GLASS else TuduPillVariant.TONAL,
+                    label = label,
                 )
             }
         }
@@ -801,33 +820,42 @@ private fun WorkBlockTimelineRow(
 
                 // Inline mid-session edit & reorder controls for upcoming work blocks
                 AnimatedVisibility(visible = isEditing && block.status == BlockStatus.UPCOMING) {
+                    val durationOptions = remember(block.plannedMinutes) {
+                        (FOCUS_BLOCK_DURATION_OPTIONS + block.plannedMinutes).distinct().sorted()
+                    }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(top = 10.dp)
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            .padding(top = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        TuduChip(
-                            text = "-10m",
-                            style = TuduChipStyle.NEUTRAL,
-                            onClick = { onResize((block.plannedMinutes - 10).coerceAtLeast(5)) },
-                        )
-                        TuduChip(
-                            text = "+10m",
-                            style = TuduChipStyle.NEUTRAL,
-                            onClick = { onResize((block.plannedMinutes + 10).coerceAtMost(120)) },
-                        )
-                        TuduChip(
-                            text = "30m",
-                            style = TuduChipStyle.NEUTRAL,
-                            onClick = { onResize(30) },
+                        TuduDropdown(
+                            selected = block.plannedMinutes,
+                            options = durationOptions,
+                            optionLabel = { "${it}m" },
+                            onSelect = { mins ->
+                                if (mins != null) onResize(mins)
+                            },
+                            prefixLabel = "Duration",
+                            size = TuduPillSize.SM,
+                            popoverWidth = 176.dp,
                         )
                         if (canMoveUp) {
-                            TuduChip(text = "Move Up", style = TuduChipStyle.GLASS_PILL, onClick = onMoveUp)
+                            TuduPill(
+                                onClick = onMoveUp,
+                                size = TuduPillSize.SM,
+                                variant = TuduPillVariant.GLASS,
+                                label = "Up",
+                            )
                         }
                         if (canMoveDown) {
-                            TuduChip(text = "Move Down", style = TuduChipStyle.GLASS_PILL, onClick = onMoveDown)
+                            TuduPill(
+                                onClick = onMoveDown,
+                                size = TuduPillSize.SM,
+                                variant = TuduPillVariant.GLASS,
+                                label = "Down",
+                            )
                         }
                     }
                 }
@@ -912,25 +940,24 @@ private fun BreakConnectorTimelineRow(
                 }
             }
 
-            // Inline 2-tap per-break override: 5m | 10m | 15m | Skip
+            // Inline per-break override dropdown: 5 min | 10 min | 15 min | Skip break
             AnimatedVisibility(visible = isEditing && block.status == BlockStatus.UPCOMING) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    listOf(5, 10, 15).forEach { mins ->
-                        TuduChip(
-                            text = "${mins}m",
-                            style = if (block.plannedMinutes == mins) TuduChipStyle.GLASS_PILL else TuduChipStyle.NEUTRAL,
-                            onClick = { onSelectOverride(BreakOverride.Minutes(mins)) },
-                        )
-                    }
-                    TuduChip(
-                        text = "Skip",
-                        style = TuduChipStyle.OVERDUE,
-                        onClick = { onSelectOverride(BreakOverride.Skip) },
-                    )
+                val currentChoice = BreakOverrideChoice.entries.firstOrNull {
+                    val ov = it.override
+                    ov is BreakOverride.Minutes && ov.minutes == block.plannedMinutes
                 }
+                TuduDropdown(
+                    selected = currentChoice,
+                    options = BreakOverrideChoice.entries,
+                    optionLabel = { it.label },
+                    onSelect = { choice ->
+                        if (choice != null) onSelectOverride(choice.override)
+                    },
+                    prefixLabel = "Break",
+                    noneLabel = "${block.plannedMinutes} min",
+                    size = TuduPillSize.SM,
+                    popoverWidth = 188.dp,
+                )
             }
         }
     }
@@ -1095,24 +1122,21 @@ private fun WorkWindowEditorSheet(
                 onMinus = { endMin = (endMin - 30).coerceAtLeast(startMin + 30) },
                 onPlus = { endMin = (endMin + 30).coerceAtMost(23 * 60 + 30) },
             )
-            Row(
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 BasicText(
                     text = "Default Break",
                     style = AppTheme.typography.bodyMd.copy(color = colors.textPrimary),
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(5, 10, 15).forEach { m ->
-                        TuduChip(
-                            text = "${m}m",
-                            style = if (breakMin == m) TuduChipStyle.GLASS_PILL else TuduChipStyle.NEUTRAL,
-                            onClick = { breakMin = m },
-                        )
-                    }
-                }
+                TuduSegmentedSwitcher(
+                    options = listOf(5, 10, 15),
+                    selectedOption = if (breakMin in listOf(5, 10, 15)) breakMin else 10,
+                    onSelect = { breakMin = it },
+                    labelFor = { "${it}m" },
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
 
             Row(
@@ -1157,12 +1181,12 @@ private fun StepperRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            TuduChip(text = "−30m", style = TuduChipStyle.NEUTRAL, onClick = onMinus)
+            TuduPill(onClick = onMinus, size = TuduPillSize.SM, variant = TuduPillVariant.TONAL, label = "−30m")
             BasicText(
                 text = valueText,
                 style = AppTheme.typography.titleMd.tabular().copy(color = colors.textHero),
             )
-            TuduChip(text = "+30m", style = TuduChipStyle.NEUTRAL, onClick = onPlus)
+            TuduPill(onClick = onPlus, size = TuduPillSize.SM, variant = TuduPillVariant.TONAL, label = "+30m")
         }
     }
 }
@@ -1171,6 +1195,8 @@ private fun StepperRow(
 private fun PullTasksPickerSheet(
     openTasks: List<TaskItem>,
     queuedTaskIds: Set<String>,
+    selectedSharedDurationMinutes: Int?,
+    onSelectSharedDuration: (Int?) -> Unit,
     onPullSingle: (TaskItem) -> Unit,
     onPullAllPinned: () -> Unit,
     onDismiss: () -> Unit,
@@ -1221,8 +1247,26 @@ private fun PullTasksPickerSheet(
                     text = "Pull Tasks into Focus",
                     style = AppTheme.typography.headlineMd.copy(color = colors.textPrimary),
                 )
-                TuduButton(text = "Done", style = TuduButtonStyle.GHOST, onClick = onDismiss)
+                TuduPill(
+                    onClick = onDismiss,
+                    size = TuduPillSize.MD,
+                    variant = TuduPillVariant.GLASS,
+                    label = "Done",
+                    animationPreset = PillAnimationPreset.POP,
+                )
             }
+
+            TuduDropdown(
+                selected = selectedSharedDurationMinutes,
+                options = FOCUS_BLOCK_DURATION_OPTIONS,
+                optionLabel = { "${it}m" },
+                onSelect = onSelectSharedDuration,
+                prefixLabel = "Default duration",
+                noneLabel = "Task est. (30m)",
+                allowNone = true,
+                size = TuduPillSize.SM,
+                fillWidth = true,
+            )
 
             if (pinned.isNotEmpty()) {
                 TuduButton(
@@ -1269,10 +1313,11 @@ private fun PullTasksPickerSheet(
                                         style = AppTheme.typography.labelSm.tabular().copy(color = colors.textMuted),
                                     )
                                 }
-                                TuduChip(
-                                    text = if (alreadyQueued) "Queued" else "+ Add",
-                                    style = if (alreadyQueued) TuduChipStyle.NEUTRAL else TuduChipStyle.GLASS_PILL,
+                                TuduPill(
                                     onClick = { onPullSingle(task) },
+                                    size = TuduPillSize.SM,
+                                    variant = if (alreadyQueued) TuduPillVariant.TONAL else TuduPillVariant.GLASS,
+                                    label = if (alreadyQueued) "Queued" else "+ Add",
                                 )
                             }
                         }

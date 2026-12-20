@@ -1,7 +1,6 @@
 package com.hyder.tudu.feature.focus
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -26,6 +25,9 @@ import com.hyder.tudu.core.designsystem.AppTheme
 import com.hyder.tudu.core.designsystem.TuduButton
 import com.hyder.tudu.core.designsystem.TuduButtonStyle
 import com.hyder.tudu.core.designsystem.TuduDropdownPill
+import com.hyder.tudu.core.designsystem.TuduPill
+import com.hyder.tudu.core.designsystem.TuduPillSize
+import com.hyder.tudu.core.designsystem.TuduPillVariant
 import com.hyder.tudu.core.designsystem.TuduSegmentedSwitcher
 import com.hyder.tudu.core.designsystem.liquidGlassSurface
 import com.hyder.tudu.core.designsystem.tabular
@@ -139,18 +141,15 @@ fun BlockEndDecisionSheet(
                     }
 
                     // Muted Amber Overtime Pill
-                    Box(
-                        modifier = Modifier
-                            .clip(AppTheme.shapes.pill)
-                            .background(colors.bgSurface2.copy(alpha = 0.80f), AppTheme.shapes.pill)
-                            .border(1.dp, colors.financeWarn.copy(alpha = 0.32f), AppTheme.shapes.pill)
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                    ) {
-                        BasicText(
-                            text = overtimeText,
-                            style = AppTheme.typography.labelMd.tabular().copy(color = colors.financeWarn),
-                        )
-                    }
+                    TuduPill(
+                        onClick = null,
+                        size = TuduPillSize.SM,
+                        variant = TuduPillVariant.OUTLINED,
+                        label = overtimeText,
+                        containerColor = colors.bgSurface2.copy(alpha = 0.80f),
+                        contentColor = colors.financeWarn,
+                        outlineColor = colors.financeWarn.copy(alpha = 0.32f),
+                    )
                 }
 
                 BasicText(

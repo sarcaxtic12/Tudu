@@ -45,13 +45,15 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.hyder.tudu.core.designsystem.AppTheme
+import com.hyder.tudu.core.designsystem.PillAnimationPreset
 import com.hyder.tudu.core.designsystem.TuduButton
 import com.hyder.tudu.core.designsystem.TuduButtonStyle
-import com.hyder.tudu.core.designsystem.TuduChip
-import com.hyder.tudu.core.designsystem.TuduChipStyle
 import com.hyder.tudu.core.designsystem.TuduIcon
 import com.hyder.tudu.core.designsystem.TuduIconGlyph
 import com.hyder.tudu.core.designsystem.TuduMatteCard
+import com.hyder.tudu.core.designsystem.TuduPill
+import com.hyder.tudu.core.designsystem.TuduPillSize
+import com.hyder.tudu.core.designsystem.TuduPillVariant
 import com.hyder.tudu.core.designsystem.TuduSegmentedSwitcher
 import com.hyder.tudu.core.designsystem.TuduTopUtilityBar
 import com.hyder.tudu.core.designsystem.liquidGlassSurface
@@ -126,46 +128,15 @@ private fun PendingInboxMiniPill(
     pendingCount: Int,
     onClick: () -> Unit,
 ) {
-    val colors = AppTheme.colors
-    val interaction = remember { MutableInteractionSource() }
-    Row(
-        modifier = Modifier
-            .defaultMinSize(minHeight = 40.dp)
-            .liquidGlassSurface(
-                shape = AppTheme.shapes.pill,
-                baseColor = colors.bgSurface2.copy(alpha = 0.74f),
-                rimColor = colors.borderGlassRim,
-            )
-            .pillPressFeedback(interaction)
-            .clickable(
-                interactionSource = interaction,
-                indication = null,
-                role = Role.Button,
-                onClick = onClick,
-            )
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        if (pendingCount > 0) {
-            Box(
-                modifier = Modifier
-                    .size(6.dp)
-                    .clip(CircleShape)
-                    .background(colors.priorityPin.copy(alpha = 0.9f), CircleShape),
-            )
-            BasicText(
-                text = "$pendingCount Pending",
-                style = AppTheme.typography.labelMd.tabular().copy(color = colors.textPrimary),
-            )
-        } else {
-            TuduIcon(glyph = TuduIconGlyph.INBOX, tint = colors.textSecondary, size = 14.dp)
-            BasicText(
-                text = "Inbox",
-                style = AppTheme.typography.labelMd.copy(color = colors.textSecondary),
-            )
-        }
-    }
+    TuduPill(
+        onClick = onClick,
+        size = TuduPillSize.MD,
+        variant = TuduPillVariant.GLASS,
+        leadingGlyph = TuduIconGlyph.INBOX,
+        label = if (pendingCount > 0) "$pendingCount Pending" else "Inbox",
+        badgeDot = pendingCount > 0,
+        animationPreset = PillAnimationPreset.POP,
+    )
 }
 
 @Composable
@@ -354,18 +325,20 @@ fun SpendLedgerScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        TuduChip(
-                            text = "Category: ${state.selectedCategoryFilter}",
-                            style = TuduChipStyle.GLASS_PILL,
+                        TuduPill(
+                            onClick = null,
+                            size = TuduPillSize.SM,
+                            variant = TuduPillVariant.GLASS,
                             leadingGlyph = TuduIconGlyph.FILTER,
+                            prefixLabel = "Category",
+                            label = state.selectedCategoryFilter,
                         )
-                        TuduChip(
-                            text = "Clear ×",
-                            style = TuduChipStyle.NEUTRAL,
-                            onClick = {
-                                haptics?.perform(HapticCue.SEGMENT_TICK)
-                                onClearCategoryFilter()
-                            },
+                        TuduPill(
+                            onClick = onClearCategoryFilter,
+                            size = TuduPillSize.SM,
+                            variant = TuduPillVariant.OUTLINED,
+                            leadingGlyph = TuduIconGlyph.CLOSE,
+                            label = "Clear",
                         )
                     }
                 }
@@ -558,9 +531,12 @@ private fun RolloverHeroCard(
             }
 
             Spacer(modifier = Modifier.width(8.dp))
-            HorizonMicroSwitcher(
-                selected = state.horizon,
+            TuduSegmentedSwitcher(
+                options = SpendHorizon.entries,
+                selectedOption = state.horizon,
                 onSelect = onSelectHorizon,
+                labelFor = { it.label },
+                modifier = Modifier.width(158.dp),
             )
         }
 
@@ -623,10 +599,11 @@ private fun RolloverHeroCard(
             }
 
             Spacer(modifier = Modifier.width(8.dp))
-            TuduChip(
-                text = "Edit Budget",
-                style = TuduChipStyle.NEUTRAL,
+            TuduPill(
                 onClick = onEditBudget,
+                size = TuduPillSize.SM,
+                variant = TuduPillVariant.TONAL,
+                label = "Edit Budget",
             )
         }
 
@@ -655,9 +632,9 @@ private fun RolloverHeroCard(
                         text = "ROLLOVER MATH · ${formatMonthKeyLabel(state.selectedMonthKey).uppercase()}",
                         style = AppTheme.typography.labelSm.copy(color = colors.textMuted),
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        TuduChip(text = "‹ Prev", style = TuduChipStyle.NEUTRAL, onClick = { onShiftMonth(-1) })
-                        TuduChip(text = "Next ›", style = TuduChipStyle.NEUTRAL, onClick = { onShiftMonth(1) })
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        TuduPill(onClick = { onShiftMonth(-1) }, size = TuduPillSize.SM, variant = TuduPillVariant.TONAL, label = "‹ Prev")
+                        TuduPill(onClick = { onShiftMonth(1) }, size = TuduPillSize.SM, variant = TuduPillVariant.TONAL, label = "Next ›")
                     }
                 }
                 BreakdownMathRow(
@@ -721,48 +698,6 @@ private fun BreakdownMathRow(
             text = value,
             style = AppTheme.typography.labelMd.tabular().copy(color = valueColor),
         )
-    }
-}
-
-@Composable
-private fun HorizonMicroSwitcher(
-    selected: SpendHorizon,
-    onSelect: (SpendHorizon) -> Unit,
-) {
-    val colors = AppTheme.colors
-    Row(
-        modifier = Modifier
-            .clip(AppTheme.shapes.pill)
-            .background(colors.bgSurface1, AppTheme.shapes.pill)
-            .border(1.dp, colors.borderHairline, AppTheme.shapes.pill)
-            .padding(2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        SpendHorizon.entries.forEach { horizon ->
-            val isSelected = horizon == selected
-            val interaction = remember(horizon) { MutableInteractionSource() }
-            Box(
-                modifier = Modifier
-                    .clip(AppTheme.shapes.pill)
-                    .background(if (isSelected) colors.bgSurface3 else Color.Transparent, AppTheme.shapes.pill)
-                    .pillPressFeedback(interaction)
-                    .clickable(
-                        interactionSource = interaction,
-                        indication = null,
-                        role = Role.Tab,
-                        onClick = { onSelect(horizon) },
-                    )
-                    .padding(horizontal = 9.dp, vertical = 5.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                BasicText(
-                    text = horizon.label,
-                    style = AppTheme.typography.labelSm.copy(
-                        color = if (isSelected) colors.textPrimary else colors.textSecondary,
-                    ),
-                )
-            }
-        }
     }
 }
 
@@ -859,20 +794,13 @@ private fun MonthlyOverrunCalmCard(
                     style = AppTheme.typography.titleMd.tabular().copy(color = colors.textPrimary),
                 )
             }
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        role = Role.Button,
-                        onClick = onDismiss,
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                TuduIcon(glyph = TuduIconGlyph.CLOSE, tint = colors.textMuted, size = 14.dp)
-            }
+            TuduPill(
+                onClick = onDismiss,
+                size = TuduPillSize.SM,
+                variant = TuduPillVariant.GHOST,
+                leadingGlyph = TuduIconGlyph.CLOSE,
+                contentDescription = "Dismiss overrun notice",
+            )
         }
         Spacer(modifier = Modifier.height(4.dp))
         BasicText(
@@ -1136,10 +1064,11 @@ private fun ExcludedLargePurchasesSection(
                                     text = "-${formatCadMinor(item.homeAmountMinor)}",
                                     style = AppTheme.typography.labelLg.tabular().copy(color = colors.textSecondary),
                                 )
-                                TuduChip(
-                                    text = "Restore",
-                                    style = TuduChipStyle.GLASS_PILL,
+                                TuduPill(
                                     onClick = { onRestore(item) },
+                                    size = TuduPillSize.SM,
+                                    variant = TuduPillVariant.GLASS,
+                                    label = "Restore",
                                 )
                             }
                         }
