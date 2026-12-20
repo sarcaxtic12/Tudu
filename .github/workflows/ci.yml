@@ -191,9 +191,7 @@ jobs:
     if: |
       always() &&
       vars.LABSERVER_DEPLOY_ENABLED == 'true' &&
-      github.event_name == 'push' &&
-      github.ref == 'refs/heads/main' &&
-      needs.changes.outputs.ops == 'true' &&
+      (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.changes.outputs.ops == 'true')) &&
       needs.arch-lint.result == 'success' &&
       (needs.server-ci.result == 'success' || needs.server-ci.result == 'skipped') &&
       (needs.release.result == 'success' || needs.release.result == 'skipped')
