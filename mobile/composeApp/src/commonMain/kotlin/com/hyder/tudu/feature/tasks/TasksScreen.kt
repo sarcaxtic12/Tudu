@@ -221,7 +221,7 @@ fun TasksScreen(
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         BasicText(
-                            text = "Tap + Add task... in the dock below to capture your next priority or schedule a Focus block.",
+                            text = "Tap the + button below to capture your next priority or schedule a Focus block.",
                             style = AppTheme.typography.bodySm.copy(color = colors.textSecondary),
                         )
                         Spacer(modifier = Modifier.height(10.dp))

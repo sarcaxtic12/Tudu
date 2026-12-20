@@ -913,6 +913,7 @@ fun TuduTextField(
     modifier: Modifier = Modifier,
     singleLine: Boolean = true,
     maxLines: Int = if (singleLine) 1 else 4,
+    tabularNumerals: Boolean = false,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     keyboardActions: KeyboardActions = KeyboardActions.Default,
     visualTransformation: VisualTransformation = VisualTransformation.None,
@@ -921,6 +922,11 @@ fun TuduTextField(
     val colors = AppTheme.colors
     var focused by remember { mutableStateOf(false) }
     val borderColor = if (focused) colors.borderGlassRim else colors.borderHairline
+    val baseTextStyle = if (tabularNumerals) {
+        AppTheme.typography.bodyMd.tabular()
+    } else {
+        AppTheme.typography.bodyMd
+    }
 
     Row(
         modifier = modifier
@@ -937,7 +943,7 @@ fun TuduTextField(
             if (value.isEmpty()) {
                 BasicText(
                     text = placeholder,
-                    style = AppTheme.typography.bodyMd.copy(color = colors.textMuted),
+                    style = baseTextStyle.copy(color = colors.textMuted),
                     maxLines = maxLines,
                 )
             }
@@ -946,7 +952,7 @@ fun TuduTextField(
                 onValueChange = onValueChange,
                 singleLine = singleLine,
                 maxLines = maxLines,
-                textStyle = AppTheme.typography.bodyMd.copy(color = colors.textPrimary),
+                textStyle = baseTextStyle.copy(color = colors.textPrimary),
                 cursorBrush = SolidColor(colors.textPrimary),
                 keyboardOptions = keyboardOptions,
                 keyboardActions = keyboardActions,

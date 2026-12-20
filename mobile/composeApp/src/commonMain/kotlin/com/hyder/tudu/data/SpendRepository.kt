@@ -196,6 +196,8 @@ class SpendRepository(
         largeThresholdMinor: Long = 15_000L,
         monthlyBudgetMinor: Long = 0L,
         cutoffHour: Int = Temporal.DEFAULT_CUTOFF_HOUR,
+        currencyCode: String = "CAD",
+        cardLast4: String? = null,
     ): TransactionEntity {
         val cleanMerchant = merchantName.trim()
         require(cleanMerchant.isNotEmpty()) { "Merchant name must not be blank" }
@@ -219,12 +221,15 @@ class SpendRepository(
         )
         val finalExcluded = isExcludedLarge || autoExcluded
         val cleanCategory = category.trim().ifEmpty { "Other" }
+        val cleanCurrency = currencyCode.trim().uppercase().ifEmpty { "CAD" }
+        val cleanCardLast4 = cardLast4?.trim()?.takeIf { it.isNotEmpty() }
         val normalizedMerchant = normalizeMerchantKey(cleanMerchant)
 
         val metadata = TransactionMetadata(
             merchantName = cleanMerchant,
             category = cleanCategory,
             source = "MANUAL",
+            cardLast4 = cleanCardLast4,
             largePurchaseFlagged = autoExcluded,
             extraFields = mapOf("normalized_merchant" to JsonPrimitive(normalizedMerchant)),
         )
@@ -239,12 +244,12 @@ class SpendRepository(
             entryType = "PURCHASE",
             txKind = "EXPENSE",
             amountMinor = amountMinor,
-            currencyCode = "CAD",
+            currencyCode = cleanCurrency,
             homeAmountMinor = amountMinor,
             isDiscretionary = 1,
             isExcludedLarge = if (finalExcluded) 1 else 0,
             status = "APPROVED",
-            fxStatus = "DOMESTIC",
+            fxStatus = if (cleanCurrency == "CAD") "DOMESTIC" else "FOREIGN_PENDING",
             occurredAtUtc = nowUtc,
             tzIana = tzIana,
             logicalDate = resolvedLogicalDate,

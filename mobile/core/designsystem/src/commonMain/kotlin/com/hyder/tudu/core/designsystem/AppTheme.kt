@@ -364,16 +364,21 @@ object AppTheme {
         @Composable @ReadOnlyComposable get() = LocalAppMotion.current
 }
 
+fun resolveIsDarkTheme(
+    polarity: ThemePolarity,
+    systemDark: Boolean,
+): Boolean = when (polarity) {
+    ThemePolarity.DARK -> true
+    ThemePolarity.LIGHT -> false
+    ThemePolarity.SYSTEM -> systemDark
+}
+
 fun resolveAppColors(
     polarity: ThemePolarity,
     systemDark: Boolean,
     highContrast: Boolean = false,
 ): AppColors {
-    val useDark = when (polarity) {
-        ThemePolarity.DARK -> true
-        ThemePolarity.LIGHT -> false
-        ThemePolarity.SYSTEM -> systemDark
-    }
+    val useDark = resolveIsDarkTheme(polarity = polarity, systemDark = systemDark)
     return when {
         useDark && highContrast -> DarkHighContrastColors
         useDark -> DarkCharcoalColors

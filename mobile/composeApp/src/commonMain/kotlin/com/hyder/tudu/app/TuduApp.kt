@@ -7,6 +7,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,7 +24,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -38,26 +41,28 @@ import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
 import com.hyder.tudu.core.designsystem.AppTheme
-import com.hyder.tudu.core.designsystem.ConcentricLiquidGlassDock
-import com.hyder.tudu.core.designsystem.DockDetent
+import com.hyder.tudu.core.designsystem.FloatingBottomNavBar
+import com.hyder.tudu.core.designsystem.LocalTuduHaptics
 import com.hyder.tudu.core.designsystem.TuduButton
 import com.hyder.tudu.core.designsystem.TuduButtonStyle
 import com.hyder.tudu.core.designsystem.TuduChip
 import com.hyder.tudu.core.designsystem.TuduChipStyle
+import com.hyder.tudu.core.designsystem.TuduHapticFeedback
 import com.hyder.tudu.core.designsystem.TuduTab
 import com.hyder.tudu.core.designsystem.TuduTheme
 import com.hyder.tudu.core.designsystem.liquidGlassSurface
 import com.hyder.tudu.core.designsystem.rememberDockScrollCollapseState
+import com.hyder.tudu.core.designsystem.resolveIsDarkTheme
 import com.hyder.tudu.data.CORE_SPEND_CATEGORIES
 import com.hyder.tudu.feature.focus.BlockEndDecisionSheet
 import com.hyder.tudu.feature.focus.FocusScreen
-import com.hyder.tudu.feature.focus.FocusTimerDockTray
 import com.hyder.tudu.feature.settings.RawNotificationLogSheet
 import com.hyder.tudu.feature.settings.SettingsSheet
 import com.hyder.tudu.feature.spend.BudgetCustomizationSheet
 import com.hyder.tudu.feature.spend.MonthEndSettlementSheet
 import com.hyder.tudu.feature.spend.PendingInboxSheet
-import com.hyder.tudu.feature.spend.SpendComposerTray
+import com.hyder.tudu.feature.spend.SpendComposerCard
+import com.hyder.tudu.feature.spend.SpendComposerDraft
 import com.hyder.tudu.feature.spend.SpendLedgerScreen
 import com.hyder.tudu.feature.spend.SpendStatsScreen
 import com.hyder.tudu.feature.spend.SpendTabMode
@@ -65,19 +70,18 @@ import com.hyder.tudu.feature.spend.SpendTopBar
 import com.hyder.tudu.feature.spend.TransactionArchiveSheet
 import com.hyder.tudu.feature.spend.TransactionDetailSheet
 import com.hyder.tudu.feature.tasks.TaskArchiveSheet
-import com.hyder.tudu.feature.tasks.TaskComposerTray
+import com.hyder.tudu.feature.tasks.TaskComposerCard
 import com.hyder.tudu.feature.tasks.TasksScreen
 import com.hyder.tudu.shared.AppHaptics
 import com.hyder.tudu.shared.BlockEndAction
-import com.hyder.tudu.shared.BlockStatus
 import com.hyder.tudu.shared.HapticCue
+import com.hyder.tudu.shared.TaskPriority
 import kotlinx.coroutines.delay
 
-private enum class DockTrayMode {
+private enum class ActiveComposer {
     NONE,
-    TASK_COMPOSER,
-    TIMER_CONTROLS,
-    SPEND_COMPOSER,
+    TASK,
+    SPEND,
 }
 
 @Composable
@@ -85,6 +89,7 @@ fun TuduApp(
     controller: TuduAppController,
     haptics: AppHaptics? = controller.dependencies.haptics,
     supportsGlassBlur: Boolean = true,
+    onResolvedDarkThemeChanged: (Boolean) -> Unit = {},
 ) {
     val tasksViewModel = controller.tasksViewModel
     val focusViewModel = controller.focusViewModel
@@ -96,13 +101,98 @@ fun TuduApp(
     val focusState by focusViewModel.uiState.collectAsState()
     val spendState by spendViewModel.uiState.collectAsState()
     val settingsState by settingsViewModel.uiState.collectAsState()
+    val sharedDropdownState by controller.sharedDropdownState.collectAsState()
 
     var selectedTab by remember { mutableStateOf(TuduTab.TASKS) }
-    var dockDetent by remember { mutableStateOf(DockDetent.COLLAPSED) }
-    var dockTrayMode by remember { mutableStateOf(DockTrayMode.NONE) }
+    var activeComposer by remember { mutableStateOf(ActiveComposer.NONE) }
+    var spendDraft by remember { mutableStateOf(SpendComposerDraft()) }
     var showSettingsSheet by remember { mutableStateOf(false) }
 
     val scrollCollapse = rememberDockScrollCollapseState()
+
+    val systemDark = isSystemInDarkTheme()
+    val resolvedDark = resolveIsDarkTheme(
+        polarity = settingsState.polarity,
+        systemDark = systemDark,
+    )
+    var lastReportedDark by remember { mutableStateOf<Boolean?>(null) }
+    SideEffect {
+        if (lastReportedDark != resolvedDark) {
+            lastReportedDark = resolvedDark
+            onResolvedDarkThemeChanged(resolvedDark)
+        }
+    }
+
+    val tuduHaptics = remember(haptics) {
+        object : TuduHapticFeedback {
+            override fun lightTick() {
+                haptics?.perform(HapticCue.SEGMENT_TICK)
+            }
+
+            override fun crispClick() {
+                haptics?.perform(HapticCue.CONFIRM)
+            }
+        }
+    }
+
+    fun openNewTaskComposer() {
+        tasksViewModel.openNewTaskComposer()
+        val shared = controller.sharedDropdownState.value
+        if (shared.priority != null || shared.durationMinutes != null) {
+            tasksViewModel.updateComposerDraft { draft ->
+                draft.copy(
+                    priority = shared.priority ?: draft.priority,
+                    estimatedMinutes = shared.durationMinutes ?: draft.estimatedMinutes,
+                )
+            }
+        }
+        activeComposer = ActiveComposer.TASK
+    }
+
+    fun openNewSpendComposer() {
+        spendDraft = SpendComposerDraft()
+        activeComposer = ActiveComposer.SPEND
+    }
+
+    fun submitActiveComposer() {
+        when (activeComposer) {
+            ActiveComposer.TASK -> {
+                if (tasksState.composerDraft.title.isBlank()) return
+                haptics?.perform(HapticCue.CONFIRM)
+                tasksViewModel.saveComposerDraft { savedTask, scheduleIntoFocus ->
+                    if (scheduleIntoFocus) {
+                        focusViewModel.queueTask(savedTask)
+                    }
+                }
+                controller.resetComposerSelections()
+                activeComposer = ActiveComposer.NONE
+            }
+
+            ActiveComposer.SPEND -> {
+                val minor = spendDraft.parsedMinor ?: return
+                val merchant = spendDraft.merchantInput.trim()
+                if (merchant.isEmpty() || minor <= 0L) return
+                val selectedCardLast4 = settingsState.paymentInstruments
+                    .firstOrNull { it.id == spendDraft.paymentInstrumentId }
+                    ?.last4
+                haptics?.perform(HapticCue.CONFIRM)
+                spendViewModel.logQuickExpense(
+                    merchantName = merchant,
+                    amountMinor = minor,
+                    category = sharedDropdownState.spendCategory ?: "Other",
+                    notes = spendDraft.notesInput.trim().takeIf { it.isNotEmpty() },
+                    isExcludedLarge = spendDraft.excludeFromBudget,
+                    currencyCode = spendDraft.currencyCode,
+                    cardLast4 = selectedCardLast4,
+                )
+                spendDraft = SpendComposerDraft()
+                controller.resetComposerSelections()
+                activeComposer = ActiveComposer.NONE
+            }
+
+            ActiveComposer.NONE -> Unit
+        }
+    }
 
     // Auto-dismiss quiet status banners cleanly across all 3 tabs
     val activeBanner = tasksState.statusBanner ?: focusState.infoBanner ?: spendState.statusBanner
@@ -122,14 +212,15 @@ fun TuduApp(
         reducedTransparency = settingsState.reducedTransparency,
         supportsGlassBlur = supportsGlassBlur,
     ) {
-        val colors = AppTheme.colors
+        CompositionLocalProvider(LocalTuduHaptics provides tuduHaptics) {
+            val colors = AppTheme.colors
 
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(colors.bgCanvas)
-                .nestedScroll(scrollCollapse.nestedScrollConnection),
-        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(colors.bgCanvas)
+                    .nestedScroll(scrollCollapse.nestedScrollConnection),
+            ) {
             // Active Tab Viewport
             when (selectedTab) {
                 TuduTab.TASKS -> TasksScreen(
@@ -153,12 +244,17 @@ fun TuduApp(
                     onMoveTask = { ids, id, delta -> tasksViewModel.moveTaskWithinSection(ids, id, delta) },
                     onEditTask = { task ->
                         tasksViewModel.openEditTaskComposer(task)
-                        dockTrayMode = DockTrayMode.TASK_COMPOSER
-                        dockDetent = DockDetent.FULL
+                        controller.setSharedPriority(task.priority)
+                        controller.setSharedDurationMinutes(
+                            task.estimatedSec?.let { sec -> (sec / 60).coerceAtLeast(1) },
+                        )
+                        controller.setComposerMode(ComposerMode.ADVANCED)
+                        activeComposer = ActiveComposer.TASK
                     },
                     onDeleteTask = { tasksViewModel.deleteTask(it) },
                     onStartFocusNow = { task ->
                         focusViewModel.startFocusOnTask(task)
+                        activeComposer = ActiveComposer.NONE
                         selectedTab = TuduTab.FOCUS
                     },
                     onQueueInFocus = { task ->
@@ -166,9 +262,7 @@ fun TuduApp(
                     },
                     onOpenArchive = { tasksViewModel.openArchiveSheet() },
                     onQuickAddClick = {
-                        tasksViewModel.openNewTaskComposer()
-                        dockTrayMode = DockTrayMode.TASK_COMPOSER
-                        dockDetent = DockDetent.HALF
+                        openNewTaskComposer()
                     },
                 )
 
@@ -220,9 +314,8 @@ fun TuduApp(
                             haptics = haptics,
                             onSelectTabMode = { mode ->
                                 spendViewModel.setTabMode(mode)
-                                if (mode == SpendTabMode.STATS && dockTrayMode == DockTrayMode.SPEND_COMPOSER) {
-                                    dockDetent = DockDetent.COLLAPSED
-                                    dockTrayMode = DockTrayMode.NONE
+                                if (mode == SpendTabMode.STATS && activeComposer == ActiveComposer.SPEND) {
+                                    activeComposer = ActiveComposer.NONE
                                 }
                             },
                             onSelectHorizon = { spendViewModel.setHorizon(it) },
@@ -246,8 +339,7 @@ fun TuduApp(
                             onOpenArchive = { spendViewModel.openArchiveSheet() },
                             onQuickLogClick = {
                                 haptics?.perform(HapticCue.GESTURE_THRESHOLD)
-                                dockTrayMode = DockTrayMode.SPEND_COMPOSER
-                                dockDetent = DockDetent.HALF
+                                openNewSpendComposer()
                             },
                         )
 
@@ -291,12 +383,12 @@ fun TuduApp(
                 }
             }
 
-            // Floating Non-Blocking 4-Second Undo Pill OR Quiet Status Pill above the dock
+            // Floating Non-Blocking 4-Second Undo Pill OR Quiet Status Pill above the floating navbar
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(
-                        bottom = if (focusState.activeTimerMiniBar != null) 204.dp else 148.dp,
+                        bottom = if (focusState.activeTimerMiniBar != null) 144.dp else 88.dp,
                         start = 16.dp,
                         end = 16.dp,
                     ),
@@ -358,45 +450,42 @@ fun TuduApp(
                 }
             }
 
-            // Unified Bottom-Anchored Concentric Liquid Glass Dock (Across All Tabs)
-            val hasExpandableTray = selectedTab == TuduTab.TASKS ||
-                focusState.activeBlock != null ||
-                (selectedTab == TuduTab.SPEND && spendState.tabMode == SpendTabMode.LEDGER)
+            // Floating Bottom Navigation Bar, Contextual +/X Pill, Active Timer Mini-Bar & Composer Card
+            val isComposerOpen = activeComposer != ActiveComposer.NONE
+            val canSubmitComposer = when (activeComposer) {
+                ActiveComposer.TASK -> tasksState.composerDraft.title.isNotBlank()
+                ActiveComposer.SPEND -> spendDraft.canSubmit
+                ActiveComposer.NONE -> false
+            }
+            val submitLabel = when (activeComposer) {
+                ActiveComposer.TASK -> if (tasksState.composerDraft.id != null) "Save" else "Add"
+                ActiveComposer.SPEND -> "Add"
+                ActiveComposer.NONE -> "Add"
+            }
 
-            ConcentricLiquidGlassDock(
+            FloatingBottomNavBar(
                 selectedTab = selectedTab,
                 onSelectTab = { tab ->
-                    haptics?.perform(HapticCue.SEGMENT_TICK)
                     selectedTab = tab
                     scrollCollapse.expand()
-                    if (dockDetent != DockDetent.COLLAPSED) {
-                        dockDetent = DockDetent.COLLAPSED
-                        dockTrayMode = DockTrayMode.NONE
-                    }
+                    activeComposer = ActiveComposer.NONE
                 },
                 modifier = Modifier.align(Alignment.BottomCenter),
-                detent = dockDetent,
-                onDetentChange = { next ->
-                    if (next != DockDetent.COLLAPSED && dockTrayMode == DockTrayMode.NONE) {
-                        dockTrayMode = when {
-                            selectedTab == TuduTab.TASKS -> {
-                                tasksViewModel.openNewTaskComposer()
-                                DockTrayMode.TASK_COMPOSER
-                            }
-                            selectedTab == TuduTab.SPEND && spendState.tabMode == SpendTabMode.LEDGER -> {
-                                DockTrayMode.SPEND_COMPOSER
-                            }
-                            focusState.activeBlock != null -> DockTrayMode.TIMER_CONTROLS
-                            else -> DockTrayMode.NONE
-                        }
-                    }
-                    dockDetent = next
-                    if (next == DockDetent.COLLAPSED) {
-                        dockTrayMode = DockTrayMode.NONE
+                isComposerOpen = isComposerOpen,
+                showPrimaryAddAction = selectedTab == TuduTab.TASKS || selectedTab == TuduTab.SPEND,
+                canSubmitComposer = canSubmitComposer,
+                submitLabel = submitLabel,
+                onPrimaryActionClick = {
+                    when (selectedTab) {
+                        TuduTab.TASKS -> openNewTaskComposer()
+                        TuduTab.SPEND -> openNewSpendComposer()
+                        TuduTab.FOCUS -> Unit
                     }
                 },
-                scrollCollapseState = scrollCollapse,
-                // Active timer tray shown across ALL tabs whenever a focus/break block is active, paused, or in overtime
+                onSubmitComposer = ::submitActiveComposer,
+                onCloseComposer = {
+                    activeComposer = ActiveComposer.NONE
+                },
                 activeTimer = focusState.activeTimerMiniBar,
                 onToggleTimerPause = {
                     val wasPaused = focusState.activeTimerMiniBar?.isPaused == true
@@ -404,121 +493,44 @@ fun TuduApp(
                     focusViewModel.togglePauseResume()
                 },
                 onActiveTimerClick = {
-                    if (selectedTab != TuduTab.FOCUS) {
-                        selectedTab = TuduTab.FOCUS
-                    } else if (focusState.activeBlock != null) {
-                        dockTrayMode = DockTrayMode.TIMER_CONTROLS
-                        dockDetent = DockDetent.HALF
-                    }
+                    activeComposer = ActiveComposer.NONE
+                    selectedTab = TuduTab.FOCUS
                 },
-                onActiveTimerPullUp = {
-                    if (focusState.activeBlock != null) {
-                        dockTrayMode = DockTrayMode.TIMER_CONTROLS
-                    }
-                },
-                quickAddPlaceholder = when (selectedTab) {
-                    TuduTab.TASKS -> "Add task..."
-                    TuduTab.SPEND -> if (spendState.tabMode == SpendTabMode.LEDGER) "Log CAD expense..." else null
-                    TuduTab.FOCUS -> null
-                },
-                onQuickAddClick = {
-                    haptics?.perform(HapticCue.GESTURE_THRESHOLD)
-                    when (selectedTab) {
-                        TuduTab.TASKS -> {
-                            tasksViewModel.openNewTaskComposer()
-                            dockTrayMode = DockTrayMode.TASK_COMPOSER
-                            dockDetent = DockDetent.HALF
-                        }
-                        TuduTab.SPEND -> {
-                            if (spendState.tabMode == SpendTabMode.LEDGER) {
-                                dockTrayMode = DockTrayMode.SPEND_COMPOSER
-                                dockDetent = DockDetent.HALF
-                            }
-                        }
-                        TuduTab.FOCUS -> Unit
-                    }
-                },
-                expandedTrayContent = if (hasExpandableTray) {
-                    { currentDetent ->
-                        when (dockTrayMode) {
-                            DockTrayMode.TASK_COMPOSER -> TaskComposerTray(
+                composerContent = when (activeComposer) {
+                    ActiveComposer.TASK -> {
+                        {
+                            TaskComposerCard(
                                 draft = tasksState.composerDraft,
-                                detent = currentDetent,
+                                composerMode = sharedDropdownState.composerMode,
+                                selectedPriority = sharedDropdownState.priority,
+                                selectedDurationMinutes = sharedDropdownState.durationMinutes,
                                 todayLogicalDate = tasksState.todayLogicalDate,
                                 nowUtcProvider = dependencies.clockUtcMs,
+                                onSelectPriority = { controller.setSharedPriority(it) },
+                                onSelectDurationMinutes = { controller.setSharedDurationMinutes(it) },
+                                onToggleComposerMode = { controller.toggleComposerMode() },
                                 onDraftChange = { tasksViewModel.updateComposerDraft(it) },
-                                onExpandToFull = { dockDetent = DockDetent.FULL },
-                                onSave = {
-                                    haptics?.perform(HapticCue.CONFIRM)
-                                    tasksViewModel.saveComposerDraft { savedTask, scheduleIntoFocus ->
-                                        if (scheduleIntoFocus) {
-                                            focusViewModel.queueTask(savedTask)
-                                        }
-                                    }
-                                    dockDetent = DockDetent.COLLAPSED
-                                    dockTrayMode = DockTrayMode.NONE
-                                },
-                                onCancel = {
-                                    dockDetent = DockDetent.COLLAPSED
-                                    dockTrayMode = DockTrayMode.NONE
-                                },
+                                onSubmit = ::submitActiveComposer,
                             )
-
-                            DockTrayMode.TIMER_CONTROLS -> {
-                                val active = focusState.activeBlock
-                                if (active != null) {
-                                    FocusTimerDockTray(
-                                        activeBlock = active,
-                                        onTogglePauseResume = { focusViewModel.togglePauseResume() },
-                                        onExtend5m = {
-                                            focusViewModel.applyBlockEndAction(
-                                                BlockEndAction.Extend(5, focusState.extendScheduleMode),
-                                            )
-                                        },
-                                        onDoneEarly = {
-                                            if (active.status == BlockStatus.OVERTIME) {
-                                                focusViewModel.applyBlockEndAction(
-                                                    BlockEndAction.CompleteAndAdvance(skipNextBreak = false),
-                                                )
-                                            } else {
-                                                focusViewModel.completeActiveBlockEarly()
-                                            }
-                                        },
-                                        onJumpToFocus = { selectedTab = TuduTab.FOCUS },
-                                        onClose = {
-                                            dockDetent = DockDetent.COLLAPSED
-                                            dockTrayMode = DockTrayMode.NONE
-                                        },
-                                    )
-                                }
-                            }
-
-                            DockTrayMode.SPEND_COMPOSER -> SpendComposerTray(
-                                detent = currentDetent,
-                                onExpandToFull = { dockDetent = DockDetent.FULL },
-                                onSubmit = { merchantName, amountMinor, category, notes, isExcludedLarge ->
-                                    haptics?.perform(HapticCue.CONFIRM)
-                                    spendViewModel.logQuickExpense(
-                                        merchantName = merchantName,
-                                        amountMinor = amountMinor,
-                                        category = category,
-                                        notes = notes,
-                                        isExcludedLarge = isExcludedLarge,
-                                    )
-                                    dockDetent = DockDetent.COLLAPSED
-                                    dockTrayMode = DockTrayMode.NONE
-                                },
-                                onCancel = {
-                                    dockDetent = DockDetent.COLLAPSED
-                                    dockTrayMode = DockTrayMode.NONE
-                                },
-                            )
-
-                            DockTrayMode.NONE -> Unit
                         }
                     }
-                } else {
-                    null
+
+                    ActiveComposer.SPEND -> {
+                        {
+                            SpendComposerCard(
+                                draft = spendDraft,
+                                composerMode = sharedDropdownState.composerMode,
+                                selectedCategory = sharedDropdownState.spendCategory,
+                                paymentInstruments = settingsState.paymentInstruments,
+                                onSelectCategory = { controller.setSharedSpendCategory(it) },
+                                onToggleComposerMode = { controller.toggleComposerMode() },
+                                onDraftChange = { transform -> spendDraft = transform(spendDraft) },
+                                onSubmit = ::submitActiveComposer,
+                            )
+                        }
+                    }
+
+                    ActiveComposer.NONE -> null
                 },
             )
 
@@ -750,6 +762,7 @@ fun TuduApp(
                     onFlushOutbox = { settingsViewModel.flushNotificationOutbox() },
                     onClose = { settingsViewModel.closeRawNotificationLog() },
                 )
+            }
             }
         }
     }

@@ -2,15 +2,19 @@ package com.hyder.tudu
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import com.hyder.tudu.app.AndroidCsvFilePickerBridge
 import com.hyder.tudu.app.AndroidPlatformHaptics
 import com.hyder.tudu.app.TuduApp
+import com.hyder.tudu.core.designsystem.resolveIsDarkTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
@@ -40,7 +44,16 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+
+        val app = application as TuduApplication
+        val controller = app.appController
+        val systemDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+        val initialDark = resolveIsDarkTheme(
+            polarity = controller.settingsViewModel.uiState.value.polarity,
+            systemDark = systemDark,
+        )
+        applySystemBarStyle(initialDark)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -48,7 +61,6 @@ class MainActivity : ComponentActivity() {
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
 
-        val app = application as TuduApplication
         app.csvFilePickerBridge.attach(owner = this) { onResult ->
             pendingCsvResultCallback = onResult
             openCsvDocumentLauncher.launch(
@@ -58,14 +70,31 @@ class MainActivity : ComponentActivity() {
 
         val supportsGlassBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
         val haptics = AndroidPlatformHaptics { window?.decorView }
-        val controller = app.appController
 
         setContent {
             TuduApp(
                 controller = controller,
                 haptics = haptics,
                 supportsGlassBlur = supportsGlassBlur,
+                onResolvedDarkThemeChanged = { isDark ->
+                    applySystemBarStyle(isDark)
+                },
             )
+        }
+    }
+
+    private fun applySystemBarStyle(isDark: Boolean) {
+        val barStyle = if (isDark) {
+            SystemBarStyle.dark(Color.TRANSPARENT)
+        } else {
+            SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+        }
+        enableEdgeToEdge(
+            statusBarStyle = barStyle,
+            navigationBarStyle = barStyle,
+        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = false
         }
     }
 

@@ -386,9 +386,9 @@ fun SpendLedgerScreen(
                         Spacer(modifier = Modifier.height(6.dp))
                         BasicText(
                             text = if (state.monthlyBudgetMinor == 0L) {
-                                "Set a monthly operating budget and tap + Log CAD expense... in the dock below to start tracking."
+                                "Set a monthly operating budget and tap the + button below to start tracking."
                             } else {
-                                "Tap + Log CAD expense... below or approve captures from your top-bar Inbox."
+                                "Tap the + button below or approve captures from your top-bar Inbox."
                             },
                             style = AppTheme.typography.bodySm.copy(color = colors.textSecondary),
                         )

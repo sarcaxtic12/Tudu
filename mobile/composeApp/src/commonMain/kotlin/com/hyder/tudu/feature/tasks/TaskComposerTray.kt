@@ -1,22 +1,23 @@
 package com.hyder.tudu.feature.tasks
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -30,16 +31,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.hyder.tudu.app.ComposerMode
 import com.hyder.tudu.core.designsystem.AppTheme
-import com.hyder.tudu.core.designsystem.DockDetent
-import com.hyder.tudu.core.designsystem.TuduButton
-import com.hyder.tudu.core.designsystem.TuduButtonStyle
-import com.hyder.tudu.core.designsystem.TuduChip
-import com.hyder.tudu.core.designsystem.TuduChipStyle
-import com.hyder.tudu.core.designsystem.TuduIcon
+import com.hyder.tudu.core.designsystem.PillAnimationPreset
+import com.hyder.tudu.core.designsystem.TuduDropdown
 import com.hyder.tudu.core.designsystem.TuduIconGlyph
-import com.hyder.tudu.core.designsystem.TuduSegmentedSwitcher
+import com.hyder.tudu.core.designsystem.TuduModeTogglePill
+import com.hyder.tudu.core.designsystem.TuduPill
+import com.hyder.tudu.core.designsystem.TuduPillSize
+import com.hyder.tudu.core.designsystem.TuduPillVariant
 import com.hyder.tudu.core.designsystem.TuduSwitch
 import com.hyder.tudu.core.designsystem.TuduTextField
 import com.hyder.tudu.data.TaskDraft
@@ -50,419 +53,490 @@ import com.hyder.tudu.shared.TaskSubtask
 import com.hyder.tudu.shared.Temporal
 import com.hyder.tudu.shared.UuidV7
 
+private val TASK_DURATION_OPTIONS_MINUTES: List<Int> = listOf(15, 25, 45, 60, 90)
+private val TASK_REMINDER_OPTIONS_MINUTES: List<Int> = listOf(15, 60, 180)
+private val TASK_REPEAT_OPTIONS: List<RecurrenceFrequency> = listOf(
+    RecurrenceFrequency.DAILY,
+    RecurrenceFrequency.WEEKLY,
+)
+
+private enum class DueDateBucket(val label: String) {
+    TODAY("Today"),
+    TOMORROW("Tomorrow"),
+    IN_THREE_DAYS("+3 days"),
+}
+
 /**
- * Interactive Dock Composer supporting:
- * - D1 (DockDetent.HALF): Compact Quick-Add (title + priority + due + estimate + Add/Expand).
- * - D2 (DockDetent.FULL): Full Composer (notes, subtasks, tags, recurrence, OS reminder, schedule into Focus).
+ * Bottom-anchored Task Composer Card with Basic & Advanced modes.
+ * - Header: "New task" (or "Edit task" when editing).
+ * - Control row: `Priority` [TuduDropdown] (bound to SharedDropdownState) + `Options` [TuduModeTogglePill].
+ * - Basic mode: Compact "Describe your task..." field.
+ * - Advanced mode: Smoothly expands Duration [TuduDropdown], Due & Repeat dropdowns, inline
+ *   sub-tasks (`↳ item (×)` + `↳ + Add a sub-task`), Notes, Reminder dropdown, and Focus switch.
+ * - Submission & dismissal are handled by the bottom floating row's `Add` and `X` pills.
  */
 @Composable
-fun TaskComposerTray(
+fun TaskComposerCard(
     draft: TaskDraft,
-    detent: DockDetent,
+    composerMode: ComposerMode,
+    selectedPriority: TaskPriority?,
+    selectedDurationMinutes: Int?,
     todayLogicalDate: String,
     nowUtcProvider: () -> Long,
+    onSelectPriority: (TaskPriority?) -> Unit,
+    onSelectDurationMinutes: (Int?) -> Unit,
+    onToggleComposerMode: () -> Unit,
     onDraftChange: ((TaskDraft) -> TaskDraft) -> Unit,
-    onExpandToFull: () -> Unit,
-    onSave: () -> Unit,
-    onCancel: () -> Unit,
+    onSubmit: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val colors = AppTheme.colors
-    val isFull = detent == DockDetent.FULL
+    val motion = AppTheme.motion
     val isEditing = draft.id != null
     val tomorrowDate = remember(todayLogicalDate) { Temporal.addDays(todayLogicalDate, 1) }
-    val nextWeekDate = remember(todayLogicalDate) { Temporal.addDays(todayLogicalDate, 3) }
+    val plusThreeDate = remember(todayLogicalDate) { Temporal.addDays(todayLogicalDate, 3) }
 
-    var newSubtaskTitle by remember { mutableStateOf("") }
-    var newTagInput by remember { mutableStateOf("") }
-    var selectedReminderPresetMin by remember(draft.id) {
+    var newSubtaskTitle by remember(draft.id) { mutableStateOf("") }
+    var newTagInput by remember(draft.id) { mutableStateOf("") }
+    var selectedReminderMinutes by remember(draft.id) {
         mutableStateOf<Int?>(if (draft.reminderAtUtc != null) 60 else null)
     }
 
+    val selectedDueBucket = when (draft.dueLocalDate) {
+        todayLogicalDate -> DueDateBucket.TODAY
+        tomorrowDate -> DueDateBucket.TOMORROW
+        plusThreeDate -> DueDateBucket.IN_THREE_DAYS
+        else -> null
+    }
+
+    val selectedRepeat = draft.recurrence?.frequency?.takeIf { it != RecurrenceFrequency.NONE }
+
+    val expandSpec: FiniteAnimationSpec<IntSize> = if (motion.reducedMotion) {
+        snap()
+    } else {
+        spring(
+            dampingRatio = motion.spatialDefault.dampingRatio,
+            stiffness = motion.spatialDefault.stiffness,
+        )
+    }
+    val shrinkSpec: FiniteAnimationSpec<IntSize> = if (motion.reducedMotion) {
+        snap()
+    } else {
+        spring(
+            dampingRatio = motion.standardDefault.dampingRatio,
+            stiffness = motion.standardDefault.stiffness,
+        )
+    }
+    val fadeEnterSpec: FiniteAnimationSpec<Float> = if (motion.reducedMotion) {
+        snap()
+    } else {
+        spring(
+            dampingRatio = motion.effectsDefault.dampingRatio,
+            stiffness = motion.effectsDefault.stiffness,
+        )
+    }
+    val fadeExitSpec: FiniteAnimationSpec<Float> = if (motion.reducedMotion) {
+        snap()
+    } else {
+        spring(
+            dampingRatio = motion.effectsFast.dampingRatio,
+            stiffness = motion.effectsFast.stiffness,
+        )
+    }
+
+    fun commitSubtask() {
+        val clean = newSubtaskTitle.trim()
+        if (clean.isEmpty()) return
+        onDraftChange { cur ->
+            cur.copy(
+                subtasks = cur.subtasks + TaskSubtask(
+                    UuidV7.generate(nowUtcProvider()),
+                    clean,
+                    false,
+                ),
+            )
+        }
+        newSubtaskTitle = ""
+    }
+
+    fun commitTag() {
+        val clean = newTagInput.trim()
+        if (clean.isEmpty()) return
+        onDraftChange { cur -> cur.copy(tags = (cur.tags + clean).distinct()) }
+        newTagInput = ""
+    }
+
     Column(
-        modifier = Modifier
-            .fillMaxSize()
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(max = 420.dp)
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // Header Row
+        // Header
+        BasicText(
+            text = if (isEditing) "Edit task" else "New task",
+            style = AppTheme.typography.titleLg.copy(color = colors.textPrimary),
+        )
+
+        // Control Row: Priority Dropdown + Options Basic/Advanced Direct Mode Toggle
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            BasicText(
-                text = when {
-                    isEditing -> "Edit Task"
-                    isFull -> "New Task"
-                    else -> "Quick Add"
+            TuduDropdown(
+                selected = selectedPriority,
+                options = TaskPriority.entries,
+                optionLabel = { if (it == TaskPriority.HIGH) "High · Pin" else it.label },
+                onSelect = { chosen ->
+                    onSelectPriority(chosen)
+                    onDraftChange { current ->
+                        val resolved = chosen ?: TaskPriority.NORMAL
+                        val suggestedReminder = if (resolved == TaskPriority.HIGH && current.reminderAtUtc == null) {
+                            nowUtcProvider() + 60 * 60_000L
+                        } else {
+                            current.reminderAtUtc
+                        }
+                        current.copy(priority = resolved, reminderAtUtc = suggestedReminder)
+                    }
                 },
-                style = AppTheme.typography.titleLg.copy(color = colors.textPrimary),
+                prefixLabel = "Priority",
+                noneLabel = "None",
+                allowNone = true,
+                openUpward = true,
+                size = TuduPillSize.MD,
+                variant = TuduPillVariant.GLASS,
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (!isFull) {
-                    TuduChip(
-                        text = "More options",
-                        style = TuduChipStyle.GLASS_PILL,
-                        onClick = onExpandToFull,
-                    )
-                }
-                TuduButton(
-                    text = "Cancel",
-                    style = TuduButtonStyle.GHOST,
-                    onClick = onCancel,
-                )
-            }
+
+            TuduModeTogglePill(
+                prefixLabel = "Options",
+                valueLabel = if (composerMode == ComposerMode.BASIC) "Basic" else "Advanced",
+                onToggle = onToggleComposerMode,
+                size = TuduPillSize.MD,
+                variant = TuduPillVariant.GLASS,
+                selected = composerMode == ComposerMode.ADVANCED,
+                contentDescription = if (composerMode == ComposerMode.BASIC) {
+                    "Switch to Advanced options"
+                } else {
+                    "Switch to Basic options"
+                },
+            )
         }
 
-        // Title input
+        // Primary Title Input (Basic & Advanced)
         TuduTextField(
             value = draft.title,
             onValueChange = { text -> onDraftChange { it.copy(title = text) } },
-            placeholder = "What needs focus?",
+            placeholder = "Describe your task...",
             singleLine = true,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-            keyboardActions = KeyboardActions(onDone = {
-                if (draft.title.isNotBlank()) onSave()
-            }),
+            keyboardActions = KeyboardActions(
+                onDone = {
+                    if (draft.title.isNotBlank()) onSubmit()
+                },
+            ),
         )
 
-        // Priority selector (High auto-pins to top)
-        Row(
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        // Advanced Mode Expansion
+        AnimatedVisibility(
+            visible = composerMode == ComposerMode.ADVANCED,
+            enter = expandVertically(animationSpec = expandSpec) + fadeIn(animationSpec = fadeEnterSpec),
+            exit = shrinkVertically(animationSpec = shrinkSpec) + fadeOut(animationSpec = fadeExitSpec),
         ) {
-            TaskPriority.entries.forEach { priority ->
-                val selected = draft.priority == priority
-                TuduChip(
-                    text = if (priority == TaskPriority.HIGH) "High · Pin" else priority.label,
-                    style = when {
-                        selected && priority == TaskPriority.HIGH -> TuduChipStyle.PRIORITY_PIN
-                        selected -> TuduChipStyle.GLASS_PILL
-                        else -> TuduChipStyle.NEUTRAL
-                    },
-                    leadingGlyph = if (priority == TaskPriority.HIGH) TuduIconGlyph.PIN else null,
-                    onClick = {
-                        onDraftChange { current ->
-                            // Suggest persistent OS reminder when selecting High priority if unset
-                            val suggestedReminder = if (priority == TaskPriority.HIGH && current.reminderAtUtc == null) {
-                                nowUtcProvider() + 60 * 60_000L
-                            } else {
-                                current.reminderAtUtc
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                // Duration, Due bucket, Repeat & Reminder dropdowns (zero raw chip walls)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TuduDropdown(
+                        selected = selectedDurationMinutes,
+                        options = TASK_DURATION_OPTIONS_MINUTES,
+                        optionLabel = { "${it}m" },
+                        onSelect = { mins ->
+                            onSelectDurationMinutes(mins)
+                            onDraftChange { it.copy(estimatedMinutes = mins) }
+                        },
+                        prefixLabel = "Duration",
+                        noneLabel = "None",
+                        allowNone = true,
+                        openUpward = true,
+                        size = TuduPillSize.MD,
+                        variant = TuduPillVariant.GLASS,
+                    )
+
+                    TuduDropdown(
+                        selected = selectedDueBucket,
+                        options = DueDateBucket.entries,
+                        optionLabel = { it.label },
+                        onSelect = { bucket ->
+                            val resolvedDate = when (bucket) {
+                                DueDateBucket.TODAY -> todayLogicalDate
+                                DueDateBucket.TOMORROW -> tomorrowDate
+                                DueDateBucket.IN_THREE_DAYS -> plusThreeDate
+                                null -> null
                             }
-                            current.copy(priority = priority, reminderAtUtc = suggestedReminder)
-                        }
-                    },
-                )
-            }
-        }
+                            onDraftChange { it.copy(dueLocalDate = resolvedDate) }
+                        },
+                        prefixLabel = "Due",
+                        noneLabel = "None",
+                        allowNone = true,
+                        openUpward = true,
+                        size = TuduPillSize.MD,
+                        variant = TuduPillVariant.GLASS,
+                    )
 
-        // Due Date + Duration Estimate compact pills
-        Row(
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            TuduChip(
-                text = "Today",
-                style = if (draft.dueLocalDate == todayLogicalDate) TuduChipStyle.GLASS_PILL else TuduChipStyle.NEUTRAL,
-                leadingGlyph = TuduIconGlyph.CALENDAR,
-                onClick = { onDraftChange { it.copy(dueLocalDate = todayLogicalDate) } },
-            )
-            TuduChip(
-                text = "Tomorrow",
-                style = if (draft.dueLocalDate == tomorrowDate) TuduChipStyle.GLASS_PILL else TuduChipStyle.NEUTRAL,
-                onClick = { onDraftChange { it.copy(dueLocalDate = tomorrowDate) } },
-            )
-            TuduChip(
-                text = "+3 days",
-                style = if (draft.dueLocalDate == nextWeekDate) TuduChipStyle.GLASS_PILL else TuduChipStyle.NEUTRAL,
-                onClick = { onDraftChange { it.copy(dueLocalDate = nextWeekDate) } },
-            )
-            TuduChip(
-                text = "No date",
-                style = if (draft.dueLocalDate == null) TuduChipStyle.GLASS_PILL else TuduChipStyle.NEUTRAL,
-                onClick = { onDraftChange { it.copy(dueLocalDate = null) } },
-            )
-        }
+                    TuduDropdown(
+                        selected = selectedRepeat,
+                        options = TASK_REPEAT_OPTIONS,
+                        optionLabel = { it.label },
+                        onSelect = { freq ->
+                            onDraftChange { cur ->
+                                val nextRule = when (freq) {
+                                    RecurrenceFrequency.DAILY -> RecurrenceRule(RecurrenceFrequency.DAILY)
+                                    RecurrenceFrequency.WEEKLY -> RecurrenceRule(
+                                        RecurrenceFrequency.WEEKLY,
+                                        cur.recurrence?.daysOfWeek.orEmpty(),
+                                    )
+                                    RecurrenceFrequency.NONE, null -> null
+                                }
+                                cur.copy(recurrence = nextRule)
+                            }
+                        },
+                        prefixLabel = "Repeat",
+                        noneLabel = "None",
+                        allowNone = true,
+                        openUpward = true,
+                        size = TuduPillSize.MD,
+                        variant = TuduPillVariant.GLASS,
+                    )
 
-        // Duration Estimates
-        Row(
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            listOf(15, 30, 45, 60, 90, 120).forEach { mins ->
-                val selected = draft.estimatedMinutes == mins
-                val label = if (mins >= 60) {
-                    val h = mins / 60
-                    val rem = mins % 60
-                    if (rem == 0) "${h}h" else "${h}h ${rem}m"
-                } else {
-                    "${mins}m"
+                    TuduDropdown(
+                        selected = if (draft.reminderAtUtc != null) selectedReminderMinutes else null,
+                        options = TASK_REMINDER_OPTIONS_MINUTES,
+                        optionLabel = { mins ->
+                            if (mins >= 60) "In ${mins / 60}h" else "In ${mins}m"
+                        },
+                        onSelect = { mins ->
+                            selectedReminderMinutes = mins
+                            onDraftChange {
+                                it.copy(
+                                    reminderAtUtc = mins?.let { m -> nowUtcProvider() + m * 60_000L },
+                                )
+                            }
+                        },
+                        prefixLabel = "Reminder",
+                        noneLabel = "Off",
+                        allowNone = true,
+                        openUpward = true,
+                        size = TuduPillSize.MD,
+                        variant = TuduPillVariant.GLASS,
+                    )
                 }
-                TuduChip(
-                    text = label,
-                    style = if (selected) TuduChipStyle.GLASS_PILL else TuduChipStyle.NEUTRAL,
-                    leadingGlyph = if (selected) TuduIconGlyph.CLOCK else null,
-                    onClick = {
-                        onDraftChange { it.copy(estimatedMinutes = if (it.estimatedMinutes == mins) null else mins) }
-                    },
-                )
-            }
-        }
 
-        // Full Composer (D2) extra fields
-        if (isFull) {
-            // Notes
-            TuduTextField(
-                value = draft.notes,
-                onValueChange = { notes -> onDraftChange { it.copy(notes = notes) } },
-                placeholder = "Notes or acceptance criteria...",
-                singleLine = false,
-                maxLines = 3,
-            )
-
-            // Subtasks Editor
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                BasicText(
-                    text = "SUBTASKS",
-                    style = AppTheme.typography.labelSm.copy(color = colors.textMuted),
-                )
-                draft.subtasks.forEach { st ->
+                // Weekly recurrence day-of-week selector when Weekly is chosen
+                if (selectedRepeat == RecurrenceFrequency.WEEKLY) {
+                    val selectedDays = draft.recurrence.daysOfWeek
+                    val dayLabels = listOf(
+                        0 to "Sun",
+                        1 to "Mon",
+                        2 to "Tue",
+                        3 to "Wed",
+                        4 to "Thu",
+                        5 to "Fri",
+                        6 to "Sat",
+                    )
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(AppTheme.shapes.subCard)
-                            .background(colors.bgSurfaceLow, AppTheme.shapes.subCard)
-                            .border(1.dp, colors.borderHairline, AppTheme.shapes.subCard)
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        BasicText(
-                            text = st.title,
-                            style = AppTheme.typography.bodySm.copy(color = colors.textPrimary),
-                            modifier = Modifier.weight(1f),
-                        )
-                        Box(
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null,
-                                    onClick = {
-                                        onDraftChange { cur -> cur.copy(subtasks = cur.subtasks.filterNot { it.id == st.id }) }
-                                    },
-                                ),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            TuduIcon(glyph = TuduIconGlyph.CLOSE, tint = colors.textMuted, size = 14.dp)
-                        }
-                    }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    TuduTextField(
-                        value = newSubtaskTitle,
-                        onValueChange = { newSubtaskTitle = it },
-                        placeholder = "Add subtask...",
-                        modifier = Modifier.weight(1f),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                        keyboardActions = KeyboardActions(onDone = {
-                            val clean = newSubtaskTitle.trim()
-                            if (clean.isNotEmpty()) {
-                                onDraftChange { cur ->
-                                    cur.copy(subtasks = cur.subtasks + TaskSubtask(UuidV7.generate(nowUtcProvider()), clean, false))
-                                }
-                                newSubtaskTitle = ""
-                            }
-                        }),
-                    )
-                    TuduButton(
-                        text = "Add",
-                        style = TuduButtonStyle.SECONDARY_GLASS,
-                        enabled = newSubtaskTitle.isNotBlank(),
-                        onClick = {
-                            val clean = newSubtaskTitle.trim()
-                            if (clean.isNotEmpty()) {
-                                onDraftChange { cur ->
-                                    cur.copy(subtasks = cur.subtasks + TaskSubtask(UuidV7.generate(nowUtcProvider()), clean, false))
-                                }
-                                newSubtaskTitle = ""
-                            }
-                        },
-                    )
-                }
-            }
-
-            // Tags Editor
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                BasicText(
-                    text = "TAGS",
-                    style = AppTheme.typography.labelSm.copy(color = colors.textMuted),
-                )
-                if (draft.tags.isNotEmpty()) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        draft.tags.forEach { tag ->
-                            TuduChip(
-                                text = "$tag ×",
-                                style = TuduChipStyle.GLASS_PILL,
-                                onClick = {
-                                    onDraftChange { cur -> cur.copy(tags = cur.tags - tag) }
-                                },
-                            )
-                        }
-                    }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    TuduTextField(
-                        value = newTagInput,
-                        onValueChange = { newTagInput = it },
-                        placeholder = "Tag (e.g. School, Work, Finance)",
-                        modifier = Modifier.weight(1f),
-                    )
-                    TuduButton(
-                        text = "+ Tag",
-                        style = TuduButtonStyle.SECONDARY_GLASS,
-                        enabled = newTagInput.isNotBlank(),
-                        onClick = {
-                            val clean = newTagInput.trim()
-                            if (clean.isNotEmpty()) {
-                                onDraftChange { cur -> cur.copy(tags = (cur.tags + clean).distinct()) }
-                                newTagInput = ""
-                            }
-                        },
-                    )
-                }
-            }
-
-            // Recurrence Rule
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                BasicText(
-                    text = "RECURRENCE",
-                    style = AppTheme.typography.labelSm.copy(color = colors.textMuted),
-                )
-                val currentFreq = draft.recurrence?.frequency ?: RecurrenceFrequency.NONE
-                TuduSegmentedSwitcher(
-                    options = RecurrenceFrequency.entries,
-                    selectedOption = currentFreq,
-                    onSelect = { freq ->
-                        onDraftChange { cur ->
-                            val nextRule = when (freq) {
-                                RecurrenceFrequency.NONE -> null
-                                RecurrenceFrequency.DAILY -> RecurrenceRule(RecurrenceFrequency.DAILY)
-                                RecurrenceFrequency.WEEKLY -> RecurrenceRule(RecurrenceFrequency.WEEKLY, cur.recurrence?.daysOfWeek.orEmpty())
-                            }
-                            cur.copy(recurrence = nextRule)
-                        }
-                    },
-                    labelFor = { it.label },
-                    modifier = Modifier.fillMaxWidth(),
-                    compactRectangular = true,
-                )
-                if (currentFreq == RecurrenceFrequency.WEEKLY) {
-                    val selectedDays = draft.recurrence?.daysOfWeek.orEmpty()
-                    val dayLabels = listOf(0 to "Sun", 1 to "Mon", 2 to "Tue", 3 to "Wed", 4 to "Thu", 5 to "Fri", 6 to "Sat")
-                    Row(
-                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         dayLabels.forEach { (dayIdx, label) ->
                             val isSelected = dayIdx in selectedDays
-                            TuduChip(
-                                text = label,
-                                style = if (isSelected) TuduChipStyle.GLASS_PILL else TuduChipStyle.NEUTRAL,
+                            TuduPill(
                                 onClick = {
                                     val nextDays = if (isSelected) selectedDays - dayIdx else selectedDays + dayIdx
                                     onDraftChange { cur ->
                                         cur.copy(recurrence = RecurrenceRule(RecurrenceFrequency.WEEKLY, nextDays))
                                     }
                                 },
+                                size = TuduPillSize.SM,
+                                variant = if (isSelected) TuduPillVariant.GLASS else TuduPillVariant.TONAL,
+                                label = label,
+                                selected = isSelected,
+                                animationPreset = PillAnimationPreset.SETTLE,
                             )
                         }
                     }
                 }
-            }
 
-            // Persistent OS Reminder presets
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                BasicText(
-                    text = "PERSISTENT OS REMINDER",
-                    style = AppTheme.typography.labelSm.copy(color = colors.textMuted),
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    val hasReminder = draft.reminderAtUtc != null
-                    TuduChip(
-                        text = "Off",
-                        style = if (!hasReminder) TuduChipStyle.GLASS_PILL else TuduChipStyle.NEUTRAL,
-                        onClick = {
-                            selectedReminderPresetMin = null
-                            onDraftChange { it.copy(reminderAtUtc = null) }
-                        },
-                    )
-                    listOf(15 to "In 15m", 60 to "In 1h", 180 to "In 3h").forEach { (mins, label) ->
-                        val isPresetActive = hasReminder && selectedReminderPresetMin == mins
-                        TuduChip(
-                            text = label,
-                            style = if (isPresetActive) TuduChipStyle.PRIORITY_PIN else TuduChipStyle.NEUTRAL,
-                            leadingGlyph = TuduIconGlyph.BELL,
-                            onClick = {
-                                selectedReminderPresetMin = mins
-                                onDraftChange { it.copy(reminderAtUtc = nowUtcProvider() + mins * 60_000L) }
+                // Inline Sub-tasks (`↳ item (×)` + `↳ + Add a sub-task`)
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    draft.subtasks.forEach { subtask ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(AppTheme.shapes.subCard)
+                                .background(colors.bgSurfaceLow.copy(alpha = 0.85f), AppTheme.shapes.subCard)
+                                .border(1.dp, colors.borderHairline, AppTheme.shapes.subCard)
+                                .padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            BasicText(
+                                text = "↳",
+                                style = AppTheme.typography.bodySm.copy(color = colors.textMuted),
+                            )
+                            BasicText(
+                                text = subtask.title,
+                                style = AppTheme.typography.bodySm.copy(color = colors.textPrimary),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TuduPill(
+                                onClick = {
+                                    onDraftChange { cur ->
+                                        cur.copy(subtasks = cur.subtasks.filterNot { it.id == subtask.id })
+                                    }
+                                },
+                                size = TuduPillSize.SM,
+                                variant = TuduPillVariant.GHOST,
+                                leadingGlyph = TuduIconGlyph.CLOSE,
+                                animationPreset = PillAnimationPreset.SETTLE,
+                                contentDescription = "Remove sub-task",
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        BasicText(
+                            text = "↳",
+                            style = AppTheme.typography.bodyMd.copy(color = colors.textMuted),
+                            modifier = Modifier.padding(start = 4.dp),
+                        )
+                        TuduTextField(
+                            value = newSubtaskTitle,
+                            onValueChange = { newSubtaskTitle = it },
+                            placeholder = "+ Add a sub-task",
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(onDone = { commitSubtask() }),
+                            modifier = Modifier.weight(1f),
+                            trailingContent = if (newSubtaskTitle.isNotBlank()) {
+                                {
+                                    TuduPill(
+                                        onClick = ::commitSubtask,
+                                        size = TuduPillSize.SM,
+                                        variant = TuduPillVariant.TONAL,
+                                        leadingGlyph = TuduIconGlyph.PLUS,
+                                        animationPreset = PillAnimationPreset.POP,
+                                        contentDescription = "Add sub-task",
+                                    )
+                                }
+                            } else {
+                                null
                             },
                         )
                     }
                 }
-            }
 
-            // Queue into Focus toggle
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    BasicText(
-                        text = "Schedule into Focus",
-                        style = AppTheme.typography.bodyMd.copy(color = colors.textPrimary),
-                    )
-                    BasicText(
-                        text = "Queue directly into today's Work Segmenter",
-                        style = AppTheme.typography.labelSm.copy(color = colors.textMuted),
+                // Notes
+                TuduTextField(
+                    value = draft.notes,
+                    onValueChange = { notes -> onDraftChange { it.copy(notes = notes) } },
+                    placeholder = "Notes (optional)...",
+                    singleLine = false,
+                    maxLines = 3,
+                )
+
+                // Tags (compact inline)
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (draft.tags.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            draft.tags.forEach { tag ->
+                                TuduPill(
+                                    onClick = {
+                                        onDraftChange { cur -> cur.copy(tags = cur.tags - tag) }
+                                    },
+                                    size = TuduPillSize.SM,
+                                    variant = TuduPillVariant.GLASS,
+                                    label = tag,
+                                    trailingGlyph = TuduIconGlyph.CLOSE,
+                                    animationPreset = PillAnimationPreset.SETTLE,
+                                    contentDescription = "Remove tag $tag",
+                                )
+                            }
+                        }
+                    }
+                    TuduTextField(
+                        value = newTagInput,
+                        onValueChange = { newTagInput = it },
+                        placeholder = "Add tag (optional)...",
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = { commitTag() }),
+                        trailingContent = if (newTagInput.isNotBlank()) {
+                            {
+                                TuduPill(
+                                    onClick = ::commitTag,
+                                    size = TuduPillSize.SM,
+                                    variant = TuduPillVariant.TONAL,
+                                    leadingGlyph = TuduIconGlyph.PLUS,
+                                    animationPreset = PillAnimationPreset.POP,
+                                    contentDescription = "Add tag",
+                                )
+                            }
+                        } else {
+                            null
+                        },
                     )
                 }
-                TuduSwitch(
-                    checked = draft.scheduleIntoFocus,
-                    onCheckedChange = { checked -> onDraftChange { it.copy(scheduleIntoFocus = checked) } },
-                )
+
+                // Schedule into Focus toggle
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        BasicText(
+                            text = "Queue in Focus",
+                            style = AppTheme.typography.bodyMd.copy(color = colors.textPrimary),
+                        )
+                        BasicText(
+                            text = "Add straight to today's Focus schedule",
+                            style = AppTheme.typography.labelSm.copy(color = colors.textMuted),
+                        )
+                    }
+                    TuduSwitch(
+                        checked = draft.scheduleIntoFocus,
+                        onCheckedChange = { checked ->
+                            onDraftChange { it.copy(scheduleIntoFocus = checked) }
+                        },
+                    )
+                }
             }
         }
-
-        // Primary Save CTA
-        TuduButton(
-            text = when {
-                isEditing -> "Save Changes"
-                draft.scheduleIntoFocus -> "Add & Queue in Focus"
-                else -> "Add Task"
-            },
-            style = TuduButtonStyle.PRIMARY_MONOCHROME,
-            enabled = draft.title.isNotBlank(),
-            onClick = onSave,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Spacer(modifier = Modifier.height(8.dp))
     }
 }

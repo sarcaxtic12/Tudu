@@ -4,9 +4,14 @@ import com.hyder.tudu.feature.focus.FocusViewModel
 import com.hyder.tudu.feature.settings.SettingsViewModel
 import com.hyder.tudu.feature.spend.SpendViewModel
 import com.hyder.tudu.feature.tasks.TasksViewModel
+import com.hyder.tudu.shared.TaskPriority
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 
 /**
  * Process/controller-retained holder for [TasksViewModel], [FocusViewModel], [SpendViewModel],
@@ -75,6 +80,50 @@ class TuduAppController(
         csvFilePicker = dependencies.csvFilePicker,
         tzIanaProvider = dependencies.tzIanaProvider,
     )
+
+    private val _sharedDropdownState = MutableStateFlow(SharedDropdownState())
+    val sharedDropdownState: StateFlow<SharedDropdownState> = _sharedDropdownState.asStateFlow()
+
+    fun setSharedPriority(priority: TaskPriority?) {
+        _sharedDropdownState.update { it.copy(priority = priority) }
+    }
+
+    fun setSharedDurationMinutes(durationMinutes: Int?) {
+        _sharedDropdownState.update { it.copy(durationMinutes = durationMinutes) }
+    }
+
+    fun setSharedSpendCategory(category: String?) {
+        _sharedDropdownState.update { it.copy(spendCategory = category) }
+    }
+
+    fun toggleComposerMode() {
+        _sharedDropdownState.update { current ->
+            val next = if (current.composerMode == ComposerMode.BASIC) {
+                ComposerMode.ADVANCED
+            } else {
+                ComposerMode.BASIC
+            }
+            current.copy(composerMode = next)
+        }
+    }
+
+    fun setComposerMode(mode: ComposerMode) {
+        _sharedDropdownState.update { it.copy(composerMode = mode) }
+    }
+
+    /**
+     * Resets dropdown selections back to `null` ("None") after saving while preserving
+     * the user's preferred [ComposerMode].
+     */
+    fun resetComposerSelections() {
+        _sharedDropdownState.update { current ->
+            current.copy(
+                priority = null,
+                durationMinutes = null,
+                spendCategory = null,
+            )
+        }
+    }
 
     /**
      * Called when the foreground Activity resumes (refreshes logical day cutoff rollover,

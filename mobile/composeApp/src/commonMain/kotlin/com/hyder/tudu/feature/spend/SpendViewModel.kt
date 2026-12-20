@@ -343,6 +343,8 @@ class SpendViewModel(
         category: String,
         notes: String? = null,
         isExcludedLarge: Boolean = false,
+        currencyCode: String = "CAD",
+        cardLast4: String? = null,
     ) {
         val cleanMerchant = merchantName.trim()
         if (cleanMerchant.isEmpty() || amountMinor <= 0L) return
@@ -362,6 +364,8 @@ class SpendViewModel(
                     largeThresholdMinor = preferences.largePurchaseThresholdMinor,
                     monthlyBudgetMinor = _uiState.value.monthlyBudgetMinor,
                     cutoffHour = preferences.logicalDayCutoffHour,
+                    currencyCode = currencyCode,
+                    cardLast4 = cardLast4,
                 )
             }.onSuccess { saved ->
                 val formatted = formatCadMinor(saved.homeAmountMinor)
