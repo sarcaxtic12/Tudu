@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -17,17 +18,27 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.SliderState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -41,15 +52,59 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+/**
+ * Standardized pill size scale shared by all interactive and status pills.
+ * Optical horizontal padding gives text edges slightly more breathing room than icon edges.
+ */
+enum class TuduPillSize(
+    val visualHeight: Dp,
+    val iconSize: Dp,
+    val padTextH: Dp,
+    val padIconH: Dp,
+) {
+    SM(32.dp, 14.dp, 12.dp, 10.dp),
+    MD(40.dp, 18.dp, 16.dp, 14.dp),
+    LG(48.dp, 20.dp, 20.dp, 18.dp),
+    FAB(56.dp, 22.dp, 22.dp, 20.dp),
+    ;
+
+    /**
+     * Icon-only pills are strictly circular (`width == height == visualHeight`).
+     */
+    val circularDiameter: Dp
+        get() = visualHeight
+
+    /**
+     * Guaranteed clickable touch target clearing Android's 48dp accessibility minimum.
+     */
+    fun touchTargetSize(minTouchTarget: Dp = 48.dp): Dp =
+        if (visualHeight >= minTouchTarget) visualHeight else minTouchTarget
+}
+
+enum class TuduPillVariant {
+    GLASS,
+    PRIMARY,
+    TONAL,
+    OUTLINED,
+    DANGER,
+    GHOST,
+}
 
 @Composable
 fun TuduMatteCard(
@@ -82,12 +137,402 @@ fun TuduMatteCard(
     )
 }
 
+/**
+ * Universal parameterized pill primitive modeled on the translucent tinted backdrop + crisp 1dp
+ * lighter outer outline aesthetic.
+ *
+ * Enforces:
+ * - Strict circular geometry (`width == height == size.visualHeight`, `CircleShape`) when
+ *   [label] and [prefixLabel] are both null.
+ * - Minimum 48dp interactive hit target when [onClick] is non-null.
+ * - Phase-deferred spring press feedback via [pillMotionFeedback] and [LocalTuduHaptics].
+ */
+@Composable
+fun TuduPill(
+    onClick: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+    size: TuduPillSize = TuduPillSize.MD,
+    variant: TuduPillVariant = TuduPillVariant.GLASS,
+    leadingGlyph: TuduIconGlyph? = null,
+    trailingGlyph: TuduIconGlyph? = null,
+    label: String? = null,
+    prefixLabel: String? = null,
+    containerColor: Color? = null,
+    contentColor: Color? = null,
+    outlineColor: Color? = null,
+    badgeDot: Boolean = false,
+    badgeColor: Color? = null,
+    animationPreset: PillAnimationPreset = PillAnimationPreset.SETTLE,
+    enableHaptics: Boolean = true,
+    enabled: Boolean = true,
+    selected: Boolean = false,
+    contentDescription: String? = null,
+) {
+    TuduPillCore(
+        onClick = onClick,
+        modifier = modifier,
+        size = size,
+        variant = variant,
+        leadingGlyph = leadingGlyph,
+        leadingDotColor = null,
+        trailingGlyph = trailingGlyph,
+        trailingGlyphRotation = null,
+        label = label,
+        prefixLabel = prefixLabel,
+        containerColor = containerColor,
+        contentColor = contentColor,
+        outlineColor = outlineColor,
+        badgeDot = badgeDot,
+        badgeColor = badgeColor,
+        animationPreset = animationPreset,
+        enableHaptics = enableHaptics,
+        enabled = enabled,
+        selected = selected,
+        contentDescription = contentDescription,
+        role = Role.Button,
+    )
+}
+
+@Composable
+private fun TuduPillCore(
+    onClick: (() -> Unit)?,
+    modifier: Modifier,
+    size: TuduPillSize,
+    variant: TuduPillVariant,
+    leadingGlyph: TuduIconGlyph?,
+    leadingDotColor: Color?,
+    trailingGlyph: TuduIconGlyph?,
+    trailingGlyphRotation: (() -> Float)?,
+    label: String?,
+    prefixLabel: String?,
+    containerColor: Color?,
+    contentColor: Color?,
+    outlineColor: Color?,
+    badgeDot: Boolean,
+    badgeColor: Color?,
+    animationPreset: PillAnimationPreset,
+    enableHaptics: Boolean,
+    enabled: Boolean,
+    selected: Boolean,
+    contentDescription: String?,
+    role: Role,
+) {
+    val colors = AppTheme.colors
+    val haptics = LocalTuduHaptics.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val isIconOnly = label == null && prefixLabel == null
+    val isInteractive = onClick != null
+
+    val defaultBg = when (variant) {
+        TuduPillVariant.GLASS -> if (selected) {
+            colors.bgSurface3.copy(alpha = 0.86f)
+        } else {
+            colors.bgSurface2.copy(alpha = 0.74f)
+        }
+        TuduPillVariant.PRIMARY -> colors.primaryAction
+        TuduPillVariant.TONAL -> if (selected) colors.bgSurface3 else colors.bgSurface2
+        TuduPillVariant.OUTLINED -> if (selected) colors.bgSurface2.copy(alpha = 0.65f) else Color.Transparent
+        TuduPillVariant.DANGER -> colors.priorityUrgentContainer.copy(alpha = if (colors.isDark) 0.42f else 0.78f)
+        TuduPillVariant.GHOST -> if (selected) colors.bgSurface2.copy(alpha = 0.48f) else Color.Transparent
+    }
+
+    val defaultFg = when (variant) {
+        TuduPillVariant.GLASS -> colors.textPrimary
+        TuduPillVariant.PRIMARY -> colors.onPrimaryAction
+        TuduPillVariant.TONAL -> if (selected) colors.textPrimary else colors.textSecondary
+        TuduPillVariant.OUTLINED -> colors.textPrimary
+        TuduPillVariant.DANGER -> colors.priorityUrgent
+        TuduPillVariant.GHOST -> if (selected) colors.textPrimary else colors.textSecondary
+    }
+
+    val defaultOutline = when (variant) {
+        TuduPillVariant.GLASS -> if (selected) {
+            colors.borderGlassRim.copy(alpha = (colors.borderGlassRim.alpha * 1.25f).coerceAtMost(1f))
+        } else {
+            colors.borderGlassRim
+        }
+        TuduPillVariant.PRIMARY -> if (selected) colors.accentPrimary else Color.Transparent
+        TuduPillVariant.TONAL -> if (selected) colors.borderGlassRim else colors.borderHairline
+        TuduPillVariant.OUTLINED -> if (selected) colors.borderGlassRim else colors.borderOutlineVariant
+        TuduPillVariant.DANGER -> colors.priorityUrgent.copy(alpha = 0.30f)
+        TuduPillVariant.GHOST -> Color.Transparent
+    }
+
+    val resolvedBgBase = containerColor ?: defaultBg
+    val resolvedBg = if (enabled) resolvedBgBase else resolvedBgBase.copy(alpha = resolvedBgBase.alpha * 0.6f)
+    val resolvedFg = if (enabled) (contentColor ?: defaultFg) else colors.textMuted
+    val resolvedOutline = outlineColor ?: defaultOutline
+    val resolvedBadgeColor = badgeColor ?: colors.priorityPin
+
+    val textStyle = when (size) {
+        TuduPillSize.SM -> AppTheme.typography.labelSm
+        TuduPillSize.MD -> AppTheme.typography.labelMd
+        TuduPillSize.LG, TuduPillSize.FAB -> AppTheme.typography.labelLg
+    }
+
+    val pillShape = CircleShape
+    val surfaceMod = when {
+        variant == TuduPillVariant.GLASS -> Modifier.liquidGlassSurface(
+            shape = pillShape,
+            baseColor = resolvedBg,
+            rimColor = resolvedOutline,
+        )
+        resolvedOutline != Color.Transparent -> Modifier
+            .clip(pillShape)
+            .background(resolvedBg, pillShape)
+            .border(1.dp, resolvedOutline, pillShape)
+        else -> Modifier
+            .clip(pillShape)
+            .background(resolvedBg, pillShape)
+    }
+
+    val motionMod = if (isInteractive) {
+        Modifier.pillMotionFeedback(
+            interactionSource = interactionSource,
+            preset = animationPreset,
+            enabled = enabled,
+            shape = pillShape,
+        )
+    } else {
+        Modifier
+    }
+
+    val semanticsMod = if (contentDescription != null) {
+        Modifier.semantics { this.contentDescription = contentDescription }
+    } else {
+        Modifier
+    }
+
+    val clickMod = if (onClick != null) {
+        Modifier.clickable(
+            interactionSource = interactionSource,
+            indication = null,
+            enabled = enabled,
+            role = role,
+            onClick = {
+                if (enableHaptics) {
+                    when (animationPreset) {
+                        PillAnimationPreset.SETTLE -> haptics.lightTick()
+                        PillAnimationPreset.POP, PillAnimationPreset.BOUNCE -> haptics.crispClick()
+                    }
+                }
+                onClick()
+            },
+        )
+    } else {
+        Modifier
+    }
+
+    val minTouch = size.touchTargetSize(AppTheme.spacing.minTouchTarget)
+
+    if (isIconOnly) {
+        val touchSizeMod = if (isInteractive) {
+            Modifier.defaultMinSize(minWidth = minTouch, minHeight = minTouch)
+        } else {
+            Modifier
+        }
+        Box(
+            modifier = modifier
+                .then(touchSizeMod)
+                .then(semanticsMod)
+                .then(clickMod),
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Box(
+                    modifier = Modifier
+                        .size(size.circularDiameter)
+                        .then(motionMod)
+                        .then(surfaceMod),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    val glyph = leadingGlyph ?: trailingGlyph
+                    if (glyph != null) {
+                        TuduIcon(
+                            glyph = glyph,
+                            tint = resolvedFg,
+                            size = size.iconSize,
+                            modifier = if (trailingGlyphRotation != null && glyph == trailingGlyph) {
+                                Modifier.graphicsLayer { rotationZ = trailingGlyphRotation() }
+                            } else {
+                                Modifier
+                            },
+                        )
+                    } else if (leadingDotColor != null) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(leadingDotColor, CircleShape),
+                        )
+                    }
+                }
+                if (badgeDot) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .offset(x = 1.dp, y = (-1).dp)
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(resolvedBadgeColor, CircleShape)
+                            .border(1.dp, colors.bgCanvas, CircleShape),
+                    )
+                }
+            }
+        }
+    } else {
+        val apronV = if (isInteractive && size.visualHeight < minTouch) {
+            (minTouch - size.visualHeight) / 2
+        } else {
+            0.dp
+        }
+        val touchMinWidthMod = if (isInteractive) {
+            Modifier.defaultMinSize(minWidth = minTouch)
+        } else {
+            Modifier
+        }
+        val hasLeading = leadingGlyph != null || leadingDotColor != null
+        val hasTrailing = trailingGlyph != null
+        val startPad = if (hasLeading) size.padIconH else size.padTextH
+        val endPad = if (hasTrailing) size.padIconH else size.padTextH
+        val itemGap = if (size == TuduPillSize.SM) 5.dp else 6.dp
+        val prefixColor = if (variant == TuduPillVariant.PRIMARY) {
+            resolvedFg.copy(alpha = 0.72f)
+        } else {
+            colors.textSecondary
+        }
+
+        Box(
+            modifier = modifier
+                .then(touchMinWidthMod)
+                .then(semanticsMod)
+                .then(clickMod)
+                .padding(vertical = apronV),
+            contentAlignment = Alignment.Center,
+        ) {
+            Row(
+                modifier = Modifier
+                    .height(size.visualHeight)
+                    .then(motionMod)
+                    .then(surfaceMod)
+                    .padding(start = startPad, end = endPad),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                if (leadingGlyph != null) {
+                    TuduIcon(
+                        glyph = leadingGlyph,
+                        tint = resolvedFg,
+                        size = size.iconSize,
+                    )
+                    Spacer(modifier = Modifier.width(itemGap))
+                } else if (leadingDotColor != null) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(leadingDotColor, CircleShape),
+                    )
+                    Spacer(modifier = Modifier.width(itemGap))
+                }
+
+                if (prefixLabel != null && label != null) {
+                    BasicText(
+                        text = "$prefixLabel:",
+                        style = textStyle.copy(color = if (enabled) prefixColor else colors.textMuted),
+                        maxLines = 1,
+                        overflow = TextOverflow.Clip,
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    BasicText(
+                        text = label,
+                        style = textStyle.copy(color = resolvedFg),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                } else {
+                    val text = label ?: prefixLabel.orEmpty()
+                    BasicText(
+                        text = text,
+                        style = textStyle.copy(color = resolvedFg),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                if (trailingGlyph != null) {
+                    Spacer(modifier = Modifier.width(itemGap))
+                    TuduIcon(
+                        glyph = trailingGlyph,
+                        tint = if (variant == TuduPillVariant.PRIMARY) resolvedFg else colors.textSecondary,
+                        size = size.iconSize,
+                        modifier = if (trailingGlyphRotation != null) {
+                            Modifier.graphicsLayer { rotationZ = trailingGlyphRotation() }
+                        } else {
+                            Modifier
+                        },
+                    )
+                }
+            }
+
+            if (badgeDot) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .offset(x = 1.dp, y = (-1).dp)
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(resolvedBadgeColor, CircleShape)
+                        .border(1.dp, colors.bgCanvas, CircleShape),
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Direct two-state mode toggle button using the dual-arrow swap glyph (`⇄`) and [PillAnimationPreset.BOUNCE].
+ * Immediately switches modes on tap without opening a dropdown menu.
+ */
+@Composable
+fun TuduModeTogglePill(
+    valueLabel: String,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier,
+    prefixLabel: String? = null,
+    leadingGlyph: TuduIconGlyph? = null,
+    size: TuduPillSize = TuduPillSize.MD,
+    variant: TuduPillVariant = TuduPillVariant.GLASS,
+    enabled: Boolean = true,
+    selected: Boolean = false,
+    contentDescription: String? = null,
+) {
+    TuduPill(
+        onClick = onToggle,
+        modifier = modifier,
+        size = size,
+        variant = variant,
+        leadingGlyph = leadingGlyph,
+        trailingGlyph = TuduIconGlyph.MODE_SWAP,
+        label = valueLabel,
+        prefixLabel = prefixLabel,
+        animationPreset = PillAnimationPreset.BOUNCE,
+        enableHaptics = true,
+        enabled = enabled,
+        selected = selected,
+        contentDescription = contentDescription,
+    )
+}
+
 enum class TuduButtonStyle {
     PRIMARY_MONOCHROME,
     SECONDARY_GLASS,
     GHOST,
 }
 
+/**
+ * Compatibility wrapper delegating to [TuduPill] (`LG` size).
+ */
 @Composable
 fun TuduButton(
     text: String,
@@ -97,52 +542,25 @@ fun TuduButton(
     enabled: Boolean = true,
     leadingGlyph: TuduIconGlyph? = null,
 ) {
-    val colors = AppTheme.colors
-    val interactionSource = remember { MutableInteractionSource() }
-
-    val (bg, fg, border) = when (style) {
-        TuduButtonStyle.PRIMARY_MONOCHROME -> Triple(colors.primaryAction, colors.onPrimaryAction, Color.Transparent)
-        TuduButtonStyle.SECONDARY_GLASS -> Triple(colors.bgSurface2, colors.textPrimary, colors.borderGlassRim)
-        TuduButtonStyle.GHOST -> Triple(Color.Transparent, colors.textSecondary, Color.Transparent)
+    val variant = when (style) {
+        TuduButtonStyle.PRIMARY_MONOCHROME -> TuduPillVariant.PRIMARY
+        TuduButtonStyle.SECONDARY_GLASS -> TuduPillVariant.GLASS
+        TuduButtonStyle.GHOST -> TuduPillVariant.GHOST
     }
-
-    val shape = AppTheme.shapes.pill
-    val containerMod = when (style) {
-        TuduButtonStyle.SECONDARY_GLASS -> Modifier.liquidGlassSurface(
-            shape = shape,
-            baseColor = bg.copy(alpha = 0.78f),
-            rimColor = border,
-        )
-        else -> Modifier
-            .clip(shape)
-            .background(bg, shape)
-    }
-
-    Row(
-        modifier = modifier
-            .defaultMinSize(minWidth = AppTheme.spacing.minTouchTarget, minHeight = AppTheme.spacing.minTouchTarget)
-            .then(containerMod)
-            .pillPressFeedback(interactionSource)
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                enabled = enabled,
-                role = Role.Button,
-                onClick = onClick,
-            )
-            .padding(horizontal = 18.dp, vertical = 12.dp),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (leadingGlyph != null) {
-            TuduIcon(glyph = leadingGlyph, tint = fg, size = 16.dp)
-            Spacer(modifier = Modifier.width(8.dp))
-        }
-        BasicText(
-            text = text,
-            style = AppTheme.typography.labelLg.copy(color = if (enabled) fg else colors.textMuted),
-        )
-    }
+    TuduPill(
+        onClick = onClick,
+        modifier = modifier,
+        size = TuduPillSize.LG,
+        variant = variant,
+        leadingGlyph = leadingGlyph,
+        label = text,
+        animationPreset = if (style == TuduButtonStyle.PRIMARY_MONOCHROME) {
+            PillAnimationPreset.POP
+        } else {
+            PillAnimationPreset.SETTLE
+        },
+        enabled = enabled,
+    )
 }
 
 enum class TuduChipStyle {
@@ -152,6 +570,9 @@ enum class TuduChipStyle {
     GLASS_PILL,
 }
 
+/**
+ * Compatibility wrapper delegating to [TuduPill] (`SM` size).
+ */
 @Composable
 fun TuduChip(
     text: String,
@@ -162,53 +583,51 @@ fun TuduChip(
     onClick: (() -> Unit)? = null,
 ) {
     val colors = AppTheme.colors
-    val interactionSource = remember { MutableInteractionSource() }
-    val (bg, fg, border) = when (style) {
-        TuduChipStyle.NEUTRAL -> Triple(colors.bgSurface2, colors.textSecondary, colors.borderHairline)
-        TuduChipStyle.PRIORITY_PIN -> Triple(colors.priorityPin.copy(alpha = 0.14f), colors.priorityPin, colors.priorityPin.copy(alpha = 0.28f))
-        TuduChipStyle.OVERDUE -> Triple(colors.priorityUrgentContainer.copy(alpha = 0.35f), colors.priorityUrgent, colors.priorityUrgent.copy(alpha = 0.25f))
-        TuduChipStyle.GLASS_PILL -> Triple(colors.bgSurface2.copy(alpha = 0.72f), colors.textPrimary, colors.borderGlassRim)
+    val variant = when (style) {
+        TuduChipStyle.NEUTRAL -> TuduPillVariant.TONAL
+        TuduChipStyle.PRIORITY_PIN -> TuduPillVariant.TONAL
+        TuduChipStyle.OVERDUE -> TuduPillVariant.DANGER
+        TuduChipStyle.GLASS_PILL -> TuduPillVariant.GLASS
     }
-
-    val clickableMod = if (onClick != null) {
-        Modifier
-            .defaultMinSize(minHeight = 44.dp)
-            .pillPressFeedback(interactionSource)
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                role = Role.Button,
-                onClick = onClick,
-            )
+    val containerOverride = if (style == TuduChipStyle.PRIORITY_PIN) {
+        colors.priorityPin.copy(alpha = 0.14f)
     } else {
-        Modifier
+        null
+    }
+    val contentOverride = if (style == TuduChipStyle.PRIORITY_PIN) {
+        colors.priorityPin
+    } else {
+        null
+    }
+    val outlineOverride = if (style == TuduChipStyle.PRIORITY_PIN) {
+        colors.priorityPin.copy(alpha = 0.28f)
+    } else {
+        null
     }
 
-    Row(
-        modifier = modifier
-            .clip(AppTheme.shapes.pill)
-            .background(bg, AppTheme.shapes.pill)
-            .border(1.dp, border, AppTheme.shapes.pill)
-            .then(clickableMod)
-            .padding(horizontal = 10.dp, vertical = 5.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        if (leadingGlyph != null) {
-            TuduIcon(glyph = leadingGlyph, tint = fg, size = 13.dp)
-        } else if (dotColor != null) {
-            Box(
-                modifier = Modifier
-                    .size(6.dp)
-                    .clip(CircleShape)
-                    .background(dotColor, CircleShape),
-            )
-        }
-        BasicText(
-            text = text,
-            style = AppTheme.typography.labelSm.copy(color = fg),
-        )
-    }
+    TuduPillCore(
+        onClick = onClick,
+        modifier = modifier,
+        size = TuduPillSize.SM,
+        variant = variant,
+        leadingGlyph = leadingGlyph,
+        leadingDotColor = if (leadingGlyph == null) dotColor else null,
+        trailingGlyph = null,
+        trailingGlyphRotation = null,
+        label = text,
+        prefixLabel = null,
+        containerColor = containerOverride,
+        contentColor = contentOverride,
+        outlineColor = outlineOverride,
+        badgeDot = false,
+        badgeColor = null,
+        animationPreset = PillAnimationPreset.SETTLE,
+        enableHaptics = onClick != null,
+        enabled = true,
+        selected = false,
+        contentDescription = null,
+        role = Role.Button,
+    )
 }
 
 /**
@@ -227,6 +646,7 @@ fun <T> TuduSegmentedSwitcher(
     require(options.isNotEmpty()) { "TuduSegmentedSwitcher requires at least one option" }
     val colors = AppTheme.colors
     val motion = AppTheme.motion
+    val haptics = LocalTuduHaptics.current
     val selectedIndex = options.indexOf(selectedOption).coerceAtLeast(0)
 
     val outerShape = if (compactRectangular) AppTheme.shapes.subCard else AppTheme.shapes.pill
@@ -234,7 +654,7 @@ fun <T> TuduSegmentedSwitcher(
     val padding = 3.dp
     val height = if (compactRectangular) 38.dp else 40.dp
 
-    val animatedIndex by animateFloatAsState(
+    val animatedIndexState = animateFloatAsState(
         targetValue = selectedIndex.toFloat(),
         animationSpec = motion.resolve(motion.spatialFast),
         label = "segmentedLensIndex",
@@ -257,7 +677,7 @@ fun <T> TuduSegmentedSwitcher(
                 .width(segmentWidth)
                 .fillMaxHeight()
                 .graphicsLayer {
-                    translationX = animatedIndex * segmentWidthPx
+                    translationX = animatedIndexState.value * segmentWidthPx
                 }
                 .clip(innerShape)
                 .background(colors.bgSurface3, innerShape)
@@ -277,7 +697,10 @@ fun <T> TuduSegmentedSwitcher(
                             interactionSource = interactionSource,
                             indication = null,
                             role = Role.Tab,
-                            onClick = { onSelect(option) },
+                            onClick = {
+                                if (!isSelected) haptics.lightTick()
+                                onSelect(option)
+                            },
                         ),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -286,6 +709,8 @@ fun <T> TuduSegmentedSwitcher(
                         style = AppTheme.typography.labelMd.copy(
                             color = if (isSelected) colors.textPrimary else colors.textSecondary,
                         ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
@@ -293,6 +718,11 @@ fun <T> TuduSegmentedSwitcher(
     }
 }
 
+/**
+ * Magnetic spring-physics sliding toggle using [AppMotionScheme.spatialFast] (ζ=0.60, k=800).
+ * Reads thumb translation and magnetic horizontal pill stretch strictly inside [graphicsLayer].
+ * Provides full [Role.Switch] toggleable semantics, 48dp minimum touch target, and crisp click haptics.
+ */
 @Composable
 fun TuduSwitch(
     checked: Boolean,
@@ -302,47 +732,176 @@ fun TuduSwitch(
 ) {
     val colors = AppTheme.colors
     val motion = AppTheme.motion
+    val haptics = LocalTuduHaptics.current
     val interactionSource = remember { MutableInteractionSource() }
-    val thumbProgress by animateFloatAsState(
+    val isPressed by interactionSource.collectIsPressedAsState()
+
+    val thumbProgressState = animateFloatAsState(
         targetValue = if (checked) 1f else 0f,
-        animationSpec = motion.resolve(motion.standardFast),
+        animationSpec = motion.resolve(motion.spatialFast),
         label = "switchThumbProgress",
     )
+    val pressStretchState = animateFloatAsState(
+        targetValue = if (isPressed && enabled) 1f else 0f,
+        animationSpec = motion.resolve(motion.spatialFast),
+        label = "switchThumbPressStretch",
+    )
+
     val density = LocalDensity.current
-    val travelPx = with(density) { 20.dp.toPx() }
+    val trackWidth = 48.dp
+    val trackHeight = 28.dp
+    val trackPadding = 3.dp
+    val thumbDiameter = 22.dp
+    val travelPx = with(density) { (trackWidth - trackPadding * 2 - thumbDiameter).toPx() }
 
     Box(
         modifier = modifier
-            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-            .clickable(
+            .defaultMinSize(minWidth = AppTheme.spacing.minTouchTarget, minHeight = AppTheme.spacing.minTouchTarget)
+            .toggleable(
+                value = checked,
                 interactionSource = interactionSource,
                 indication = null,
                 enabled = enabled,
                 role = Role.Switch,
-                onClick = { onCheckedChange(!checked) },
+                onValueChange = { next ->
+                    haptics.crispClick()
+                    onCheckedChange(next)
+                },
             ),
         contentAlignment = Alignment.Center,
     ) {
         Box(
             modifier = Modifier
-                .width(46.dp)
-                .height(26.dp)
+                .width(trackWidth)
+                .height(trackHeight)
+                .graphicsLayer { alpha = if (enabled) 1f else 0.45f }
                 .clip(CircleShape)
-                .background(if (checked) colors.primaryAction else colors.bgSurface3, CircleShape)
-                .border(1.dp, if (checked) colors.primaryAction else colors.borderGlassRim, CircleShape)
-                .padding(3.dp),
+                .background(
+                    if (checked) colors.primaryAction else colors.bgSurface2.copy(alpha = 0.85f),
+                    CircleShape,
+                )
+                .border(
+                    1.dp,
+                    if (checked) colors.primaryAction else colors.borderGlassRim,
+                    CircleShape,
+                )
+                .padding(trackPadding),
             contentAlignment = Alignment.CenterStart,
         ) {
             Box(
                 modifier = Modifier
-                    .size(20.dp)
+                    .size(thumbDiameter)
                     .graphicsLayer {
-                        translationX = thumbProgress * travelPx
+                        val p = thumbProgressState.value
+                        val clampedP = p.coerceIn(0f, 1f)
+                        translationX = p * travelPx
+                        if (!motion.reducedMotion) {
+                            val transitStretch = (1f - abs(2f * clampedP - 1f)).coerceIn(0f, 1f)
+                            val stretch = maxOf(pressStretchState.value, transitStretch * 0.7f)
+                            transformOrigin = TransformOrigin(clampedP, 0.5f)
+                            scaleX = 1f + stretch * 0.22f
+                            scaleY = 1f - stretch * 0.06f
+                        }
                     }
                     .clip(CircleShape)
-                    .background(if (checked) colors.onPrimaryAction else colors.textSecondary, CircleShape),
+                    .background(
+                        if (checked) colors.onPrimaryAction else colors.textSecondary,
+                        CircleShape,
+                    ),
             )
         }
+    }
+}
+
+/**
+ * Continuous or stepped numeric slider wrapping internal Material 3 [Slider], styled strictly
+ * to [AppTheme.colors] with zero Material 3 types in the public API.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun TuduSlider(
+    value: Float,
+    onValueChange: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
+    steps: Int = 0,
+    label: String? = null,
+    valueText: String? = null,
+    onValueChangeFinished: (() -> Unit)? = null,
+) {
+    val colors = AppTheme.colors
+    val haptics = LocalTuduHaptics.current
+    var lastStepIndex by remember(steps, valueRange) { mutableIntStateOf(-1) }
+    val clampedValue = value.coerceIn(valueRange.start, valueRange.endInclusive)
+    val sliderState = remember(steps, valueRange) {
+        SliderState(clampedValue, steps, valueRange)
+    }
+    if (sliderState.value != clampedValue) {
+        sliderState.value = clampedValue
+    }
+
+    Column(modifier = modifier.fillMaxWidth()) {
+        if (label != null || valueText != null) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (label != null) {
+                    BasicText(
+                        text = label,
+                        style = AppTheme.typography.labelLg.copy(
+                            color = if (enabled) colors.textPrimary else colors.textMuted,
+                        ),
+                    )
+                } else {
+                    Spacer(modifier = Modifier.width(1.dp))
+                }
+                if (valueText != null) {
+                    BasicText(
+                        text = valueText,
+                        style = AppTheme.typography.labelLg.tabular().copy(
+                            color = if (enabled) colors.textSecondary else colors.textMuted,
+                        ),
+                    )
+                }
+            }
+        }
+
+        Slider(
+            state = sliderState,
+            onValueChange = { next ->
+                if (steps > 0) {
+                    val span = valueRange.endInclusive - valueRange.start
+                    if (span > 0f) {
+                        val stepIdx = (((next - valueRange.start) / span) * (steps + 1)).roundToInt()
+                        if (lastStepIndex != -1 && stepIdx != lastStepIndex) {
+                            haptics.lightTick()
+                        }
+                        lastStepIndex = stepIdx
+                    }
+                }
+                sliderState.value = next
+                onValueChange(next)
+            },
+            onValueChangeFinished = {
+                lastStepIndex = -1
+                onValueChangeFinished?.invoke()
+            },
+            modifier = Modifier.fillMaxWidth(),
+            enabled = enabled,
+            colors = SliderDefaults.colors(
+                thumbColor = colors.primaryAction,
+                activeTrackColor = colors.primaryAction,
+                inactiveTrackColor = colors.bgSurface3,
+                activeTickColor = colors.onPrimaryAction.copy(alpha = 0.55f),
+                inactiveTickColor = colors.textMuted.copy(alpha = 0.55f),
+                disabledThumbColor = colors.textMuted,
+                disabledActiveTrackColor = colors.bgSurface3,
+                disabledInactiveTrackColor = colors.bgSurface2,
+            ),
+        )
     }
 }
 
@@ -403,61 +962,161 @@ fun TuduTextField(
     }
 }
 
+/**
+ * Universal dropdown selector backed by a translucent tinted popup menu styled to [AppTheme.colors]
+ * with a crisp 1dp lighter outer outline and phase-deferred chevron rotation (0° <-> 180°).
+ * Displays [noneLabel] (`"None"`) whenever [selected] is null.
+ */
+@Composable
+fun <T> TuduDropdown(
+    selected: T?,
+    options: List<T>,
+    optionLabel: (T) -> String,
+    onSelect: (T?) -> Unit,
+    modifier: Modifier = Modifier,
+    prefixLabel: String? = null,
+    noneLabel: String = "None",
+    allowNone: Boolean = false,
+    leadingGlyph: TuduIconGlyph? = null,
+    size: TuduPillSize = TuduPillSize.MD,
+    variant: TuduPillVariant = TuduPillVariant.GLASS,
+    openUpward: Boolean = false,
+    fillWidth: Boolean = false,
+    popoverWidth: Dp = 224.dp,
+    enabled: Boolean = true,
+    footerContent: (@Composable ColumnScope.() -> Unit)? = null,
+) {
+    val selectedText = selected?.let(optionLabel) ?: noneLabel
+    TuduDropdownInternal(
+        selectedText = selectedText,
+        selected = selected,
+        options = options,
+        optionLabel = optionLabel,
+        onSelectOption = { onSelect(it) },
+        onSelectNone = { onSelect(null) },
+        modifier = modifier,
+        prefixLabel = prefixLabel,
+        noneLabel = noneLabel,
+        allowNone = allowNone,
+        leadingGlyph = leadingGlyph,
+        size = size,
+        variant = variant,
+        openUpward = openUpward,
+        fillWidth = fillWidth,
+        popoverWidth = popoverWidth,
+        enabled = enabled,
+        footerContent = footerContent,
+    )
+}
+
+/**
+ * Dropdown pill preserving existing call-site compatibility while supporting [selected],
+ * [prefixLabel], [noneLabel], and [allowNone].
+ */
 @Composable
 fun <T> TuduDropdownPill(
-    label: String,
+    label: String? = null,
     options: List<T>,
     optionLabel: (T) -> String,
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
+    selected: T? = null,
+    prefixLabel: String? = null,
+    noneLabel: String = "None",
+    allowNone: Boolean = false,
+    onClearSelection: (() -> Unit)? = null,
+    leadingGlyph: TuduIconGlyph? = null,
+    size: TuduPillSize = TuduPillSize.MD,
+    variant: TuduPillVariant = TuduPillVariant.GLASS,
     openUpward: Boolean = false,
     fillWidth: Boolean = false,
     popoverWidth: Dp = 224.dp,
+    enabled: Boolean = true,
     footerContent: (@Composable ColumnScope.() -> Unit)? = null,
+) {
+    val selectedText = when {
+        !label.isNullOrBlank() -> label
+        selected != null -> optionLabel(selected)
+        else -> noneLabel
+    }
+    TuduDropdownInternal(
+        selectedText = selectedText,
+        selected = selected,
+        options = options,
+        optionLabel = optionLabel,
+        onSelectOption = onSelect,
+        onSelectNone = { onClearSelection?.invoke() },
+        modifier = modifier,
+        prefixLabel = prefixLabel,
+        noneLabel = noneLabel,
+        allowNone = allowNone,
+        leadingGlyph = leadingGlyph,
+        size = size,
+        variant = variant,
+        openUpward = openUpward,
+        fillWidth = fillWidth,
+        popoverWidth = popoverWidth,
+        enabled = enabled,
+        footerContent = footerContent,
+    )
+}
+
+@Composable
+private fun <T> TuduDropdownInternal(
+    selectedText: String,
+    selected: T?,
+    options: List<T>,
+    optionLabel: (T) -> String,
+    onSelectOption: (T) -> Unit,
+    onSelectNone: () -> Unit,
+    modifier: Modifier,
+    prefixLabel: String?,
+    noneLabel: String,
+    allowNone: Boolean,
+    leadingGlyph: TuduIconGlyph?,
+    size: TuduPillSize,
+    variant: TuduPillVariant,
+    openUpward: Boolean,
+    fillWidth: Boolean,
+    popoverWidth: Dp,
+    enabled: Boolean,
+    footerContent: (@Composable ColumnScope.() -> Unit)?,
 ) {
     val colors = AppTheme.colors
     val motion = AppTheme.motion
+    val haptics = LocalTuduHaptics.current
     var expanded by remember { mutableStateOf(false) }
-    val interactionSource = remember { MutableInteractionSource() }
-    val chevronRotation by animateFloatAsState(
+
+    val chevronRotationState = animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
         animationSpec = motion.resolve(motion.standardFast),
         label = "dropdownChevron",
     )
 
     Box(modifier = modifier) {
-        Row(
-            modifier = Modifier
-                .then(if (fillWidth) Modifier.fillMaxWidth() else Modifier)
-                .defaultMinSize(minHeight = AppTheme.spacing.minTouchTarget)
-                .liquidGlassSurface(
-                    shape = AppTheme.shapes.pill,
-                    baseColor = if (expanded) colors.bgSurface3.copy(alpha = 0.88f) else colors.bgSurface2.copy(alpha = 0.70f),
-                    rimColor = colors.borderGlassRim,
-                )
-                .pillPressFeedback(interactionSource)
-                .clickable(
-                    interactionSource = interactionSource,
-                    indication = null,
-                    role = Role.DropdownList,
-                    onClick = { expanded = !expanded },
-                )
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center,
-        ) {
-            BasicText(
-                text = label,
-                style = AppTheme.typography.labelLg.copy(color = colors.textPrimary),
-            )
-            Spacer(modifier = Modifier.width(6.dp))
-            TuduIcon(
-                glyph = TuduIconGlyph.CHEVRON_DOWN,
-                tint = colors.textSecondary,
-                size = 16.dp,
-                modifier = Modifier.graphicsLayer { rotationZ = chevronRotation },
-            )
-        }
+        TuduPillCore(
+            onClick = { expanded = !expanded },
+            modifier = if (fillWidth) Modifier.fillMaxWidth() else Modifier,
+            size = size,
+            variant = variant,
+            leadingGlyph = leadingGlyph,
+            leadingDotColor = null,
+            trailingGlyph = TuduIconGlyph.CHEVRON_DOWN,
+            trailingGlyphRotation = { chevronRotationState.value },
+            label = selectedText,
+            prefixLabel = prefixLabel,
+            containerColor = null,
+            contentColor = null,
+            outlineColor = null,
+            badgeDot = false,
+            badgeColor = null,
+            animationPreset = PillAnimationPreset.SETTLE,
+            enableHaptics = true,
+            enabled = enabled,
+            selected = expanded,
+            contentDescription = null,
+            role = Role.DropdownList,
+        )
 
         if (expanded) {
             val offsetY = with(LocalDensity.current) {
@@ -472,38 +1131,37 @@ fun <T> TuduDropdownPill(
                 Column(
                     modifier = Modifier
                         .width(popoverWidth)
+                        .heightIn(max = 280.dp)
                         .liquidGlassSurface(
                             shape = AppTheme.shapes.popover,
                             baseColor = colors.bgSurface2.copy(alpha = 0.94f),
                             rimColor = colors.borderGlassRim,
                         )
+                        .verticalScroll(rememberScrollState())
                         .padding(6.dp),
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
+                    if (allowNone) {
+                        DropdownMenuRow(
+                            text = noneLabel,
+                            isSelected = selected == null,
+                            onClick = {
+                                haptics.lightTick()
+                                expanded = false
+                                onSelectNone()
+                            },
+                        )
+                    }
                     options.forEach { option ->
-                        val itemInteraction = remember(option) { MutableInteractionSource() }
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .defaultMinSize(minHeight = AppTheme.spacing.minTouchTarget)
-                                .clip(AppTheme.shapes.subCard)
-                                .pillPressFeedback(itemInteraction)
-                                .clickable(
-                                    interactionSource = itemInteraction,
-                                    indication = null,
-                                    onClick = {
-                                        expanded = false
-                                        onSelect(option)
-                                    },
-                                )
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            BasicText(
-                                text = optionLabel(option),
-                                style = AppTheme.typography.bodyMd.copy(color = colors.textPrimary),
-                            )
-                        }
+                        DropdownMenuRow(
+                            text = optionLabel(option),
+                            isSelected = selected != null && option == selected,
+                            onClick = {
+                                haptics.lightTick()
+                                expanded = false
+                                onSelectOption(option)
+                            },
+                        )
                     }
                     if (footerContent != null) {
                         Box(
@@ -521,9 +1179,140 @@ fun <T> TuduDropdownPill(
     }
 }
 
+@Composable
+private fun DropdownMenuRow(
+    text: String,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+) {
+    val colors = AppTheme.colors
+    val interactionSource = remember(text) { MutableInteractionSource() }
+    val rowShape = AppTheme.shapes.subCard
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = AppTheme.spacing.minTouchTarget)
+            .clip(rowShape)
+            .then(
+                if (isSelected) {
+                    Modifier.background(colors.bgSurface3.copy(alpha = 0.72f), rowShape)
+                } else {
+                    Modifier
+                },
+            )
+            .pillMotionFeedback(
+                interactionSource = interactionSource,
+                preset = PillAnimationPreset.SETTLE,
+                shape = rowShape,
+            )
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick,
+            )
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        BasicText(
+            text = text,
+            style = AppTheme.typography.bodyMd.tabular().copy(
+                color = if (isSelected) colors.textPrimary else colors.textSecondary,
+            ),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        if (isSelected) {
+            Spacer(modifier = Modifier.width(8.dp))
+            TuduIcon(
+                glyph = TuduIconGlyph.CHECK,
+                tint = colors.textPrimary,
+                size = 15.dp,
+            )
+        }
+    }
+}
+
+/**
+ * Small circular [TuduPillSize.SM] `?` trigger that toggles a clean translucent explanation
+ * popover beside section headers.
+ */
+@Composable
+fun TuduHelpPopover(
+    title: String,
+    body: String,
+    modifier: Modifier = Modifier,
+    popoverWidth: Dp = 264.dp,
+    contentDescription: String = "Help: $title",
+) {
+    val colors = AppTheme.colors
+    var expanded by remember { mutableStateOf(false) }
+
+    Box(modifier = modifier) {
+        TuduPill(
+            onClick = { expanded = !expanded },
+            size = TuduPillSize.SM,
+            variant = TuduPillVariant.GLASS,
+            leadingGlyph = TuduIconGlyph.HELP_QUESTION,
+            animationPreset = PillAnimationPreset.POP,
+            selected = expanded,
+            contentDescription = contentDescription,
+        )
+
+        if (expanded) {
+            val offsetY = with(LocalDensity.current) { 50.dp.roundToPx() }
+            Popup(
+                alignment = Alignment.TopEnd,
+                offset = IntOffset(0, offsetY),
+                onDismissRequest = { expanded = false },
+                properties = PopupProperties(focusable = true),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .width(popoverWidth)
+                        .liquidGlassSurface(
+                            shape = AppTheme.shapes.popover,
+                            baseColor = colors.bgSurface2.copy(alpha = 0.95f),
+                            rimColor = colors.borderGlassRim,
+                        )
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        BasicText(
+                            text = title,
+                            style = AppTheme.typography.titleMd.copy(color = colors.textPrimary),
+                            modifier = Modifier.weight(1f),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        TuduPill(
+                            onClick = { expanded = false },
+                            size = TuduPillSize.SM,
+                            variant = TuduPillVariant.GHOST,
+                            leadingGlyph = TuduIconGlyph.CLOSE,
+                            animationPreset = PillAnimationPreset.SETTLE,
+                            contentDescription = "Close help",
+                        )
+                    }
+                    BasicText(
+                        text = body,
+                        style = AppTheme.typography.bodySm.copy(color = colors.textSecondary),
+                    )
+                }
+            }
+        }
+    }
+}
+
 /**
  * Consistent Top Utility Bar shared across Tasks, Focus, and Spend with a guaranteed
- * 48dp touch-target frosted Settings trigger on the trailing edge.
+ * 48dp touch-target frosted circular Settings trigger on the trailing edge.
  */
 @Composable
 fun TuduTopUtilityBar(
@@ -535,7 +1324,6 @@ fun TuduTopUtilityBar(
     trailingActions: (@Composable RowScope.() -> Unit)? = null,
 ) {
     val colors = AppTheme.colors
-    val settingsInteraction = remember { MutableInteractionSource() }
 
     Row(
         modifier = modifier
@@ -574,36 +1362,14 @@ fun TuduTopUtilityBar(
             if (trailingActions != null) {
                 trailingActions()
             }
-            Box(
-                modifier = Modifier
-                    .size(AppTheme.spacing.minTouchTarget)
-                    .pillPressFeedback(settingsInteraction)
-                    .clickable(
-                        interactionSource = settingsInteraction,
-                        indication = null,
-                        role = Role.Button,
-                        onClick = onSettingsClick,
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .liquidGlassSurface(
-                            shape = CircleShape,
-                            baseColor = colors.bgSurface2.copy(alpha = 0.72f),
-                            rimColor = colors.borderGlassRim,
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    TuduIcon(
-                        glyph = TuduIconGlyph.SETTINGS,
-                        tint = colors.textSecondary,
-                        contentDescription = "Settings",
-                        size = 18.dp,
-                    )
-                }
-            }
+            TuduPill(
+                onClick = onSettingsClick,
+                size = TuduPillSize.MD,
+                variant = TuduPillVariant.GLASS,
+                leadingGlyph = TuduIconGlyph.SETTINGS,
+                animationPreset = PillAnimationPreset.POP,
+                contentDescription = "Settings",
+            )
         }
     }
 }

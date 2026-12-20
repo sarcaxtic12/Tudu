@@ -2,8 +2,11 @@ package com.hyder.tudu.core.designsystem
 
 import androidx.compose.animation.core.SnapSpec
 import androidx.compose.animation.core.SpringSpec
+import androidx.compose.ui.unit.dp
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
 class MotionAndGeometryTest {
@@ -31,6 +34,76 @@ class MotionAndGeometryTest {
         assertTrue(reduced.resolve(reduced.spatialFast) is SnapSpec)
         assertTrue(reduced.resolve(reduced.spatialDefault) is SnapSpec)
         assertTrue(reduced.resolve(reduced.effectsFast) is SnapSpec)
+
+        for (preset in PillAnimationPreset.entries) {
+            assertTrue(preset.resolveScaleSpec(normal) is SpringSpec)
+            assertTrue(preset.resolveScaleSpec(reduced) is SnapSpec)
+        }
+    }
+
+    @Test
+    fun pillAnimationPresetsMatchVerifiedSpringSpecs() {
+        val motion = AppMotionScheme(reducedMotion = false)
+
+        assertEquals(0.93f, PillAnimationPreset.POP.pressedScale)
+        val popSpec = PillAnimationPreset.POP.springSpec(motion)
+        assertEquals(0.6f, popSpec.dampingRatio)
+        assertEquals(800f, popSpec.stiffness)
+
+        assertEquals(0.92f, PillAnimationPreset.BOUNCE.pressedScale)
+        val bounceSpec = PillAnimationPreset.BOUNCE.springSpec(motion)
+        assertEquals(0.55f, bounceSpec.dampingRatio)
+        assertEquals(700f, bounceSpec.stiffness)
+
+        assertEquals(0.97f, PillAnimationPreset.SETTLE.pressedScale)
+        val settleSpec = PillAnimationPreset.SETTLE.springSpec(motion)
+        assertEquals(0.9f, settleSpec.dampingRatio)
+        assertEquals(1400f, settleSpec.stiffness)
+    }
+
+    @Test
+    fun pillSizeScalePreservesCircularGeometryAndOpticalPadding() {
+        assertEquals(32.dp, TuduPillSize.SM.circularDiameter)
+        assertEquals(40.dp, TuduPillSize.MD.circularDiameter)
+        assertEquals(48.dp, TuduPillSize.LG.circularDiameter)
+        assertEquals(56.dp, TuduPillSize.FAB.circularDiameter)
+
+        val minTouch = AppSpacing().minTouchTarget
+        for (size in TuduPillSize.entries) {
+            assertEquals(size.visualHeight, size.circularDiameter)
+            assertTrue(size.iconSize < size.visualHeight, "$size iconSize must fit inside visualHeight")
+            assertTrue(size.padTextH > size.padIconH, "$size optical padding requires padTextH > padIconH")
+            assertTrue(
+                size.touchTargetSize(minTouch) >= minTouch,
+                "$size touch target must clear 48dp minimum",
+            )
+        }
+        assertEquals(48.dp, TuduPillSize.SM.touchTargetSize(minTouch))
+        assertEquals(48.dp, TuduPillSize.MD.touchTargetSize(minTouch))
+        assertEquals(48.dp, TuduPillSize.LG.touchTargetSize(minTouch))
+        assertEquals(56.dp, TuduPillSize.FAB.touchTargetSize(minTouch))
+    }
+
+    @Test
+    fun themePolarityResolvesCleanlyAcrossDarkLightDarkTransitions() {
+        val dark1 = resolveAppColors(polarity = ThemePolarity.DARK, systemDark = false)
+        val light = resolveAppColors(polarity = ThemePolarity.LIGHT, systemDark = true)
+        val dark2 = resolveAppColors(polarity = ThemePolarity.DARK, systemDark = false)
+
+        assertTrue(dark1.isDark)
+        assertFalse(light.isDark)
+        assertTrue(dark2.isDark)
+        assertEquals(DarkCharcoalColors, dark1)
+        assertEquals(LightPorcelainColors, light)
+        assertEquals(dark1, dark2)
+        assertNotEquals(dark1.bgCanvas, light.bgCanvas)
+        assertNotEquals(dark1.glassDockBase, light.glassDockBase)
+        assertNotEquals(dark1.borderGlassRim, light.borderGlassRim)
+
+        val darkHc = resolveAppColors(polarity = ThemePolarity.SYSTEM, systemDark = true, highContrast = true)
+        val lightHc = resolveAppColors(polarity = ThemePolarity.SYSTEM, systemDark = false, highContrast = true)
+        assertEquals(DarkHighContrastColors, darkHc)
+        assertEquals(LightHighContrastColors, lightHc)
     }
 
     @Test

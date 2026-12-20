@@ -364,6 +364,24 @@ object AppTheme {
         @Composable @ReadOnlyComposable get() = LocalAppMotion.current
 }
 
+fun resolveAppColors(
+    polarity: ThemePolarity,
+    systemDark: Boolean,
+    highContrast: Boolean = false,
+): AppColors {
+    val useDark = when (polarity) {
+        ThemePolarity.DARK -> true
+        ThemePolarity.LIGHT -> false
+        ThemePolarity.SYSTEM -> systemDark
+    }
+    return when {
+        useDark && highContrast -> DarkHighContrastColors
+        useDark -> DarkCharcoalColors
+        highContrast -> LightHighContrastColors
+        else -> LightPorcelainColors
+    }
+}
+
 @Composable
 fun TuduTheme(
     polarity: ThemePolarity = ThemePolarity.SYSTEM,
@@ -375,17 +393,11 @@ fun TuduTheme(
     content: @Composable () -> Unit,
 ) {
     val systemDark = isSystemInDarkTheme()
-    val useDark = when (polarity) {
-        ThemePolarity.DARK -> true
-        ThemePolarity.LIGHT -> false
-        ThemePolarity.SYSTEM -> systemDark
-    }
-    val colors = when {
-        useDark && highContrast -> DarkHighContrastColors
-        useDark -> DarkCharcoalColors
-        highContrast -> LightHighContrastColors
-        else -> LightPorcelainColors
-    }
+    val colors = resolveAppColors(
+        polarity = polarity,
+        systemDark = systemDark,
+        highContrast = highContrast,
+    )
     val fontFamily = if (useBundledFonts) rememberInterFontFamily() else FontFamily.SansSerif
     val typography = AppTypography.create(fontFamily)
     val motion = AppMotionScheme(reducedMotion = reducedMotion)
