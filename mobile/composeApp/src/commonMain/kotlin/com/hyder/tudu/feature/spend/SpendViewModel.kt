@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -227,15 +228,10 @@ class SpendViewModel(
     private val clockUtcMs: () -> Long = { Clock.System.now().toEpochMilliseconds() },
     private val tzIana: String = Temporal.DEFAULT_TZ_IANA,
 ) {
-    private var preferences: UserPreferencesSnapshot = preferencesStore.load()
-    private var rawTransactions: List<TransactionEntity> = emptyList()
-    private var rawPendingTransactions: List<TransactionEntity> = emptyList()
-    private var rawSplits: List<TransactionSplitEntity> = emptyList()
-    private var rawBudgetAllocations: List<BudgetAllocationEntity> = emptyList()
-    private var rawMonthlyRollups: List<MonthlyMetricRollupEntity> = emptyList()
-    private var rawReviewPairs: List<InboxPairDto> = emptyList()
+    private val _inputs = MutableStateFlow(SpendInputs(preferences = preferencesStore.load()))
+    private val preferences: UserPreferencesSnapshot
+        get() = _inputs.value.preferences
 
-    private val dismissedOverrunMonths = HashSet<String>()
     private var activeArchivePager: ArchivePager? = null
     private var statsJob: Job? = null
 
@@ -269,11 +265,15 @@ class SpendViewModel(
                     rollups = rollups,
                 )
             }.collect { snap ->
-                rawTransactions = snap.transactions
-                rawPendingTransactions = snap.pending
-                rawSplits = snap.splits
-                rawBudgetAllocations = snap.allocations
-                rawMonthlyRollups = snap.rollups
+                _inputs.update {
+                    it.copy(
+                        transactions = snap.transactions,
+                        pendingTransactions = snap.pending,
+                        splits = snap.splits,
+                        budgetAllocations = snap.allocations,
+                        monthlyRollups = snap.rollups,
+                    )
+                }
                 recomputeState()
                 if (_uiState.value.tabMode == SpendTabMode.STATS) {
                     refreshStats()
@@ -313,7 +313,7 @@ class SpendViewModel(
     }
 
     fun applyPreferencesUpdate(snapshot: UserPreferencesSnapshot) {
-        preferences = snapshot
+        _inputs.update { it.copy(preferences = snapshot) }
         recomputeState()
         if (_uiState.value.tabMode == SpendTabMode.STATS) {
             refreshStats()
@@ -504,7 +504,7 @@ class SpendViewModel(
     fun refreshInbox() {
         scope.launch {
             repository.refreshInbox().onSuccess { resp ->
-                rawReviewPairs = resp.reviewPairs
+                _inputs.update { it.copy(reviewPairs = resp.reviewPairs) }
                 recomputeState()
             }
         }
@@ -585,7 +585,9 @@ class SpendViewModel(
         scope.launch {
             repository.resolvePair(pairId, action)
                 .onSuccess {
-                    rawReviewPairs = rawReviewPairs.filterNot { it.id == pairId }
+                    _inputs.update { inputs ->
+                        inputs.copy(reviewPairs = inputs.reviewPairs.filterNot { it.id == pairId })
+                    }
                     recomputeState()
                     _uiState.update { it.copy(statusBanner = successMsg) }
                     refreshInbox()
@@ -620,13 +622,16 @@ class SpendViewModel(
                 modeWire = cleanMode,
             )
             // Update default mode preference; activeDaysMask stays strictly independent per month in BudgetAllocationEntity
-            val updatedPrefs = preferences.copy(
-                defaultBudgetModeWire = cleanMode,
-                lockedBudgetMonths = preferences.lockedBudgetMonths - monthKey,
-            )
-            preferences = updatedPrefs
-            preferencesStore.save(updatedPrefs)
-            dismissedOverrunMonths.remove(monthKey)
+            val updatedInputs = _inputs.updateAndGet { current ->
+                current.copy(
+                    preferences = current.preferences.copy(
+                        defaultBudgetModeWire = cleanMode,
+                        lockedBudgetMonths = current.preferences.lockedBudgetMonths - monthKey,
+                    ),
+                    dismissedOverrunMonths = current.dismissedOverrunMonths - monthKey,
+                )
+            }
+            preferencesStore.save(updatedInputs.preferences)
             _uiState.update {
                 it.copy(
                     showBudgetSheet = false,
@@ -652,11 +657,14 @@ class SpendViewModel(
 
     fun lockBudgetForMonth() {
         val monthKey = _uiState.value.selectedMonthKey
-        val updated = preferences.copy(
-            lockedBudgetMonths = preferences.lockedBudgetMonths + monthKey,
-        )
-        preferences = updated
-        preferencesStore.save(updated)
+        val updatedInputs = _inputs.updateAndGet { current ->
+            current.copy(
+                preferences = current.preferences.copy(
+                    lockedBudgetMonths = current.preferences.lockedBudgetMonths + monthKey,
+                ),
+            )
+        }
+        preferencesStore.save(updatedInputs.preferences)
         _uiState.update {
             it.copy(
                 showOverrunPrompt = false,
@@ -671,7 +679,7 @@ class SpendViewModel(
 
     fun dismissOverrunPrompt() {
         val monthKey = _uiState.value.selectedMonthKey
-        dismissedOverrunMonths.add(monthKey)
+        _inputs.update { it.copy(dismissedOverrunMonths = it.dismissedOverrunMonths + monthKey) }
         _uiState.update { it.copy(showOverrunPrompt = false) }
     }
 
@@ -696,12 +704,15 @@ class SpendViewModel(
                 netSpendMinor = netSpend,
                 budgetMinor = budget,
             )
-            val updatedPrefs = preferences.copy(
-                settledMonths = preferences.settledMonths + targetMonth,
-                bankedSavingsYtdMinor = (preferences.bankedSavingsYtdMinor + bankedMinor).coerceAtLeast(0L),
-            )
-            preferences = updatedPrefs
-            preferencesStore.save(updatedPrefs)
+            val updatedInputs = _inputs.updateAndGet { current ->
+                current.copy(
+                    preferences = current.preferences.copy(
+                        settledMonths = current.preferences.settledMonths + targetMonth,
+                        bankedSavingsYtdMinor = (current.preferences.bankedSavingsYtdMinor + bankedMinor).coerceAtLeast(0L),
+                    ),
+                )
+            }
+            preferencesStore.save(updatedInputs.preferences)
             _uiState.update {
                 it.copy(
                     showSettlementSheet = false,
@@ -749,7 +760,7 @@ class SpendViewModel(
         val cleanCategory = category.trim().ifEmpty { "Other" }
         if (cleanMerchant.isEmpty()) return
         scope.launch {
-            val matching = rawTransactions.filter { entity ->
+            val matching = _inputs.value.transactions.filter { entity ->
                 val meta = TransactionMetadata.parse(entity.metadataJson)
                 val resolved = meta.merchantName ?: entity.merchantId ?: ""
                 resolved.equals(cleanMerchant, ignoreCase = true)
@@ -882,19 +893,21 @@ class SpendViewModel(
         Temporal.computeLogicalDate(clockUtcMs(), tzIana, preferences.logicalDayCutoffHour)
 
     private fun recomputeState() {
-        val state = _uiState.value
-        val today = currentTodayLogicalDate()
-        val selectedMonth = state.selectedMonthKey
-        val splitsByTxId = rawSplits.groupBy { UuidV7.formatBytes(it.transactionId) }
+        _uiState.update { state ->
+            val inputs = _inputs.value
+            val prefs = inputs.preferences
+            val today = Temporal.computeLogicalDate(clockUtcMs(), tzIana, prefs.logicalDayCutoffHour)
+            val selectedMonth = state.selectedMonthKey
+            val splitsByTxId = inputs.splits.groupBy { UuidV7.formatBytes(it.transactionId) }
 
-        val allItems = rawTransactions.map { entity -> mapEntityToItem(entity, splitsByTxId) }
-        val allItemsById = allItems.associateBy { it.idHex }
+            val allItems = inputs.transactions.map { entity -> mapEntityToItem(entity, splitsByTxId) }
+            val allItemsById = allItems.associateBy { it.idHex }
 
-        // Pending items + review pairs
-        val pendingAll = rawPendingTransactions.map { entity -> mapEntityToItem(entity, splitsByTxId) }
-        val pendingById = pendingAll.associateBy { it.idHex }
+            // Pending items + review pairs
+            val pendingAll = inputs.pendingTransactions.map { entity -> mapEntityToItem(entity, splitsByTxId) }
+            val pendingById = pendingAll.associateBy { it.idHex }
 
-        val activePairs = rawReviewPairs
+            val activePairs = inputs.reviewPairs
             .filter { pair ->
                 val s = pair.status.uppercase()
                 s != "MERGED" && s != "DISMISSED" && s != "KEEP_BOTH" && s != "RESOLVED"
@@ -922,15 +935,15 @@ class SpendViewModel(
         val pendingCount = activePairs.size + standalonePending.size
 
         // Budget allocation strictly for selectedMonth
-        val monthAllocs = rawBudgetAllocations.filter { it.monthKey == selectedMonth }
+        val monthAllocs = inputs.budgetAllocations.filter { it.monthKey == selectedMonth }
         val currentBudgetMinor = monthAllocs.sumOf { it.currentAssignedMinor }
         val initialBudgetMinor = if (monthAllocs.isNotEmpty()) {
             monthAllocs.sumOf { it.initialAssignedMinor }
         } else {
             currentBudgetMinor
         }
-        val activeDaysMask = monthAllocs.firstOrNull()?.activeDaysMask ?: preferences.defaultActiveDaysMask
-        val budgetLocked = selectedMonth in preferences.lockedBudgetMonths
+        val activeDaysMask = monthAllocs.firstOrNull()?.activeDaysMask ?: prefs.defaultActiveDaysMask
+        val budgetLocked = selectedMonth in prefs.lockedBudgetMonths
 
         val monthItems = allItems.filter {
             it.logicalDate.startsWith(selectedMonth) && it.status !in HIDDEN_LEDGER_STATUSES
@@ -957,7 +970,7 @@ class SpendViewModel(
                 currentAssignedMinor = currentBudgetMinor,
                 activeDaysMask = activeDaysMask,
                 budgetLocked = budgetLocked,
-                largePurchaseThresholdMinor = preferences.largePurchaseThresholdMinor,
+                largePurchaseThresholdMinor = prefs.largePurchaseThresholdMinor,
             ),
             transactions = monthBudgetInputs,
         )
@@ -1039,7 +1052,7 @@ class SpendViewModel(
         val showOverrunPrompt = rollover.isOverrun &&
             rollover.currentBudgetMinor > 0L &&
             !budgetLocked &&
-            selectedMonth !in dismissedOverrunMonths
+            selectedMonth !in inputs.dismissedOverrunMonths
 
         // Excluded large purchases drawer (separate from active daily feed)
         val excludedLarge = monthItems
@@ -1085,17 +1098,17 @@ class SpendViewModel(
 
         // Month-end settlement check for the previous calendar month
         val prevMonthKey = Temporal.previousMonths(today.take(7), 2).firstOrNull()
-        val prevSettledInDb = prevMonthKey != null && rawMonthlyRollups.any {
+        val prevSettledInDb = prevMonthKey != null && inputs.monthlyRollups.any {
             it.monthKey == prevMonthKey && it.metricKey == SpendRepository.ROLLUP_MONTH_SETTLED
         }
-        val prevSettled = prevMonthKey == null || prevMonthKey in preferences.settledMonths || prevSettledInDb
+        val prevSettled = prevMonthKey == null || prevMonthKey in prefs.settledMonths || prevSettledInDb
         var showSettlementPrompt = false
         var prevNetVariance = 0L
         var prevOpSpend = 0L
         var prevBudget = 0L
 
         if (!prevSettled && prevMonthKey != null) {
-            val prevAllocs = rawBudgetAllocations.filter { it.monthKey == prevMonthKey }
+            val prevAllocs = inputs.budgetAllocations.filter { it.monthKey == prevMonthKey }
             val prevBudgetSum = prevAllocs.sumOf { it.currentAssignedMinor }
             val prevItems = allItems.filter {
                 it.logicalDate.startsWith(prevMonthKey) && it.status !in HIDDEN_LEDGER_STATUSES
@@ -1106,8 +1119,8 @@ class SpendViewModel(
                         monthKey = prevMonthKey,
                         initialAssignedMinor = prevAllocs.sumOf { it.initialAssignedMinor },
                         currentAssignedMinor = prevBudgetSum,
-                        activeDaysMask = prevAllocs.firstOrNull()?.activeDaysMask ?: preferences.defaultActiveDaysMask,
-                        budgetLocked = prevMonthKey in preferences.lockedBudgetMonths,
+                        activeDaysMask = prevAllocs.firstOrNull()?.activeDaysMask ?: prefs.defaultActiveDaysMask,
+                        budgetLocked = prevMonthKey in prefs.lockedBudgetMonths,
                     ),
                     transactions = prevItems.map { item ->
                         BudgetTransactionInput(
@@ -1131,10 +1144,10 @@ class SpendViewModel(
 
         // Annual Banked Savings YTD (current year rollups + preferences floor)
         val currentYearPrefix = today.take(4)
-        val rollupBankedYtd = rawMonthlyRollups
+        val rollupBankedYtd = inputs.monthlyRollups
             .filter { it.monthKey.startsWith(currentYearPrefix) && it.metricKey == SpendRepository.ROLLUP_BANKED_SAVINGS }
             .sumOf { it.valueMinor }
-        val bankedYtd = maxOf(rollupBankedYtd, preferences.bankedSavingsYtdMinor)
+        val bankedYtd = maxOf(rollupBankedYtd, prefs.bankedSavingsYtdMinor)
 
         // Prior-month cumulative operating spend ghost curve for Daily Spend Pace chart
         val priorSelectedMonthKey = shiftMonthKey(selectedMonth, -1)
@@ -1142,15 +1155,15 @@ class SpendViewModel(
             it.logicalDate.startsWith(priorSelectedMonthKey) && it.status !in HIDDEN_LEDGER_STATUSES
         }
         val lastMonthCumulativeMinor = if (priorSelectedItems.isNotEmpty()) {
-            val priorSelectedAllocs = rawBudgetAllocations.filter { it.monthKey == priorSelectedMonthKey }
+            val priorSelectedAllocs = inputs.budgetAllocations.filter { it.monthKey == priorSelectedMonthKey }
             val priorSelectedRollover = BudgetEngine.computeMonthlyRollover(
                 config = MonthlyBudgetConfig(
                     monthKey = priorSelectedMonthKey,
                     initialAssignedMinor = priorSelectedAllocs.sumOf { it.initialAssignedMinor },
                     currentAssignedMinor = priorSelectedAllocs.sumOf { it.currentAssignedMinor },
-                    activeDaysMask = priorSelectedAllocs.firstOrNull()?.activeDaysMask ?: preferences.defaultActiveDaysMask,
-                    budgetLocked = priorSelectedMonthKey in preferences.lockedBudgetMonths,
-                    largePurchaseThresholdMinor = preferences.largePurchaseThresholdMinor,
+                    activeDaysMask = priorSelectedAllocs.firstOrNull()?.activeDaysMask ?: prefs.defaultActiveDaysMask,
+                    budgetLocked = priorSelectedMonthKey in prefs.lockedBudgetMonths,
+                    largePurchaseThresholdMinor = prefs.largePurchaseThresholdMinor,
                 ),
                 transactions = priorSelectedItems.map { item ->
                     BudgetTransactionInput(
@@ -1180,11 +1193,10 @@ class SpendViewModel(
             allItemsById[open.idHex] ?: pendingById[open.idHex] ?: open
         }
 
-        _uiState.update {
-            it.copy(
+            state.copy(
                 todayLogicalDate = today,
                 activeDaysMask = activeDaysMask,
-                budgetModeWire = preferences.defaultBudgetModeWire,
+                budgetModeWire = prefs.defaultBudgetModeWire,
                 monthlyBudgetMinor = currentBudgetMinor,
                 initialMonthlyBudgetMinor = initialBudgetMinor,
                 budgetLocked = budgetLocked,
@@ -1284,6 +1296,17 @@ class SpendViewModel(
             notes = notes,
         )
     }
+
+    private data class SpendInputs(
+        val preferences: UserPreferencesSnapshot,
+        val transactions: List<TransactionEntity> = emptyList(),
+        val pendingTransactions: List<TransactionEntity> = emptyList(),
+        val splits: List<TransactionSplitEntity> = emptyList(),
+        val budgetAllocations: List<BudgetAllocationEntity> = emptyList(),
+        val monthlyRollups: List<MonthlyMetricRollupEntity> = emptyList(),
+        val reviewPairs: List<InboxPairDto> = emptyList(),
+        val dismissedOverrunMonths: Set<String> = emptySet(),
+    )
 
     private data class SpendDbSnapshot(
         val transactions: List<TransactionEntity>,
