@@ -1,6 +1,14 @@
 {
-  "latest": "0.3.0",
+  "latest": "0.3.1",
   "releases": [
+    {
+      "version": "0.3.1",
+      "tag": "v0.3.1",
+      "date": "2026-12-20",
+      "highlights": [
+        "fix(mobile): add frosted glass backdrop blur, magnetic drag toggles, circular pill floor, and Spend CAD layout fix"
+      ]
+    },
     {
       "version": "0.3.0",
       "tag": "v0.3.0",
