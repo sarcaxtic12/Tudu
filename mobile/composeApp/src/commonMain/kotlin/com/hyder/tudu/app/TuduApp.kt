@@ -273,6 +273,7 @@ fun TuduApp(
                                 showLastMonthCurve = spendState.statsShowLastMonth,
                                 showAllCategories = spendState.statsShowAllCategories,
                                 isLoading = spendState.statsLoading,
+                                lastMonthCumulativeMinor = spendState.lastMonthCumulativeMinor,
                                 onToggleIncludeExcluded = { spendViewModel.setStatsIncludeExcluded(it) },
                                 onToggleShowLastMonth = { spendViewModel.toggleStatsLastMonth() },
                                 onToggleShowAllCategories = { spendViewModel.toggleStatsShowAllCategories() },

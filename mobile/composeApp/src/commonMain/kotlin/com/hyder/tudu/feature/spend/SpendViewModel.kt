@@ -208,6 +208,7 @@ data class SpendUiState(
     val showSettlementSheet: Boolean = false,
     val showArchiveSheet: Boolean = false,
     val statsResult: SpendStatsResult? = null,
+    val lastMonthCumulativeMinor: List<Long> = emptyList(),
     val statsIncludeExcluded: Boolean = false,
     val statsLoading: Boolean = false,
     val statsShowLastMonth: Boolean = true,
@@ -1136,6 +1137,45 @@ class SpendViewModel(
             .sumOf { it.valueMinor }
         val bankedYtd = maxOf(rollupBankedYtd, preferences.bankedSavingsYtdMinor)
 
+        // Prior-month cumulative operating spend ghost curve for Daily Spend Pace chart
+        val priorSelectedMonthKey = shiftMonthKey(selectedMonth, -1)
+        val priorSelectedItems = allItems.filter {
+            it.logicalDate.startsWith(priorSelectedMonthKey) && it.status !in HIDDEN_LEDGER_STATUSES
+        }
+        val lastMonthCumulativeMinor = if (priorSelectedItems.isNotEmpty()) {
+            val priorSelectedAllocs = rawBudgetAllocations.filter { it.monthKey == priorSelectedMonthKey }
+            val priorSelectedRollover = BudgetEngine.computeMonthlyRollover(
+                config = MonthlyBudgetConfig(
+                    monthKey = priorSelectedMonthKey,
+                    initialAssignedMinor = priorSelectedAllocs.sumOf { it.initialAssignedMinor },
+                    currentAssignedMinor = priorSelectedAllocs.sumOf { it.currentAssignedMinor },
+                    activeDaysMask = priorSelectedAllocs.firstOrNull()?.activeDaysMask ?: preferences.defaultActiveDaysMask,
+                    budgetLocked = priorSelectedMonthKey in preferences.lockedBudgetMonths,
+                    largePurchaseThresholdMinor = preferences.largePurchaseThresholdMinor,
+                ),
+                transactions = priorSelectedItems.map { item ->
+                    BudgetTransactionInput(
+                        id = item.idHex,
+                        logicalDate = item.logicalDate,
+                        homeAmountMinor = item.homeAmountMinor,
+                        entryType = item.entryType,
+                        isExcludedLarge = item.isExcludedLarge,
+                        status = item.status,
+                        category = item.category,
+                        merchantName = item.merchantName,
+                        splits = item.splits.map { BudgetCategorySplitInput(it.categoryId, it.amountMinor) },
+                    )
+                },
+            )
+            if (priorSelectedRollover.operatingSpendMinor > 0L) {
+                priorSelectedRollover.daily.map { it.cumulativeOperatingSpendMinor }
+            } else {
+                emptyList()
+            }
+        } else {
+            emptyList()
+        }
+
         // Refresh currently open transaction detail if still present
         val updatedSelectedTx = state.selectedTransaction?.let { open ->
             allItemsById[open.idHex] ?: pendingById[open.idHex] ?: open
@@ -1173,6 +1213,7 @@ class SpendViewModel(
                 pendingItems = standalonePending,
                 reviewPairs = activePairs,
                 pendingCount = pendingCount,
+                lastMonthCumulativeMinor = lastMonthCumulativeMinor,
                 selectedTransaction = updatedSelectedTx,
             )
         }

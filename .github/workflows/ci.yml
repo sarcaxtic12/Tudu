@@ -50,7 +50,7 @@ jobs:
 
   server-ci:
     needs: changes
-    if: needs.changes.outputs.server == 'true'
+    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.server == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -69,7 +69,7 @@ jobs:
 
   mobile-ci:
     needs: changes
-    if: needs.changes.outputs.mobile == 'true'
+    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.mobile == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

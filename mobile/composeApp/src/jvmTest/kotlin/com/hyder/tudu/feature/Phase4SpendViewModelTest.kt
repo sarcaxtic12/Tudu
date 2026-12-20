@@ -901,6 +901,10 @@ class Phase4SpendViewModelTest {
             )
             offlineRepo.saveMonthlyBudget("2026-12", 100_000L, Temporal.ACTIVE_DAYS_MON_FRI, "MONTHLY")
             nowUtc += 1_000L
+            offlineRepo.logManualExpense("Tim Hortons", 3_500L, "Dining & Coffee", logicalDate = "2026-11-05", monthlyBudgetMinor = 100_000L)
+            nowUtc += 1_000L
+            offlineRepo.logManualExpense("No Frills", 8_500L, "Groceries", logicalDate = "2026-11-20", monthlyBudgetMinor = 100_000L)
+            nowUtc += 1_000L
             offlineRepo.logManualExpense("Metro", 12_000L, "Groceries", logicalDate = "2026-12-14", monthlyBudgetMinor = 100_000L)
             nowUtc += 1_000L
             offlineRepo.logManualExpense("Apple Store", 30_000L, "Shopping", logicalDate = "2026-12-14", monthlyBudgetMinor = 100_000L)
@@ -922,8 +926,14 @@ class Phase4SpendViewModelTest {
             )
             offlineVm.setTabMode(SpendTabMode.STATS)
             awaitCondition(description = "offline stats computed") {
-                offlineVm.uiState.value.statsResult != null && !offlineVm.uiState.value.statsLoading
+                offlineVm.uiState.value.statsResult != null &&
+                    !offlineVm.uiState.value.statsLoading &&
+                    offlineVm.uiState.value.lastMonthCumulativeMinor.isNotEmpty()
             }
+            val lastMonthCurve = offlineVm.uiState.value.lastMonthCumulativeMinor
+            assertEquals(30, lastMonthCurve.size)
+            assertTrue(lastMonthCurve.zipWithNext().all { (a, b) -> a <= b }, "lastMonthCumulativeMinor must be monotonically non-decreasing")
+            assertEquals(12_000L, lastMonthCurve.last())
             val offlineExcludedOff = offlineVm.uiState.value.statsResult!!
             assertEquals(12_000L, offlineExcludedOff.hero.operatingSpendMinor)
             assertEquals(30_000L, offlineExcludedOff.hero.excludedSpendMinor)
