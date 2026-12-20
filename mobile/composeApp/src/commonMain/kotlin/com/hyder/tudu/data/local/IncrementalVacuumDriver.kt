@@ -15,20 +15,42 @@ class IncrementalVacuumDriver(
 ) : SQLiteDriver {
     override fun open(fileName: String): SQLiteConnection {
         val connection = delegate.open(fileName)
-        connection.execSQL("PRAGMA busy_timeout = 5000;")
-        val currentAutoVacuum = connection.prepare("PRAGMA auto_vacuum;").use { stmt ->
-            if (stmt.step()) stmt.getInt(0) else -1
+        connection.execSQL("PRAGMA busy_timeout = 10000;")
+        runPragmaWithRetry {
+            val currentAutoVacuum = connection.prepare("PRAGMA auto_vacuum;").use { stmt ->
+                if (stmt.step()) stmt.getInt(0) else -1
+            }
+            if (currentAutoVacuum != 2) {
+                connection.execSQL("PRAGMA auto_vacuum = INCREMENTAL;")
+            }
         }
-        if (currentAutoVacuum != 2) {
-            connection.execSQL("PRAGMA auto_vacuum = INCREMENTAL;")
-        }
-        val currentJournalMode = connection.prepare("PRAGMA journal_mode;").use { stmt ->
-            if (stmt.step()) stmt.getText(0) else ""
-        }
-        if (!currentJournalMode.equals("wal", ignoreCase = true)) {
-            connection.execSQL("PRAGMA journal_mode = WAL;")
+        runPragmaWithRetry {
+            val currentJournalMode = connection.prepare("PRAGMA journal_mode;").use { stmt ->
+                if (stmt.step()) stmt.getText(0) else ""
+            }
+            if (!currentJournalMode.equals("wal", ignoreCase = true)) {
+                connection.execSQL("PRAGMA journal_mode = WAL;")
+            }
         }
         return connection
+    }
+
+    private fun runPragmaWithRetry(maxAttempts: Int = 8, block: () -> Unit) {
+        var attempt = 0
+        while (attempt < maxAttempts) {
+            val result = runCatching(block)
+            if (result.isSuccess) return
+            val msg = result.exceptionOrNull()?.message.orEmpty()
+            val isBusy = msg.contains("locked", ignoreCase = true) ||
+                msg.contains("busy", ignoreCase = true) ||
+                msg.contains("code: 5", ignoreCase = true)
+            if (!isBusy || attempt == maxAttempts - 1) {
+                // If another connection already initialized WAL/auto_vacuum while racing, do not fail open()
+                if (isBusy) return
+                throw result.exceptionOrNull()!!
+            }
+            attempt += 1
+        }
     }
 }
 
