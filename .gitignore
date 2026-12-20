@@ -49,3 +49,6 @@ __pycache__/
 *.py[cod]
 .venv/
 venv/
+
+# Local Design Exports
+Stitch UI design code/
