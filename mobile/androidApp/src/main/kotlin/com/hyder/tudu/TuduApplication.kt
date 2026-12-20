@@ -56,7 +56,9 @@ class TuduApplication : Application() {
         val ingestSource = AndroidTransactionIngestSource(this, preferencesStore)
         csvFilePickerBridge = AndroidCsvFilePickerBridge()
 
-        val sharedSpendApiClient = TuduSyncApiClient(endpointProvider = tokenStore, tokenStore = tokenStore)
+        val sharedSpendApiClient by lazy {
+            TuduSyncApiClient(endpointProvider = tokenStore, tokenStore = tokenStore)
+        }
 
         val taskRepository = TaskRepository(
             db = database,

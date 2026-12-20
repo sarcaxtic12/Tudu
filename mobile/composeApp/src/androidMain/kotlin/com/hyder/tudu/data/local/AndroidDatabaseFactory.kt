@@ -24,6 +24,7 @@ object AndroidDatabaseFactory {
 
     private fun buildDatabase(appContext: Context): TuduDatabase {
         val dbFile = appContext.getDatabasePath(DB_NAME)
+        dbFile.parentFile?.mkdirs()
         return Room.databaseBuilder<TuduDatabase>(
             context = appContext,
             name = dbFile.absolutePath,

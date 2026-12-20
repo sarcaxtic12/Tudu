@@ -70,4 +70,5 @@ dependencies {
     implementation(project(":core:designsystem"))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.work.runtime)
+    testImplementation(libs.kotlin.test.junit)
 }

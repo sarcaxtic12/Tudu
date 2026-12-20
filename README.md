@@ -20,6 +20,7 @@ npm run lint:arch
 npm run typecheck
 npm run test:server
 npm run test:scripts
+cd mobile && gradle :shared:jvmTest :core:designsystem:jvmTest :composeApp:jvmTest :androidApp:testDebugUnitTest
 ```
 
 ## Future v2 Milestone: January 1 "Year Wrapped"

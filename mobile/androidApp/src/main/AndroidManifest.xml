@@ -11,6 +11,7 @@
     <application
         android:name=".TuduApplication"
         android:label="Tudu"
+        android:theme="@android:style/Theme.DeviceDefault.NoActionBar"
         android:allowBackup="false"
         android:enableOnBackInvokedCallback="true"
         android:supportsRtl="true">

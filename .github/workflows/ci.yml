@@ -90,9 +90,9 @@ jobs:
           SDKMANAGER="${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
           yes | "${SDKMANAGER}" --licenses > /dev/null || true
           "${SDKMANAGER}" "platform-tools" "platforms;android-37.1" "build-tools;37.0.0"
-      - name: Run KMP JVM unit tests (shared, designsystem, composeApp Room 3)
+      - name: Run KMP & Android JVM unit tests (shared, designsystem, composeApp, androidApp)
         working-directory: mobile
-        run: gradle :shared:jvmTest :core:designsystem:jvmTest :composeApp:jvmTest --stacktrace
+        run: gradle :shared:jvmTest :core:designsystem:jvmTest :composeApp:jvmTest :androidApp:testDebugUnitTest --stacktrace
       - name: Decode Android release keystore (if configured)
         env:
           TUDU_KEYSTORE_BASE64: ${{ secrets.TUDU_KEYSTORE_BASE64 }}

@@ -32,6 +32,7 @@ Tudu/
 2. **iOS-Ready Platform Bridges:** `commonMain` defines interfaces (`AppHaptics`, `LiveTimerBridge`, `TransactionIngestSource`, `SecureTokenStore`); `androidMain` implements Android 17 services; `iosMain` compiles as clean stubs.
 3. **Config Isolation:** Only `server/src/config.ts` and `server/src/index.ts` read `process.env`. Enforced by `scripts/lint-arch.mjs`.
 4. **Stateless Android Capture:** `NotificationListenerService` writes raw CIBC/Wallet captures to local Room outbox and flushes over HTTPS; normalization, deduplication, and 3-tier categorization (including Paid-Tier `gemini-3.5-flash-lite`) run strictly on `labserver` so API keys never touch the handset.
+5. **Android Launch & Predictive Back Contract:** `mobile/androidApp` requires `androidx.activity:activity-compose >= 1.12` (pinned to `1.13.1`) so `ComponentActivity` / `MainActivity` implements `androidx.navigationevent.NavigationEventDispatcherOwner` and registers `ViewTreeNavigationEventDispatcherOwner` before the first Compose frame calls `NavigationBackHandler`, uses `@android:style/Theme.DeviceDefault.NoActionBar` (zero Material 3), and lazily initializes Ktor CIO on cold start.
 
 ## 4. 3-Tier Data & Offline-First 90-Day Sync Contract
 - **Server SQLite (`node:sqlite`):** `PRAGMA journal_mode = WAL`, `PRAGMA synchronous = FULL` (power-loss durability), `PRAGMA foreign_keys = ON`, `PRAGMA busy_timeout = 5000`, serialized writes via `BEGIN IMMEDIATE`. Hot backups use atomic `VACUUM INTO` (retain 7).

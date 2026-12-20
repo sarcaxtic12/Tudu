@@ -29,7 +29,7 @@ All server ops scripts live in `ops/` and are designed to coexist safely with Pi
 
 ## 4. Release APK Signing & GitHub Secrets Setup
 
-Release builds run R8 code minification and resource shrinking (`mobile/androidApp/proguard-rules.pro`). When signing environment variables are unset (local builds or unconfigured forks), Gradle builds an unsigned release APK seamlessly; when the 4 GitHub Repository Secrets below are configured, `mobile-ci` decodes the keystore into `${{ runner.temp }}`, signs the APK, deletes the temporary keystore in an `if: always()` step, and `release` publishes `Tudu-v<version>-release.apk` (or `Tudu-v<version>-release-unsigned.apk` as fallback).
+Release builds run R8 code minification and resource shrinking (`mobile/androidApp/proguard-rules.pro`) after `mobile-ci` verifies KMP JVM tests and `:androidApp:testDebugUnitTest` (which enforces `MainActivity`'s `NavigationEventDispatcherOwner` launch contract). When signing environment variables are unset (local builds or unconfigured forks), Gradle builds an unsigned release APK seamlessly; when the 4 GitHub Repository Secrets below are configured, `mobile-ci` decodes the keystore into `${{ runner.temp }}`, signs the APK, deletes the temporary keystore in an `if: always()` step, and `release` publishes `Tudu-v<version>-release.apk` (or `Tudu-v<version>-release-unsigned.apk` as fallback).
 
 ### 1. Generate a One-Time Release Keystore
 Store the resulting file outside the repository (never commit `*.keystore` or `*.jks`) and back it up in an encrypted password manager:

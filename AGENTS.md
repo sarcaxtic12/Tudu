@@ -12,6 +12,7 @@ Live code, passing tests, and `mobile/gradle/libs.versions.toml` / `package.json
 
 ## 3. Hard Guardrails (Mechanical & Architectural)
 - **Zero Material 3 in Shared UI:** Never import `androidx.compose.material3` or `material-icons-extended` in `mobile/core/designsystem` or any shared/feature Compose module. Use `AppTheme` and custom primitives on `compose.runtime`, `compose.ui`, `compose.foundation`, and `compose.animation`.
+- **Android Launch & Predictive Back Contract:** Keep `androidx.activity:activity-compose >= 1.12` (currently `1.13.1`) in `mobile/gradle/libs.versions.toml` so `ComponentActivity`/`MainActivity` implements `androidx.navigationevent.NavigationEventDispatcherOwner` before the first Compose frame invokes `NavigationBackHandler`, and keep `android:theme="@android:style/Theme.DeviceDefault.NoActionBar"` in `AndroidManifest.xml` (zero Material 3).
 - **Fail-Closed Server Auth:** Every `/api/*` route except `GET /api/health` (`{ ok, version }`) MUST enforce `Authorization: Bearer <TUDU_API_TOKEN>` via constant-time HMAC-SHA256 (`crypto.timingSafeEqual`).
 - **Centralized Config:** Never read `process.env` outside `server/src/config.ts` and `server/src/index.ts`.
 - **Strict Binding & Port Isolation:** Tudu binds strictly to `127.0.0.1:4200` and exposes worldwide HTTPS only via Tailscale Funnel on port `10000`. Never touch Pi-hole (`53/80/443`), Meridian (`4100` / `:8443`), or SSH (`4422`).
@@ -33,8 +34,8 @@ npm run test:server
 # Auto-versioning script tests
 npm run test:scripts
 
-# Mobile JVM unit tests (requires JDK 17+ and Gradle 9.5.0)
-cd mobile && gradle :shared:jvmTest :core:designsystem:jvmTest :composeApp:jvmTest
+# Mobile JVM & Android unit tests (requires JDK 17+, Android SDK 37.1, and Gradle 9.5.0)
+cd mobile && gradle :shared:jvmTest :core:designsystem:jvmTest :composeApp:jvmTest :androidApp:testDebugUnitTest
 ```
 *(On Windows PowerShell with restricted execution policy, invoke `npm.cmd` instead of `npm`.)*
 
