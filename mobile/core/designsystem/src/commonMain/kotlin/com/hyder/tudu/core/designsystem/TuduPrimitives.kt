@@ -1,9 +1,11 @@
 package com.hyder.tudu.core.designsystem
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -37,10 +39,13 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.SliderState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,6 +59,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -65,7 +71,9 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
+import kotlinx.coroutines.launch
 import kotlin.math.abs
+import kotlin.math.floor
 import kotlin.math.roundToInt
 
 /**
@@ -88,6 +96,13 @@ enum class TuduPillSize(
      * Icon-only pills are strictly circular (`width == height == visualHeight`).
      */
     val circularDiameter: Dp
+        get() = visualHeight
+
+    /**
+     * Minimum width floor for short-text pills (e.g., "5m", "1h", "S", "M", "T") so they are
+     * always at least as wide as they are tall and never warp into vertical ovals.
+     */
+    val minTextPillWidth: Dp
         get() = visualHeight
 
     /**
@@ -412,6 +427,7 @@ private fun TuduPillCore(
         ) {
             Row(
                 modifier = Modifier
+                    .defaultMinSize(minWidth = size.minTextPillWidth)
                     .height(size.visualHeight)
                     .then(motionMod)
                     .then(surfaceMod)
@@ -632,7 +648,7 @@ fun TuduChip(
 
 /**
  * Pill-in-a-pill or compact rectangular segmented switcher with spring-gliding active lens
- * deferred strictly to graphicsLayer.
+ * deferred strictly to graphicsLayer and interactive horizontal finger-drag scrubbing.
  */
 @Composable
 fun <T> TuduSegmentedSwitcher(
@@ -647,18 +663,30 @@ fun <T> TuduSegmentedSwitcher(
     val colors = AppTheme.colors
     val motion = AppTheme.motion
     val haptics = LocalTuduHaptics.current
+    val scope = rememberCoroutineScope()
     val selectedIndex = options.indexOf(selectedOption).coerceAtLeast(0)
+
+    val currentOptions by rememberUpdatedState(options)
+    val currentSelectedOption by rememberUpdatedState(selectedOption)
+    val currentOnSelect by rememberUpdatedState(onSelect)
+    val currentMotion by rememberUpdatedState(motion)
 
     val outerShape = if (compactRectangular) AppTheme.shapes.subCard else AppTheme.shapes.pill
     val innerShape = if (compactRectangular) AppTheme.shapes.segment else AppTheme.shapes.pill
     val padding = 3.dp
     val height = if (compactRectangular) 38.dp else 40.dp
 
-    val animatedIndexState = animateFloatAsState(
-        targetValue = selectedIndex.toFloat(),
-        animationSpec = motion.resolve(motion.spatialFast),
-        label = "segmentedLensIndex",
-    )
+    val lensIndex = remember { Animatable(selectedIndex.toFloat()) }
+    var isDragging by remember { mutableStateOf(false) }
+
+    LaunchedEffect(selectedIndex, isDragging) {
+        if (!isDragging) {
+            lensIndex.animateTo(
+                targetValue = selectedIndex.toFloat(),
+                animationSpec = currentMotion.resolve(currentMotion.spatialFast),
+            )
+        }
+    }
 
     BoxWithConstraints(
         modifier = modifier
@@ -677,14 +705,75 @@ fun <T> TuduSegmentedSwitcher(
                 .width(segmentWidth)
                 .fillMaxHeight()
                 .graphicsLayer {
-                    translationX = animatedIndexState.value * segmentWidthPx
+                    val idx = lensIndex.value
+                    translationX = idx * segmentWidthPx
+                    if (!motion.reducedMotion) {
+                        val frac = idx - floor(idx)
+                        val transitStretch = (1f - abs(2f * frac - 1f)).coerceIn(0f, 1f)
+                        val dragBoost = if (isDragging) 0.04f else 0f
+                        scaleX = 1f + dragBoost + transitStretch * 0.04f
+                    }
                 }
                 .clip(innerShape)
                 .background(colors.bgSurface3, innerShape)
                 .border(1.dp, colors.borderGlassRim, innerShape),
         )
 
-        Row(modifier = Modifier.fillMaxWidth().fillMaxHeight()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .fillMaxHeight()
+                .pointerInput(options.size, segmentWidthPx) {
+                    var lastCrossedIndex = selectedIndex
+                    detectHorizontalDragGestures(
+                        onDragStart = {
+                            isDragging = true
+                            lastCrossedIndex = lensIndex.value
+                                .roundToInt()
+                                .coerceIn(0, currentOptions.lastIndex)
+                        },
+                        onHorizontalDrag = { change, dragAmount ->
+                            change.consume()
+                            if (segmentWidthPx > 0f) {
+                                val next = (lensIndex.value + dragAmount / segmentWidthPx)
+                                    .coerceIn(0f, currentOptions.lastIndex.toFloat())
+                                scope.launch { lensIndex.snapTo(next) }
+                                val nearest = next.roundToInt().coerceIn(0, currentOptions.lastIndex)
+                                if (nearest != lastCrossedIndex) {
+                                    lastCrossedIndex = nearest
+                                    haptics.lightTick()
+                                }
+                            }
+                        },
+                        onDragEnd = {
+                            val targetIndex = lensIndex.value
+                                .roundToInt()
+                                .coerceIn(0, currentOptions.lastIndex)
+                            val targetOption = currentOptions[targetIndex]
+                            if (targetOption != currentSelectedOption) {
+                                currentOnSelect(targetOption)
+                            }
+                            scope.launch {
+                                lensIndex.animateTo(
+                                    targetValue = targetIndex.toFloat(),
+                                    animationSpec = currentMotion.resolve(currentMotion.spatialFast),
+                                )
+                                isDragging = false
+                            }
+                        },
+                        onDragCancel = {
+                            val fallbackIndex = currentOptions.indexOf(currentSelectedOption).coerceAtLeast(0)
+                            scope.launch {
+                                lensIndex.animateTo(
+                                    targetValue = fallbackIndex.toFloat(),
+                                    animationSpec = currentMotion.resolve(currentMotion.spatialFast),
+                                )
+                                isDragging = false
+                            }
+                        },
+                    )
+                },
+        ) {
             options.forEach { option ->
                 val isSelected = option == selectedOption
                 val interactionSource = remember(option) { MutableInteractionSource() }
@@ -720,7 +809,8 @@ fun <T> TuduSegmentedSwitcher(
 
 /**
  * Magnetic spring-physics sliding toggle using [AppMotionScheme.spatialFast] (ζ=0.60, k=800).
- * Reads thumb translation and magnetic horizontal pill stretch strictly inside [graphicsLayer].
+ * Supports both instant tap toggling and 1:1 horizontal finger-drag scrubbing with magnetic
+ * pill stretch read strictly inside [graphicsLayer].
  * Provides full [Role.Switch] toggleable semantics, 48dp minimum touch target, and crisp click haptics.
  */
 @Composable
@@ -733,16 +823,28 @@ fun TuduSwitch(
     val colors = AppTheme.colors
     val motion = AppTheme.motion
     val haptics = LocalTuduHaptics.current
+    val scope = rememberCoroutineScope()
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
 
-    val thumbProgressState = animateFloatAsState(
-        targetValue = if (checked) 1f else 0f,
-        animationSpec = motion.resolve(motion.spatialFast),
-        label = "switchThumbProgress",
-    )
+    val currentChecked by rememberUpdatedState(checked)
+    val currentOnCheckedChange by rememberUpdatedState(onCheckedChange)
+    val currentMotion by rememberUpdatedState(motion)
+
+    val thumbProgress = remember { Animatable(if (checked) 1f else 0f) }
+    var isDragging by remember { mutableStateOf(false) }
+
+    LaunchedEffect(checked, isDragging) {
+        if (!isDragging) {
+            thumbProgress.animateTo(
+                targetValue = if (checked) 1f else 0f,
+                animationSpec = currentMotion.resolve(currentMotion.spatialFast),
+            )
+        }
+    }
+
     val pressStretchState = animateFloatAsState(
-        targetValue = if (isPressed && enabled) 1f else 0f,
+        targetValue = if ((isPressed || isDragging) && enabled) 1f else 0f,
         animationSpec = motion.resolve(motion.spatialFast),
         label = "switchThumbPressStretch",
     )
@@ -754,9 +856,59 @@ fun TuduSwitch(
     val thumbDiameter = 22.dp
     val travelPx = with(density) { (trackWidth - trackPadding * 2 - thumbDiameter).toPx() }
 
+    val visualChecked = if (isDragging) thumbProgress.value >= 0.5f else checked
+
+    val dragMod = if (enabled) {
+        Modifier.pointerInput(travelPx) {
+            var didDrag = false
+            detectHorizontalDragGestures(
+                onDragStart = {
+                    isDragging = true
+                    didDrag = false
+                },
+                onHorizontalDrag = { change, dragAmount ->
+                    change.consume()
+                    didDrag = true
+                    if (travelPx > 0f) {
+                        val next = (thumbProgress.value + dragAmount / travelPx).coerceIn(0f, 1f)
+                        scope.launch { thumbProgress.snapTo(next) }
+                    }
+                },
+                onDragEnd = {
+                    val targetChecked = thumbProgress.value >= 0.5f
+                    if (targetChecked != currentChecked) {
+                        haptics.crispClick()
+                        currentOnCheckedChange(targetChecked)
+                    } else if (didDrag) {
+                        haptics.crispClick()
+                    }
+                    scope.launch {
+                        thumbProgress.animateTo(
+                            targetValue = if (targetChecked) 1f else 0f,
+                            animationSpec = currentMotion.resolve(currentMotion.spatialFast),
+                        )
+                        isDragging = false
+                    }
+                },
+                onDragCancel = {
+                    scope.launch {
+                        thumbProgress.animateTo(
+                            targetValue = if (currentChecked) 1f else 0f,
+                            animationSpec = currentMotion.resolve(currentMotion.spatialFast),
+                        )
+                        isDragging = false
+                    }
+                },
+            )
+        }
+    } else {
+        Modifier
+    }
+
     Box(
         modifier = modifier
             .defaultMinSize(minWidth = AppTheme.spacing.minTouchTarget, minHeight = AppTheme.spacing.minTouchTarget)
+            .then(dragMod)
             .toggleable(
                 value = checked,
                 interactionSource = interactionSource,
@@ -777,12 +929,12 @@ fun TuduSwitch(
                 .graphicsLayer { alpha = if (enabled) 1f else 0.45f }
                 .clip(CircleShape)
                 .background(
-                    if (checked) colors.primaryAction else colors.bgSurface2.copy(alpha = 0.85f),
+                    if (visualChecked) colors.primaryAction else colors.bgSurface2.copy(alpha = 0.85f),
                     CircleShape,
                 )
                 .border(
                     1.dp,
-                    if (checked) colors.primaryAction else colors.borderGlassRim,
+                    if (visualChecked) colors.primaryAction else colors.borderGlassRim,
                     CircleShape,
                 )
                 .padding(trackPadding),
@@ -792,7 +944,7 @@ fun TuduSwitch(
                 modifier = Modifier
                     .size(thumbDiameter)
                     .graphicsLayer {
-                        val p = thumbProgressState.value
+                        val p = thumbProgress.value
                         val clampedP = p.coerceIn(0f, 1f)
                         translationX = p * travelPx
                         if (!motion.reducedMotion) {
@@ -805,7 +957,7 @@ fun TuduSwitch(
                     }
                     .clip(CircleShape)
                     .background(
-                        if (checked) colors.onPrimaryAction else colors.textSecondary,
+                        if (visualChecked) colors.onPrimaryAction else colors.textSecondary,
                         CircleShape,
                     ),
             )

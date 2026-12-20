@@ -2,6 +2,7 @@ package com.hyder.tudu.core.designsystem
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
@@ -17,6 +18,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -38,23 +40,35 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -65,6 +79,10 @@ import androidx.compose.ui.unit.dp
 import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.roundToInt
 
 enum class TuduTab(
@@ -219,15 +237,37 @@ fun FloatingBottomNavBar(
 
     val composerCardShape = remember { RoundedCornerShape(24.dp) }
 
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .imePadding()
-            .navigationBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
+    Box(
+        modifier = modifier.fillMaxWidth(),
+        contentAlignment = Alignment.BottomCenter,
     ) {
+        if (!isComposerOpen) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .background(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(
+                                Color.Transparent,
+                                colors.bgCanvas.copy(alpha = 0.88f),
+                            ),
+                        ),
+                    )
+                    .navigationBarsPadding()
+                    .height(88.dp),
+            )
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .imePadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
         // Bottom-Anchored Composer Card
         AnimatedVisibility(
             visible = isComposerOpen && composerContent != null,
@@ -367,6 +407,7 @@ fun FloatingBottomNavBar(
                 }
             }
         }
+        }
     }
 }
 
@@ -380,6 +421,29 @@ private fun FloatingNavPill(
     val colors = AppTheme.colors
     val motion = AppTheme.motion
     val haptics = LocalTuduHaptics.current
+    val scope = rememberCoroutineScope()
+
+    val tabs = TuduTab.entries
+    val selectedIndex = tabs.indexOf(selectedTab).coerceAtLeast(0)
+    val currentSelectedTab by rememberUpdatedState(selectedTab)
+    val currentOnSelectTab by rememberUpdatedState(onSelectTab)
+    val currentMotion by rememberUpdatedState(motion)
+
+    val lensIndex = remember { Animatable(selectedIndex.toFloat()) }
+    var isDragging by remember { mutableStateOf(false) }
+    var rowWidthPx by remember { mutableFloatStateOf(0f) }
+    val tabLefts = remember { FloatArray(tabs.size) }
+    val tabWidths = remember { FloatArray(tabs.size) }
+    var tabBoundsVersion by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(selectedIndex, isDragging) {
+        if (!isDragging) {
+            lensIndex.animateTo(
+                targetValue = selectedIndex.toFloat(),
+                animationSpec = currentMotion.resolve(currentMotion.spatialFast),
+            )
+        }
+    }
 
     val navHeight = 56.dp
     val internalPadding = 4.dp
@@ -399,34 +463,122 @@ private fun FloatingNavPill(
             .height(navHeight)
             .liquidGlassSurface(
                 shape = CircleShape,
-                baseColor = colors.bgSurface2.copy(alpha = 0.78f),
+                baseColor = colors.bgSurface2.copy(alpha = 0.84f),
                 rimColor = colors.borderGlassRim,
             )
             .padding(internalPadding)
+            .onSizeChanged { rowWidthPx = it.width.toFloat() }
+            .pointerInput(tabs.size) {
+                var lastCrossedIndex = selectedIndex
+                detectHorizontalDragGestures(
+                    onDragStart = {
+                        isDragging = true
+                        lastCrossedIndex = lensIndex.value.roundToInt().coerceIn(0, tabs.lastIndex)
+                    },
+                    onHorizontalDrag = { change, dragAmount ->
+                        change.consume()
+                        val stepPx = (rowWidthPx / tabs.size).coerceAtLeast(1f)
+                        val next = (lensIndex.value + dragAmount / stepPx)
+                            .coerceIn(0f, tabs.lastIndex.toFloat())
+                        scope.launch { lensIndex.snapTo(next) }
+                        val nearest = next.roundToInt().coerceIn(0, tabs.lastIndex)
+                        if (nearest != lastCrossedIndex) {
+                            lastCrossedIndex = nearest
+                            haptics.lightTick()
+                        }
+                    },
+                    onDragEnd = {
+                        val targetIndex = lensIndex.value.roundToInt().coerceIn(0, tabs.lastIndex)
+                        val targetTab = tabs[targetIndex]
+                        if (targetTab != currentSelectedTab) {
+                            currentOnSelectTab(targetTab)
+                        }
+                        scope.launch {
+                            lensIndex.animateTo(
+                                targetValue = targetIndex.toFloat(),
+                                animationSpec = currentMotion.resolve(currentMotion.spatialFast),
+                            )
+                            isDragging = false
+                        }
+                    },
+                    onDragCancel = {
+                        val targetIndex = currentSelectedTab.ordinal.coerceIn(0, tabs.lastIndex)
+                        scope.launch {
+                            lensIndex.animateTo(
+                                targetValue = targetIndex.toFloat(),
+                                animationSpec = currentMotion.resolve(currentMotion.spatialFast),
+                            )
+                            isDragging = false
+                        }
+                    },
+                )
+            }
+            .drawBehind {
+                // Subscribe to tab bounds updates so the initial layout and tab width transitions redraw cleanly.
+                @Suppress("UNUSED_VARIABLE")
+                val boundsTick = tabBoundsVersion
+                val t = lensIndex.value.coerceIn(0f, tabs.lastIndex.toFloat())
+                val lower = floor(t).toInt().coerceIn(0, tabs.lastIndex)
+                val upper = ceil(t).toInt().coerceIn(0, tabs.lastIndex)
+                val frac = t - lower
+                val lowerW = tabWidths[lower]
+                val upperW = tabWidths[upper]
+                if (lowerW > 0f && upperW > 0f) {
+                    val baseX = tabLefts[lower] + (tabLefts[upper] - tabLefts[lower]) * frac
+                    val baseW = lowerW + (upperW - lowerW) * frac
+                    val transitStretch = if (!motion.reducedMotion) {
+                        val mid = (1f - abs(2f * frac - 1f)).coerceIn(0f, 1f)
+                        val dragBoost = if (isDragging) 0.04f else 0f
+                        1f + dragBoost + mid * 0.04f
+                    } else {
+                        1f
+                    }
+                    val stretchedW = (baseW * transitStretch).coerceAtMost(size.width)
+                    val stretchedX = (baseX - (stretchedW - baseW) * 0.5f)
+                        .coerceIn(0f, (size.width - stretchedW).coerceAtLeast(0f))
+                    val corner = CornerRadius(size.height / 2f, size.height / 2f)
+                    drawRoundRect(
+                        color = colors.glassActiveLens,
+                        topLeft = Offset(stretchedX, 0f),
+                        size = Size(stretchedW, size.height),
+                        cornerRadius = corner,
+                    )
+                    drawRoundRect(
+                        color = colors.borderGlassRim,
+                        topLeft = Offset(stretchedX + 0.5.dp.toPx(), 0.5.dp.toPx()),
+                        size = Size(
+                            (stretchedW - 1.dp.toPx()).coerceAtLeast(0f),
+                            (size.height - 1.dp.toPx()).coerceAtLeast(0f),
+                        ),
+                        cornerRadius = corner,
+                        style = Stroke(width = 1.dp.toPx()),
+                    )
+                }
+            }
             .animateContentSize(animationSpec = spatialFastSizeSpec),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        TuduTab.entries.forEach { tab ->
+        tabs.forEachIndexed { index, tab ->
             val isSelected = tab == selectedTab
             val showLabel = isSelected && !isComposerOpen
             val interactionSource = remember(tab) { MutableInteractionSource() }
             val fg = if (isSelected) colors.textPrimary else colors.textSecondary
 
-            val activeCapsuleMod = if (isSelected) {
-                Modifier
-                    .clip(CircleShape)
-                    .background(colors.glassActiveLens, CircleShape)
-                    .border(1.dp, colors.borderGlassRim, CircleShape)
-            } else {
-                Modifier.clip(CircleShape)
-            }
-
             Row(
                 modifier = Modifier
+                    .onGloballyPositioned { coords ->
+                        val left = coords.positionInParent().x
+                        val width = coords.size.width.toFloat()
+                        if (tabLefts[index] != left || tabWidths[index] != width) {
+                            tabLefts[index] = left
+                            tabWidths[index] = width
+                            tabBoundsVersion++
+                        }
+                    }
                     .defaultMinSize(minWidth = tabHeight, minHeight = tabHeight)
                     .fillMaxHeight()
-                    .then(activeCapsuleMod)
+                    .clip(CircleShape)
                     .pillMotionFeedback(
                         interactionSource = interactionSource,
                         preset = PillAnimationPreset.SETTLE,

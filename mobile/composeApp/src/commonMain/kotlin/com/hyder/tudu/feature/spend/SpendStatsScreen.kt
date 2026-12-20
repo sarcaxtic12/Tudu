@@ -261,6 +261,7 @@ private fun RolloverHeroCard(
                     text = "Banked YTD: ${formatCadGrouped(bankedSavingsYtdMinor)}",
                     style = AppTheme.typography.labelSm.tabular().copy(color = colors.financeBanked),
                     maxLines = 1,
+                    softWrap = false,
                 )
             }
         }
@@ -416,6 +417,7 @@ private fun CategoryBreakdownCard(
                 text = if (totalMinor > 0L) "${formatCadGrouped(totalMinor)} CAD" else "CAD",
                 style = AppTheme.typography.labelSm.tabular().copy(color = colors.textSecondary),
                 maxLines = 1,
+                softWrap = false,
             )
         }
 
@@ -520,10 +522,14 @@ private fun CategoryBreakdownRow(
                 BasicText(
                     text = amountText,
                     style = AppTheme.typography.labelMd.tabular().copy(color = colors.textPrimary),
+                    maxLines = 1,
+                    softWrap = false,
                 )
                 BasicText(
                     text = percentText,
                     style = AppTheme.typography.labelSm.tabular().copy(color = colors.textSecondary),
+                    maxLines = 1,
+                    softWrap = false,
                 )
             }
         }
@@ -655,11 +661,15 @@ private fun MerchantLeaderboardRow(
                     BasicText(
                         text = visitsLabel,
                         style = AppTheme.typography.labelSm.tabular().copy(color = colors.textSecondary),
+                        maxLines = 1,
+                        softWrap = false,
                     )
                 }
                 BasicText(
                     text = totalLabel,
                     style = AppTheme.typography.labelMd.tabular().copy(color = colors.textPrimary),
+                    maxLines = 1,
+                    softWrap = false,
                 )
             }
         }

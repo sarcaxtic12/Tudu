@@ -502,41 +502,41 @@ private fun RolloverHeroCard(
         containerColor = colors.bgSurfaceLow,
         contentPadding = AppTheme.spacing.cardPaddingLarge,
     ) {
-        // Top Hero Row: Safe-to-Spend CAD + Day|Week|Month micro-pill
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.Top,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.Bottom) {
-                    BasicText(
-                        text = formatCadMinor(state.safeToSpendMinor),
-                        style = AppTheme.typography.displayLg.tabular().copy(color = safeColor),
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    BasicText(
-                        text = "CAD",
-                        style = AppTheme.typography.headlineSm.copy(color = colors.textSecondary),
-                        modifier = Modifier.padding(bottom = 4.dp),
-                    )
-                }
-                Spacer(modifier = Modifier.height(2.dp))
-                BasicText(
-                    text = subtitle,
-                    style = AppTheme.typography.bodySm.copy(color = colors.textSecondary),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-
-            Spacer(modifier = Modifier.width(8.dp))
+        // Top Hero Header: full-width Day|Week|Month switcher above full-width Safe-to-Spend CAD readout
+        Column(modifier = Modifier.fillMaxWidth()) {
             TuduSegmentedSwitcher(
                 options = SpendHorizon.entries,
                 selectedOption = state.horizon,
                 onSelect = onSelectHorizon,
                 labelFor = { it.label },
-                modifier = Modifier.width(158.dp),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(modifier = Modifier.height(14.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Bottom,
+            ) {
+                BasicText(
+                    text = formatCadMinor(state.safeToSpendMinor),
+                    style = AppTheme.typography.displayLg.tabular().copy(color = safeColor),
+                    maxLines = 1,
+                    softWrap = false,
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                BasicText(
+                    text = "CAD",
+                    style = AppTheme.typography.headlineSm.copy(color = colors.textSecondary),
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.padding(bottom = 4.dp),
+                )
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+            BasicText(
+                text = subtitle,
+                style = AppTheme.typography.bodySm.copy(color = colors.textSecondary),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
         }
 

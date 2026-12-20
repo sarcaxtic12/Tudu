@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawOutline
@@ -76,7 +77,8 @@ fun Modifier.matteSurface(
     .border(borderWidth, borderColor, shape)
 
 /**
- * Translucent tinted backdrop paired with a crisp 1dp lighter outer outline (zero top highlight line).
+ * Translucent frosted-glass backdrop paired with a subtle diagonal frost sheen and a crisp 1dp
+ * lighter outer outline (zero top highlight line).
  * Degrades cleanly under [reducedTransparency] and when backdrop blur is unavailable.
  * Uses state-safe [background] + [border] so Dark <-> Light polarity switches redraw immediately
  * with zero stale cache.
@@ -96,14 +98,36 @@ fun Modifier.liquidGlassSurface(
         } else {
             0.96f
         }
-        !supportsGlassBlur -> (baseColor.alpha + 0.14f).coerceAtMost(0.94f)
-        else -> baseColor.alpha
+        !supportsGlassBlur -> if (baseColor.alpha < 0.35f) {
+            (baseColor.alpha + 0.14f).coerceAtMost(0.42f)
+        } else {
+            baseColor.alpha.coerceAtLeast(0.92f).coerceAtMost(0.96f)
+        }
+        else -> if (baseColor.alpha < 0.35f) {
+            baseColor.alpha
+        } else {
+            baseColor.alpha.coerceAtLeast(0.84f)
+        }
     }
     val resolvedBase = baseColor.copy(alpha = effectiveAlpha)
+
+    val frostSheenMod = if (!reducedTransparency) {
+        val sheenTopLeft = Color.White.copy(alpha = if (isDark) 0.04f else 0.22f)
+        val sheenBottomRight = Color.White.copy(alpha = if (isDark) 0.01f else 0.06f)
+        Modifier.background(
+            brush = Brush.linearGradient(
+                colors = listOf(sheenTopLeft, Color.Transparent, sheenBottomRight),
+            ),
+            shape = shape,
+        )
+    } else {
+        Modifier
+    }
 
     return this
         .clip(shape)
         .background(resolvedBase, shape)
+        .then(frostSheenMod)
         .border(1.dp, rimColor, shape)
 }
 

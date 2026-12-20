@@ -85,6 +85,17 @@ class MotionAndGeometryTest {
     }
 
     @Test
+    fun shortTextPillMinWidthFloorNeverDropsBelowVisualHeight() {
+        for (size in TuduPillSize.entries) {
+            assertTrue(
+                size.minTextPillWidth >= size.visualHeight,
+                "$size short-text pill minWidth (${size.minTextPillWidth}) must be >= visualHeight (${size.visualHeight})",
+            )
+            assertEquals(size.visualHeight, size.minTextPillWidth)
+        }
+    }
+
+    @Test
     fun themePolarityResolvesCleanlyAcrossDarkLightDarkTransitions() {
         val dark1 = resolveAppColors(polarity = ThemePolarity.DARK, systemDark = false)
         val light = resolveAppColors(polarity = ThemePolarity.LIGHT, systemDark = true)

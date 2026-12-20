@@ -1,6 +1,9 @@
 package com.hyder.tudu.app
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
@@ -34,6 +37,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.dp
@@ -214,6 +218,39 @@ fun TuduApp(
     ) {
         CompositionLocalProvider(LocalTuduHaptics provides tuduHaptics) {
             val colors = AppTheme.colors
+            val motion = AppTheme.motion
+            val isComposerOpen = activeComposer != ActiveComposer.NONE
+            val hasBlockingOverlay = isComposerOpen ||
+                showSettingsSheet ||
+                tasksState.showArchiveSheet ||
+                spendState.showInboxSheet ||
+                spendState.selectedTransaction != null ||
+                spendState.showBudgetSheet ||
+                spendState.showSettlementSheet ||
+                spendState.showArchiveSheet ||
+                spendState.selectedStatsMerchantForRuleEdit != null ||
+                settingsState.showRawLogSheet ||
+                focusState.showBlockEndSheet
+
+            val backdropBlurRadius by animateDpAsState(
+                targetValue = if (hasBlockingOverlay && supportsGlassBlur && !settingsState.reducedTransparency) {
+                    14.dp
+                } else {
+                    0.dp
+                },
+                animationSpec = motion.resolve(
+                    spring(
+                        dampingRatio = motion.effectsDefault.dampingRatio,
+                        stiffness = motion.effectsDefault.stiffness,
+                    ),
+                ),
+                label = "backdropBlurRadius",
+            )
+            val backdropBlurMod = if (backdropBlurRadius > 0.dp) {
+                Modifier.blur(backdropBlurRadius)
+            } else {
+                Modifier
+            }
 
             Box(
                 modifier = Modifier
@@ -221,7 +258,12 @@ fun TuduApp(
                     .background(colors.bgCanvas)
                     .nestedScroll(scrollCollapse.nestedScrollConnection),
             ) {
-            // Active Tab Viewport
+            // Active Tab Viewport (blurs smoothly behind open composers, sheets, and modals)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(backdropBlurMod),
+            ) {
             when (selectedTab) {
                 TuduTab.TASKS -> TasksScreen(
                     state = tasksState,
@@ -384,6 +426,7 @@ fun TuduApp(
                     }
                 }
             }
+            }
 
             // Floating Non-Blocking 4-Second Undo Pill OR Quiet Status Pill above the floating navbar
             Column(
@@ -452,8 +495,26 @@ fun TuduApp(
                 }
             }
 
+            // Subtle frosted scrim behind the open composer card (tappable to dismiss)
+            val composerScrimFadeSpec = if (motion.reducedMotion) snap() else motion.effectsFast
+            AnimatedVisibility(
+                visible = isComposerOpen,
+                enter = fadeIn(animationSpec = composerScrimFadeSpec),
+                exit = fadeOut(animationSpec = composerScrimFadeSpec),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(colors.bgOuter.copy(alpha = if (colors.isDark) 0.36f else 0.24f))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = { activeComposer = ActiveComposer.NONE },
+                        ),
+                )
+            }
+
             // Floating Bottom Navigation Bar, Contextual +/X Pill, Active Timer Mini-Bar & Composer Card
-            val isComposerOpen = activeComposer != ActiveComposer.NONE
             val canSubmitComposer = when (activeComposer) {
                 ActiveComposer.TASK -> tasksState.composerDraft.title.isNotBlank()
                 ActiveComposer.SPEND -> spendDraft.canSubmit
