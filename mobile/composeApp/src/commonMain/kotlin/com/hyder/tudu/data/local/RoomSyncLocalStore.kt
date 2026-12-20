@@ -297,7 +297,7 @@ class RoomSyncLocalStore(
                 )
                 persisted
             }
-        }
+        }.also { db.invalidationTracker.refreshAsync() }
     }
 
     /**
@@ -343,7 +343,7 @@ class RoomSyncLocalStore(
                 )
                 persisted
             }
-        }
+        }.also { db.invalidationTracker.refreshAsync() }
     }
 
     /**
@@ -392,7 +392,7 @@ class RoomSyncLocalStore(
                 )
                 persisted
             }
-        }
+        }.also { db.invalidationTracker.refreshAsync() }
     }
 
     /**
@@ -410,6 +410,7 @@ class RoomSyncLocalStore(
                 }
             }
         }
+        db.invalidationTracker.refreshAsync()
     }
 
     override suspend fun getPendingOutboxBatch(limit: Int): List<PendingOutboxMutation> =

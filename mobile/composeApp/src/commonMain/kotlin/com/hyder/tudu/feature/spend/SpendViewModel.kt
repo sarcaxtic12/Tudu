@@ -257,14 +257,13 @@ class SpendViewModel(
         scope.launch {
             combine(
                 repository.observeActiveTransactions(),
-                repository.observePendingInboxTransactions(),
                 repository.observeAllSplits(),
                 repository.observeAllActiveBudgetAllocations(),
                 repository.observeMonthlyMetricRollups(),
-            ) { txs, pending, splits, allocs, rollups ->
+            ) { txs, splits, allocs, rollups ->
                 SpendDbSnapshot(
                     transactions = txs,
-                    pending = pending,
+                    pending = txs.filter { it.status == "PENDING_INBOX" },
                     splits = splits,
                     allocations = allocs,
                     rollups = rollups,
