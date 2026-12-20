@@ -41,6 +41,7 @@ class TuduAppController(
     val focusViewModel: FocusViewModel = FocusViewModel(
         focusRepository = dependencies.focusRepository,
         taskRepository = dependencies.taskRepository,
+        userSettingsRepository = dependencies.userSettingsRepository,
         liveTimerBridge = dependencies.liveTimerBridge,
         preferencesStore = dependencies.preferencesStore,
         scope = scope,

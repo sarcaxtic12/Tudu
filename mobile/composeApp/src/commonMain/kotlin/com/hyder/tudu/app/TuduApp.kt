@@ -306,12 +306,17 @@ fun TuduApp(
                     onCompleteOvertimeBlock = {
                         focusViewModel.applyBlockEndAction(BlockEndAction.CompleteAndAdvance(skipNextBreak = false))
                     },
+                    onExtend5m = { focusViewModel.extendActiveBlockBy(5) },
                     onResolveOverflow = { focusViewModel.resolveOverflow(it) },
                     onResolveLateStart = { focusViewModel.resolveLateStart(it) },
                     onResolveLongPause = { focusViewModel.resolveLongPause(it) },
                     onResolveEarlyCompletion = { focusViewModel.resolveEarlyCompletion(it) },
                     onEditBreak = { focusViewModel.setEditingBreakBlock(it) },
                     onOverrideBreak = { id, override -> focusViewModel.overrideBreak(id, override) },
+                    onOpenBreakStepper = { focusViewModel.openBreakStepper(it) },
+                    onCloseBreakStepper = { focusViewModel.closeBreakStepper() },
+                    onSetBreakOverride = { slot, mins -> focusViewModel.setBreakOverride(slot, mins) },
+                    onClearBreakOverride = { focusViewModel.clearBreakOverride(it) },
                     onEditWorkBlock = { focusViewModel.setEditingWorkBlock(it) },
                     onResizeWorkBlock = { id, mins -> focusViewModel.resizeRemainingBlock(id, mins) },
                     onMoveWorkBlock = { id, delta -> focusViewModel.moveUpcomingWorkBlock(id, delta) },
@@ -446,12 +451,15 @@ fun TuduApp(
             }
             }
 
+            // Show FloatingActiveTimerMiniBar across Tasks, Spend, and Menu (hidden on Focus where Hero Card is shown)
+            val visibleActiveTimerMiniBar = if (selectedTab == TuduTab.FOCUS) null else focusState.activeTimerMiniBar
+
             // Floating Non-Blocking 4-Second Undo Pill OR Quiet Status Pill above the floating navbar
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(
-                        bottom = if (focusState.activeTimerMiniBar != null) 144.dp else 88.dp,
+                        bottom = if (visibleActiveTimerMiniBar != null) 144.dp else 88.dp,
                         start = 16.dp,
                         end = 16.dp,
                     ),
@@ -586,7 +594,7 @@ fun TuduApp(
                 onCloseComposer = {
                     activeComposer = ActiveComposer.NONE
                 },
-                activeTimer = focusState.activeTimerMiniBar,
+                activeTimer = visibleActiveTimerMiniBar,
                 onToggleTimerPause = {
                     val wasPaused = focusState.activeTimerMiniBar?.isPaused == true
                     haptics?.perform(if (wasPaused) HapticCue.TOGGLE_ON else HapticCue.TOGGLE_OFF)
@@ -656,6 +664,8 @@ fun TuduApp(
                             haptics?.perform(HapticCue.CONFIRM)
                             focusViewModel.applyBlockEndAction(action)
                         },
+                        blockOrdinal = focusState.activeWorkBlockOrdinal,
+                        breakBankMinutes = focusState.breakBankMinutes,
                     )
                 }
             }

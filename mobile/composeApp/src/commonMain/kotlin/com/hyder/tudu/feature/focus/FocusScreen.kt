@@ -9,6 +9,8 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,6 +22,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -34,8 +37,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextDecoration
@@ -60,13 +61,11 @@ import com.hyder.tudu.core.designsystem.TuduPill
 import com.hyder.tudu.core.designsystem.TuduPillSize
 import com.hyder.tudu.core.designsystem.TuduPillVariant
 import com.hyder.tudu.core.designsystem.TuduSegmentedSwitcher
-import com.hyder.tudu.core.designsystem.TuduTopUtilityBar
 import com.hyder.tudu.core.designsystem.liquidGlassSurface
 import com.hyder.tudu.core.designsystem.tabular
 import com.hyder.tudu.data.DailySessionSummary
 import com.hyder.tudu.data.TaskItem
 import com.hyder.tudu.shared.AppHaptics
-import com.hyder.tudu.shared.BlockEndAction
 import com.hyder.tudu.shared.BlockStatus
 import com.hyder.tudu.shared.BreakOverride
 import com.hyder.tudu.shared.EarlyCompletionResolution
@@ -83,16 +82,13 @@ import com.hyder.tudu.shared.WorkSegmenterEngine
 import kotlin.math.abs
 
 private val FOCUS_BLOCK_DURATION_OPTIONS: List<Int> = listOf(15, 25, 30, 45, 60, 90)
-
-private enum class BreakOverrideChoice(val label: String, val override: BreakOverride) {
-    MIN_5("5 min", BreakOverride.Minutes(5)),
-    MIN_10("10 min", BreakOverride.Minutes(10)),
-    MIN_15("15 min", BreakOverride.Minutes(15)),
-    SKIP("Skip break", BreakOverride.Skip),
-}
+private val BREAK_PRESET_MINUTES: List<Int> = listOf(5, 10, 15, 20)
 
 /**
- * Tab 2 — Focus / Work Segmenter Screen modeled on Stitch's `tudu_focus/code.html`.
+ * Tab 2 — Focus / Work Segmenter Screen matching Stitch `07_focus_work_segmenter`:
+ * - Sticky header with `Focus`, tappable work-window pill (`HH:MM–HH:MM`), and `Round-Robin` ⇄ `Consecutive` toggle.
+ * - Obsidian Hero Card with live countdown (`tnum`), Break Bank preview, progress bar, and 3 action pills.
+ * - `Interleaved Timeline` with hybrid-height work cards and tappable break connector pills with inline stepper.
  */
 @Composable
 fun FocusScreen(
@@ -108,12 +104,17 @@ fun FocusScreen(
     onTogglePauseResume: () -> Unit,
     onDoneEarly: () -> Unit,
     onCompleteOvertimeBlock: () -> Unit,
+    onExtend5m: () -> Unit,
     onResolveOverflow: (OverflowResolution) -> Unit,
     onResolveLateStart: (LateStartResolution) -> Unit,
     onResolveLongPause: (LongPauseResolution) -> Unit,
     onResolveEarlyCompletion: (EarlyCompletionResolution) -> Unit,
     onEditBreak: (String?) -> Unit,
     onOverrideBreak: (String, BreakOverride) -> Unit,
+    onOpenBreakStepper: (Int) -> Unit,
+    onCloseBreakStepper: () -> Unit,
+    onSetBreakOverride: (Int, Int) -> Unit,
+    onClearBreakOverride: (Int) -> Unit,
     onEditWorkBlock: (String?) -> Unit,
     onResizeWorkBlock: (String, Int) -> Unit,
     onMoveWorkBlock: (String, Int) -> Unit,
@@ -129,49 +130,33 @@ fun FocusScreen(
     sharedDropdownState: SharedDropdownState = SharedDropdownState(),
     onSelectSharedDuration: (Int?) -> Unit = {},
 ) {
+    @Suppress("UNUSED_VARIABLE")
+    val settingsCallbackRef = onOpenSettings
     val colors = AppTheme.colors
     val window = state.session.config.window
-    val windowLabel = "${TaskLifecycleEngine.formatMinuteOfDay(window.startMinuteOfDay)} – ${TaskLifecycleEngine.formatMinuteOfDay(window.endMinuteOfDay)} (${TaskLifecycleEngine.formatDurationCompact(window.durationMinutes * 60L)})"
-    val modeLabel = if (state.session.config.mode == ScheduleMode.ROUND_ROBIN) "Round-Robin" else "Focus Mode"
+    val windowRangeLabel = "${formatCompact24h(window.startMinuteOfDay)}–${formatCompact24h(window.endMinuteOfDay)}"
+    val modeLabel = if (state.session.config.mode == ScheduleMode.ROUND_ROBIN) "Round-Robin" else "Consecutive"
     val pinnedCandidates = remember(openTasksFromTab1) { openTasksFromTab1.filter { it.isPinned } }
     val upcomingWorkIds = remember(state.session.blocks) {
         state.session.blocks.filter { it.kind == SegmentKind.WORK && it.status == BlockStatus.UPCOMING }.map { it.id }
     }
+    val taskBlockOrdinals = remember(state.session.blocks) {
+        computeTaskBlockOrdinals(state.session.blocks)
+    }
+    val totalScheduledSec = remember(state.session.blocks) {
+        state.session.blocks
+            .filter { it.status != BlockStatus.SKIPPED }
+            .sumOf { it.plannedSec }
+    }
 
     Box(modifier = modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Top Utility Bar matching tudu_focus/code.html
-            TuduTopUtilityBar(
-                title = "Focus",
-                onSettingsClick = onOpenSettings,
-                leadingContent = {
-                    Column(
-                        modifier = Modifier.clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = onOpenWindowEditor,
-                        ),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        BasicText(
-                            text = "Focus",
-                            style = AppTheme.typography.headlineLg.copy(color = colors.textHero),
-                        )
-                        BasicText(
-                            text = windowLabel,
-                            style = AppTheme.typography.labelMd.tabular().copy(color = colors.textSecondary),
-                        )
-                    }
-                },
-                trailingActions = {
-                    TuduModeTogglePill(
-                        valueLabel = modeLabel,
-                        onToggle = onToggleMode,
-                        size = TuduPillSize.MD,
-                        variant = TuduPillVariant.GLASS,
-                        contentDescription = "Switch schedule mode: $modeLabel",
-                    )
-                },
+            // Sticky Header matching Stitch 07_focus_work_segmenter
+            FocusHeaderBar(
+                windowRangeLabel = windowRangeLabel,
+                modeLabel = modeLabel,
+                onOpenWindowEditor = onOpenWindowEditor,
+                onToggleMode = onToggleMode,
             )
 
             LazyColumn(
@@ -179,12 +164,12 @@ fun FocusScreen(
                 contentPadding = PaddingValues(
                     start = AppTheme.spacing.pageHorizontal,
                     end = AppTheme.spacing.pageHorizontal,
-                    top = 12.dp,
+                    top = 16.dp,
                     bottom = 240.dp,
                 ),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                // Active Session Hero Card
+                // Obsidian Active Session Hero Card
                 item(key = "hero_card") {
                     FocusHeroCard(
                         state = state,
@@ -193,6 +178,7 @@ fun FocusScreen(
                         onTogglePauseResume = onTogglePauseResume,
                         onDoneEarly = onDoneEarly,
                         onCompleteOvertimeBlock = onCompleteOvertimeBlock,
+                        onExtend5m = onExtend5m,
                         onPullTasks = onOpenPullTasks,
                     )
                 }
@@ -236,7 +222,7 @@ fun FocusScreen(
                         val reclaimedLabel = TaskLifecycleEngine.formatDurationCompact(prompt.reclaimedSec)
                         ScheduleDecisionBanner(
                             title = "Finished $reclaimedLabel early",
-                            subtitle = "Reclaim saved time:",
+                            subtitle = "Reclaimed time added to your Break Bank:",
                             actions = listOf(
                                 "Bank Buffer" to { onResolveEarlyCompletion(EarlyCompletionResolution.BANK_BUFFER) },
                                 "Start Next Early" to { onResolveEarlyCompletion(EarlyCompletionResolution.START_NEXT_EARLY) },
@@ -256,7 +242,7 @@ fun FocusScreen(
                     item(key = "linked_task_offer") {
                         TuduMatteCard(
                             containerColor = colors.bgSurface1,
-                            accentRailColor = colors.financeSafe,
+                            accentRailColor = colors.sagePositive,
                         ) {
                             BasicText(
                                 text = "Finished all scheduled blocks for \"${offer.taskTitle}\"",
@@ -280,18 +266,18 @@ fun FocusScreen(
                     }
                 }
 
-                // Break Bank & Summary quick strip when available
-                if (state.session.bankedBufferSec > 0L || state.dailySummary.hasData) {
+                // Break Bank & Daily Focus summary strip when available
+                if (state.earlyFinishBankedMinutes > 0 || state.dailySummary.hasData) {
                     item(key = "session_meta_strip") {
                         Row(
                             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            if (state.session.bankedBufferSec > 0L) {
+                            if (state.earlyFinishBankedMinutes > 0) {
                                 TuduChip(
-                                    text = "Break Bank +${TaskLifecycleEngine.formatDurationCompact(state.session.bankedBufferSec)}",
+                                    text = "Early Bank +${state.earlyFinishBankedMinutes}m",
                                     style = TuduChipStyle.GLASS_PILL,
-                                    dotColor = colors.financeSafe,
+                                    dotColor = colors.sagePositive,
                                 )
                             }
                             if (state.dailySummary.hasData) {
@@ -319,16 +305,16 @@ fun FocusScreen(
                 if (state.session.blocks.isNotEmpty()) {
                     item(key = "timeline_header") {
                         Row(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             BasicText(
-                                text = "TIMELINE",
+                                text = "Interleaved Timeline",
                                 style = AppTheme.typography.labelSm.copy(color = colors.textMuted),
                             )
                             BasicText(
-                                text = "Ends ${TaskLifecycleEngine.formatMinuteOfDay(state.session.projectedEndMinuteOfDay)}",
+                                text = "${TaskLifecycleEngine.formatDurationCompact(totalScheduledSec)} total",
                                 style = AppTheme.typography.labelSm.tabular().copy(color = colors.textMuted),
                             )
                         }
@@ -336,24 +322,50 @@ fun FocusScreen(
 
                     items(state.session.blocks, key = { it.id }) { block ->
                         if (block.kind == SegmentKind.BREAK) {
+                            val slotIdx = block.breakSlotIndex
+                            val isEditingSlot = if (slotIdx != null) {
+                                state.editingBreakSlotIndex == slotIdx
+                            } else {
+                                state.editingBreakBlockId == block.id
+                            }
                             BreakConnectorTimelineRow(
                                 block = block,
-                                isEditing = state.editingBreakBlockId == block.id,
+                                isEditing = isEditingSlot,
                                 onToggleEdit = {
                                     if (block.status == BlockStatus.UPCOMING) {
                                         haptics?.perform(HapticCue.SEGMENT_TICK)
-                                        onEditBreak(block.id)
+                                        if (slotIdx != null) {
+                                            onOpenBreakStepper(slotIdx)
+                                        } else {
+                                            onEditBreak(block.id)
+                                        }
                                     }
                                 },
-                                onSelectOverride = { override ->
+                                onSelectMinutes = { mins ->
                                     haptics?.perform(HapticCue.CONFIRM)
-                                    onOverrideBreak(block.id, override)
+                                    if (slotIdx != null) {
+                                        onSetBreakOverride(slotIdx, mins)
+                                    } else {
+                                        val ov = if (mins <= 0) BreakOverride.Skip else BreakOverride.Minutes(mins)
+                                        onOverrideBreak(block.id, ov)
+                                    }
+                                },
+                                onResetDefault = {
+                                    haptics?.perform(HapticCue.SEGMENT_TICK)
+                                    if (slotIdx != null) {
+                                        onClearBreakOverride(slotIdx)
+                                    } else {
+                                        onCloseBreakStepper()
+                                        onEditBreak(null)
+                                    }
                                 },
                             )
                         } else {
                             val upcomingIdx = upcomingWorkIds.indexOf(block.id)
+                            val ordinalPair = taskBlockOrdinals[block.id]
                             WorkBlockTimelineRow(
                                 block = block,
+                                ordinalLabel = ordinalPair?.let { (ord, total) -> "Block $ord/$total" },
                                 isEditing = state.editingWorkBlockId == block.id,
                                 canMoveUp = upcomingIdx > 0,
                                 canMoveDown = upcomingIdx in 0 until upcomingWorkIds.lastIndex,
@@ -383,7 +395,7 @@ fun FocusScreen(
                 // Quiet Footer Pill: Pull from Tasks (N pinned)
                 item(key = "pull_from_tasks_pill") {
                     Box(
-                        modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         val pullLabel = if (pinnedCandidates.isNotEmpty()) {
@@ -447,6 +459,64 @@ fun FocusScreen(
 }
 
 @Composable
+private fun FocusHeaderBar(
+    windowRangeLabel: String,
+    modeLabel: String,
+    onOpenWindowEditor: () -> Unit,
+    onToggleMode: () -> Unit,
+) {
+    val colors = AppTheme.colors
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(colors.bgCanvas.copy(alpha = 0.92f))
+            .statusBarsPadding(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = AppTheme.spacing.pageHorizontal, vertical = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                BasicText(
+                    text = "Focus",
+                    style = AppTheme.typography.headlineLg.copy(color = colors.textPrimary),
+                )
+                TuduPill(
+                    onClick = onOpenWindowEditor,
+                    size = TuduPillSize.SM,
+                    variant = TuduPillVariant.OUTLINED,
+                    label = windowRangeLabel,
+                    containerColor = colors.bgSurface1,
+                    contentColor = colors.textMuted,
+                    outlineColor = colors.borderHairline,
+                    contentDescription = "Edit work window: $windowRangeLabel",
+                )
+            }
+
+            TuduModeTogglePill(
+                valueLabel = modeLabel,
+                onToggle = onToggleMode,
+                size = TuduPillSize.MD,
+                variant = TuduPillVariant.GLASS,
+                contentDescription = "Switch schedule mode: $modeLabel",
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(colors.borderHairline),
+        )
+    }
+}
+
+@Composable
 private fun FocusHeroCard(
     state: FocusUiState,
     haptics: AppHaptics?,
@@ -454,38 +524,44 @@ private fun FocusHeroCard(
     onTogglePauseResume: () -> Unit,
     onDoneEarly: () -> Unit,
     onCompleteOvertimeBlock: () -> Unit,
+    onExtend5m: () -> Unit,
     onPullTasks: () -> Unit,
 ) {
     val colors = AppTheme.colors
     val active = state.activeBlock
     val workBlocks = state.session.blocks.filter { it.kind == SegmentKind.WORK }
-    val activeWorkOrdinal = active?.let { b ->
-        val idx = workBlocks.indexOfFirst { it.id == b.id }
-        if (idx >= 0) idx + 1 else null
-    }
+    val activeWorkOrdinal = state.activeWorkBlockOrdinal
 
     TuduMatteCard(
-        containerColor = colors.bgSurfaceLow,
-        contentPadding = AppTheme.spacing.cardPaddingLarge,
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, colors.borderOutline, AppTheme.shapes.card),
+        containerColor = colors.bgSurface1,
+        contentPadding = AppTheme.spacing.cardPadding,
     ) {
         if (active == null) {
             val nextUpcoming = state.session.blocks.firstOrNull { it.status == BlockStatus.UPCOMING }
             if (nextUpcoming == null) {
                 BasicText(
-                    text = "No Focus Blocks Scheduled",
+                    text = "Ready to Focus",
                     style = AppTheme.typography.titleLg.copy(color = colors.textPrimary),
                 )
                 Spacer(modifier = Modifier.height(6.dp))
                 BasicText(
-                    text = "Pull pinned or estimated tasks from Tab 1 to build an interleaved Round-Robin or Focus schedule.",
+                    text = "Pull tasks from Tasks to build an interleaved Round-Robin or Consecutive focus schedule.",
                     style = AppTheme.typography.bodySm.copy(color = colors.textSecondary),
                 )
-                Spacer(modifier = Modifier.height(14.dp))
-                TuduButton(
-                    text = "Pull Tasks from Tab 1",
-                    style = TuduButtonStyle.PRIMARY_MONOCHROME,
-                    leadingGlyph = TuduIconGlyph.PLUS,
-                    onClick = onPullTasks,
+                Spacer(modifier = Modifier.height(16.dp))
+                TuduPill(
+                    onClick = {
+                        haptics?.perform(HapticCue.CONFIRM)
+                        onPullTasks()
+                    },
+                    size = TuduPillSize.LG,
+                    variant = TuduPillVariant.PRIMARY,
+                    leadingGlyph = TuduIconGlyph.PLAY,
+                    label = "Start Focus",
+                    animationPreset = PillAnimationPreset.POP,
                     modifier = Modifier.fillMaxWidth(),
                 )
             } else {
@@ -494,36 +570,57 @@ private fun FocusHeroCard(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    BasicText(
-                        text = "Ready · ${workBlocks.size} work blocks",
-                        style = AppTheme.typography.labelMd.tabular().copy(color = colors.textSecondary),
-                    )
-                    TuduChip(
-                        text = "${nextUpcoming.plannedMinutes}m",
-                        style = TuduChipStyle.NEUTRAL,
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(colors.textMuted, CircleShape),
+                        )
+                        BasicText(
+                            text = "Ready · ${workBlocks.size} work blocks · ${nextUpcoming.plannedMinutes}m",
+                            style = AppTheme.typography.labelSm.tabular().copy(color = colors.textSecondary),
+                        )
+                    }
+                    StatusBadgePill(
+                        label = "Idle",
+                        containerColor = colors.bgSurface2,
+                        contentColor = colors.textSecondary,
                     )
                 }
+
                 Spacer(modifier = Modifier.height(12.dp))
                 BasicText(
                     text = TaskLifecycleEngine.formatTimerClock(nextUpcoming.plannedSec),
-                    style = AppTheme.typography.timerHero.tabular().copy(color = colors.textHero),
+                    style = AppTheme.typography.displayLg.tabular().copy(color = colors.textHero),
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 BasicText(
                     text = nextUpcoming.title,
-                    style = AppTheme.typography.titleLg.copy(color = colors.textPrimary),
+                    style = AppTheme.typography.titleMd.copy(color = colors.textPrimary),
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
+                Spacer(modifier = Modifier.height(4.dp))
+                BasicText(
+                    text = "Starts ${TaskLifecycleEngine.formatMinuteOfDay(nextUpcoming.startMinuteOfDay)} · Break Bank ${state.breakBankMinutes}m",
+                    style = AppTheme.typography.bodySm.tabular().copy(color = colors.textSecondary),
+                )
+
                 Spacer(modifier = Modifier.height(16.dp))
-                TuduButton(
-                    text = "Start Session",
-                    style = TuduButtonStyle.PRIMARY_MONOCHROME,
-                    leadingGlyph = TuduIconGlyph.PLAY,
+                TuduPill(
                     onClick = {
                         haptics?.perform(HapticCue.CONFIRM)
                         onStartSession()
                     },
+                    size = TuduPillSize.LG,
+                    variant = TuduPillVariant.PRIMARY,
+                    leadingGlyph = TuduIconGlyph.PLAY,
+                    label = "Start Focus",
+                    animationPreset = PillAnimationPreset.POP,
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
@@ -541,90 +638,180 @@ private fun FocusHeroCard(
                 1f
             }
 
+            // Top metadata row: Block X of Y · 30m + Active / Paused / Overtime badge
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                val badge = when {
-                    active.kind == SegmentKind.BREAK -> "Break"
-                    activeWorkOrdinal != null -> "Block $activeWorkOrdinal of ${workBlocks.size}"
-                    else -> "Active Block"
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(
+                                when {
+                                    isOvertime -> colors.alertAccent
+                                    isPaused -> colors.textMuted
+                                    else -> colors.slateFocus
+                                },
+                                CircleShape,
+                            ),
+                    )
+                    val metaText = when {
+                        active.kind == SegmentKind.BREAK -> "Break · ${active.plannedMinutes}m"
+                        activeWorkOrdinal != null -> "Block $activeWorkOrdinal of ${workBlocks.size} · ${active.plannedMinutes}m"
+                        else -> "Active · ${active.plannedMinutes}m"
+                    }
+                    BasicText(
+                        text = metaText,
+                        style = AppTheme.typography.labelSm.tabular().copy(color = colors.textSecondary),
+                    )
                 }
-                BasicText(
-                    text = if (isPaused) "$badge · Paused" else if (isOvertime) "$badge · Overtime" else badge,
-                    style = AppTheme.typography.labelMd.tabular().copy(
-                        color = if (isOvertime) colors.financeWarn else colors.textSecondary,
-                    ),
-                )
-                TuduChip(
-                    text = "${active.plannedMinutes}m",
-                    style = if (isOvertime) TuduChipStyle.PRIORITY_PIN else TuduChipStyle.NEUTRAL,
-                )
+
+                when {
+                    isOvertime -> StatusBadgePill(
+                        label = "Overtime",
+                        containerColor = colors.alertContainer,
+                        contentColor = colors.alertAccent,
+                    )
+                    isPaused -> StatusBadgePill(
+                        label = "Paused",
+                        containerColor = colors.bgSurface2,
+                        contentColor = colors.textSecondary,
+                    )
+                    else -> StatusBadgePill(
+                        label = "Active",
+                        containerColor = colors.slateContainer,
+                        contentColor = colors.slateFocus,
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(10.dp))
+
+            // Hero Countdown + Linked Task Title + Next / Break Bank subtitle
             BasicText(
                 text = clockText,
-                style = AppTheme.typography.timerHero.tabular().copy(
-                    color = if (isOvertime) colors.financeWarn else colors.textHero,
+                style = AppTheme.typography.displayLg.tabular().copy(
+                    color = if (isOvertime) colors.alertAccent else colors.textHero,
                 ),
             )
             Spacer(modifier = Modifier.height(4.dp))
             BasicText(
                 text = active.title,
-                style = AppTheme.typography.titleLg.copy(color = colors.textPrimary),
+                style = AppTheme.typography.titleMd.copy(color = colors.textPrimary),
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
+            Spacer(modifier = Modifier.height(4.dp))
+            val nextSubtitle = buildString {
+                val next = state.nextBlockAfterActive
+                if (next != null) {
+                    append("Next: ")
+                    if (next.kind == SegmentKind.BREAK) {
+                        append("${next.plannedMinutes}m Break")
+                    } else {
+                        append(next.title)
+                    }
+                    append(" at ${TaskLifecycleEngine.formatMinuteOfDay(next.startMinuteOfDay)}")
+                } else {
+                    append("Final block")
+                }
+                append(" · Break Bank ${state.breakBankMinutes}m")
+            }
+            BasicText(
+                text = nextSubtitle,
+                style = AppTheme.typography.bodySm.tabular().copy(color = colors.textSecondary),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
 
-            Spacer(modifier = Modifier.height(14.dp))
+            // Hairline Progress Bar
+            Spacer(modifier = Modifier.height(12.dp))
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(4.dp)
+                    .height(6.dp)
                     .clip(CircleShape)
-                    .background(colors.bgSurface3, CircleShape),
+                    .background(colors.bgSurface2, CircleShape),
             ) {
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth(progress.coerceAtLeast(0.01f))
+                        .fillMaxWidth(progress.coerceAtLeast(0.02f))
                         .fillMaxHeight()
                         .clip(CircleShape)
                         .background(
-                            if (isOvertime) colors.financeWarn else colors.timerActive,
+                            if (isOvertime) colors.alertAccent else colors.slateFocus,
                             CircleShape,
                         ),
                 )
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            // 3 Action Pills: Pause/Resume (PRIMARY), Done Early (TONAL), +5m (TONAL)
+            Spacer(modifier = Modifier.height(14.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                TuduButton(
-                    text = if (isPaused) "Resume" else "Pause",
-                    style = TuduButtonStyle.SECONDARY_GLASS,
-                    leadingGlyph = if (isPaused) TuduIconGlyph.PLAY else TuduIconGlyph.PAUSE,
+                TuduPill(
                     onClick = {
                         haptics?.perform(if (isPaused) HapticCue.TOGGLE_ON else HapticCue.TOGGLE_OFF)
                         onTogglePauseResume()
                     },
+                    size = TuduPillSize.MD,
+                    variant = TuduPillVariant.PRIMARY,
+                    leadingGlyph = if (isPaused) TuduIconGlyph.PLAY else TuduIconGlyph.PAUSE,
+                    label = if (isPaused) "Resume" else "Pause",
+                    animationPreset = PillAnimationPreset.POP,
                     modifier = Modifier.weight(1f),
                 )
-                TuduButton(
-                    text = if (isOvertime) "Finish Block" else "Done Early",
-                    style = TuduButtonStyle.PRIMARY_MONOCHROME,
-                    leadingGlyph = TuduIconGlyph.CHECK,
+                TuduPill(
                     onClick = {
                         haptics?.perform(HapticCue.CONFIRM)
                         if (isOvertime) onCompleteOvertimeBlock() else onDoneEarly()
                     },
-                    modifier = Modifier.weight(1f),
+                    size = TuduPillSize.MD,
+                    variant = TuduPillVariant.TONAL,
+                    label = if (isOvertime) "Finish" else "Done Early",
+                    outlineColor = colors.borderOutline,
+                )
+                TuduPill(
+                    onClick = {
+                        haptics?.perform(HapticCue.SEGMENT_TICK)
+                        onExtend5m()
+                    },
+                    size = TuduPillSize.MD,
+                    variant = TuduPillVariant.TONAL,
+                    label = "+5m",
+                    outlineColor = colors.borderOutline,
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun StatusBadgePill(
+    label: String,
+    containerColor: Color,
+    contentColor: Color,
+) {
+    Box(
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(containerColor, CircleShape)
+            .padding(horizontal = 10.dp, vertical = 3.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        BasicText(
+            text = label,
+            style = AppTheme.typography.labelSm.copy(color = contentColor),
+        )
     }
 }
 
@@ -637,7 +824,7 @@ private fun ScheduleDecisionBanner(
     val colors = AppTheme.colors
     TuduMatteCard(
         containerColor = colors.bgSurface1,
-        accentRailColor = colors.financeWarn,
+        accentRailColor = colors.alertAccent,
     ) {
         BasicText(
             text = title,
@@ -668,6 +855,7 @@ private fun ScheduleDecisionBanner(
 @Composable
 private fun WorkBlockTimelineRow(
     block: ScheduledBlock,
+    ordinalLabel: String?,
     isEditing: Boolean,
     canMoveUp: Boolean,
     canMoveDown: Boolean,
@@ -678,288 +866,345 @@ private fun WorkBlockTimelineRow(
 ) {
     val colors = AppTheme.colors
     val isActive = block.status == BlockStatus.ACTIVE || block.status == BlockStatus.PAUSED || block.status == BlockStatus.OVERTIME
+    val isOvertime = block.status == BlockStatus.OVERTIME
     val isCompleted = block.status == BlockStatus.COMPLETED
     val isSkipped = block.status == BlockStatus.SKIPPED
     val minHeightDp = WorkSegmenterEngine.computeWorkBlockHeightDp(block.plannedMinutes).dp
 
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.Top,
-    ) {
-        // Left 48dp tabular timestamp gutter
-        BasicText(
-            text = TaskLifecycleEngine.formatMinuteOfDay(block.startMinuteOfDay),
-            style = AppTheme.typography.labelSm.tabular().copy(
-                color = if (isActive) colors.textHero else colors.textMuted,
-            ),
-            modifier = Modifier.width(AppTheme.spacing.timelineGutter).padding(top = 14.dp, end = 8.dp),
-        )
+    val timeRange = "${TaskLifecycleEngine.formatMinuteOfDay(block.startMinuteOfDay)} – ${TaskLifecycleEngine.formatMinuteOfDay(block.endMinuteOfDay)}"
+    val subtitleText = buildString {
+        append(timeRange)
+        when {
+            isOvertime -> append(" · Overtime ${TaskLifecycleEngine.formatTimerClock(block.overtimeSec, isOvertime = true)}")
+            block.status == BlockStatus.PAUSED -> append(" · Paused")
+            isCompleted -> append(" · Done ${TaskLifecycleEngine.formatDurationCompact(block.actualActiveSec)}")
+            isSkipped -> append(" · Skipped")
+            ordinalLabel != null -> append(" · $ordinalLabel")
+        }
+    }
 
-        // Vertical rail + status dot + Work Block Card
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .drawBehind {
-                    val railX = 6.dp.toPx()
-                    drawLine(
-                        color = colors.borderHairline,
-                        start = Offset(railX, 0f),
-                        end = Offset(railX, size.height),
-                        strokeWidth = 1.dp.toPx(),
-                    )
-                }
-                .padding(start = 18.dp),
-        ) {
-            // Status node anchored on the rail
-            Box(
-                modifier = Modifier
-                    .padding(top = 16.dp)
-                    .size(9.dp)
-                    .clip(CircleShape)
-                    .background(
-                        when {
-                            block.status == BlockStatus.OVERTIME -> colors.financeWarn
-                            isActive -> colors.textHero
-                            isCompleted -> colors.textMuted
-                            else -> colors.bgCanvas
-                        },
-                        CircleShape,
-                    )
-                    .border(
-                        1.5.dp,
-                        when {
-                            block.status == BlockStatus.OVERTIME -> colors.financeWarn
-                            isActive -> colors.textHero
-                            else -> colors.textMuted.copy(alpha = 0.6f)
-                        },
-                        CircleShape,
-                    ),
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = minHeightDp)
+            .clip(AppTheme.shapes.card)
+            .background(
+                when {
+                    isActive -> colors.bgSurface2
+                    isCompleted || isSkipped -> colors.bgSurfaceLow.copy(alpha = 0.65f)
+                    else -> colors.bgSurface1
+                },
+                AppTheme.shapes.card,
             )
-
+            .border(
+                1.dp,
+                when {
+                    isOvertime -> colors.alertAccent
+                    isActive -> colors.borderOutline
+                    else -> colors.borderHairline
+                },
+                AppTheme.shapes.card,
+            )
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                enabled = block.status == BlockStatus.UPCOMING,
+                onClick = onToggleEdit,
+            )
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 14.dp)
-                    .defaultMinSize(minHeight = minHeightDp)
-                    .clip(AppTheme.shapes.card)
-                    .background(
-                        when {
-                            isActive -> colors.bgSurface1
-                            isCompleted || isSkipped -> colors.bgSurfaceLow.copy(alpha = 0.55f)
-                            else -> colors.bgSurfaceLow
-                        },
-                        AppTheme.shapes.card,
-                    )
-                    .border(
-                        1.dp,
-                        when {
-                            block.status == BlockStatus.OVERTIME -> colors.financeWarn.copy(alpha = 0.45f)
-                            isActive -> colors.borderGlassRim
-                            else -> colors.borderHairline
-                        },
-                        AppTheme.shapes.card,
-                    )
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        enabled = block.status == BlockStatus.UPCOMING,
-                        onClick = onToggleEdit,
-                    )
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Row(
-                        modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        when {
-                            isCompleted -> TuduIcon(glyph = TuduIconGlyph.CHECK, tint = colors.textMuted, size = 15.dp)
-                            block.status == BlockStatus.UPCOMING -> TuduIcon(glyph = TuduIconGlyph.DRAG_HANDLE, tint = colors.textMuted, size = 15.dp)
-                            else -> Unit
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            BasicText(
-                                text = block.title,
-                                style = AppTheme.typography.titleMd.copy(
-                                    color = if (isCompleted || isSkipped) colors.textMuted else if (isActive) colors.textHero else colors.textPrimary,
-                                    textDecoration = if (isCompleted || isSkipped) TextDecoration.LineThrough else TextDecoration.None,
+                    if (isActive) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (isOvertime) colors.alertAccent else colors.slateFocus,
+                                    CircleShape,
                                 ),
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            val sub = when {
-                                block.status == BlockStatus.OVERTIME -> "Overtime · ${TaskLifecycleEngine.formatTimerClock(block.overtimeSec, isOvertime = true)}"
-                                block.status == BlockStatus.PAUSED -> "Paused · ${TaskLifecycleEngine.formatTimerClock(block.remainingSec)} left"
-                                block.status == BlockStatus.ACTIVE -> "Active · ${TaskLifecycleEngine.formatTimerClock(block.remainingSec)} left"
-                                isSkipped -> "Skipped"
-                                isCompleted -> "Done · ${TaskLifecycleEngine.formatDurationCompact(block.actualActiveSec)}"
-                                else -> null
-                            }
-                            if (sub != null) {
-                                BasicText(
-                                    text = sub,
-                                    style = AppTheme.typography.labelSm.tabular().copy(
-                                        color = if (block.status == BlockStatus.OVERTIME) colors.financeWarn else colors.textSecondary,
-                                    ),
-                                )
-                            }
-                        }
+                        )
+                    } else if (isCompleted) {
+                        TuduIcon(glyph = TuduIconGlyph.CHECK, tint = colors.sagePositive, size = 14.dp)
                     }
-
-                    TuduChip(
-                        text = "${block.plannedMinutes}m",
-                        style = if (isActive) TuduChipStyle.GLASS_PILL else TuduChipStyle.NEUTRAL,
+                    BasicText(
+                        text = block.title,
+                        style = AppTheme.typography.titleMd.copy(
+                            color = when {
+                                isCompleted || isSkipped -> colors.textMuted
+                                isActive -> colors.textHero
+                                else -> colors.textPrimary
+                            },
+                            textDecoration = if (isCompleted || isSkipped) TextDecoration.LineThrough else TextDecoration.None,
+                        ),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
+                BasicText(
+                    text = subtitleText,
+                    style = AppTheme.typography.bodySm.tabular().copy(
+                        color = if (isOvertime) colors.alertAccent else colors.textSecondary,
+                    ),
+                    modifier = if (isActive) Modifier.padding(start = 16.dp) else Modifier,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
 
-                // Inline mid-session edit & reorder controls for upcoming work blocks
-                AnimatedVisibility(visible = isEditing && block.status == BlockStatus.UPCOMING) {
-                    val durationOptions = remember(block.plannedMinutes) {
-                        (FOCUS_BLOCK_DURATION_OPTIONS + block.plannedMinutes).distinct().sorted()
-                    }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        TuduDropdown(
-                            selected = block.plannedMinutes,
-                            options = durationOptions,
-                            optionLabel = { "${it}m" },
-                            onSelect = { mins ->
-                                if (mins != null) onResize(mins)
-                            },
-                            prefixLabel = "Duration",
-                            size = TuduPillSize.SM,
-                            popoverWidth = 176.dp,
-                        )
-                        if (canMoveUp) {
-                            TuduPill(
-                                onClick = onMoveUp,
-                                size = TuduPillSize.SM,
-                                variant = TuduPillVariant.GLASS,
-                                label = "Up",
-                            )
-                        }
-                        if (canMoveDown) {
-                            TuduPill(
-                                onClick = onMoveDown,
-                                size = TuduPillSize.SM,
-                                variant = TuduPillVariant.GLASS,
-                                label = "Down",
-                            )
-                        }
-                    }
+            Spacer(modifier = Modifier.width(12.dp))
+            BasicText(
+                text = "${block.plannedMinutes}m",
+                style = AppTheme.typography.labelSm.tabular().copy(
+                    color = when {
+                        isOvertime -> colors.alertAccent
+                        isActive -> colors.slateFocus
+                        else -> colors.textMuted
+                    },
+                ),
+            )
+        }
+
+        // Inline mid-session edit & reorder controls for upcoming work blocks
+        AnimatedVisibility(visible = isEditing && block.status == BlockStatus.UPCOMING) {
+            val durationOptions = remember(block.plannedMinutes) {
+                (FOCUS_BLOCK_DURATION_OPTIONS + block.plannedMinutes).distinct().sorted()
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TuduDropdown(
+                    selected = block.plannedMinutes,
+                    options = durationOptions,
+                    optionLabel = { "${it}m" },
+                    onSelect = { mins ->
+                        if (mins != null) onResize(mins)
+                    },
+                    prefixLabel = "Duration",
+                    size = TuduPillSize.SM,
+                    popoverWidth = 176.dp,
+                )
+                if (canMoveUp) {
+                    TuduPill(
+                        onClick = onMoveUp,
+                        size = TuduPillSize.SM,
+                        variant = TuduPillVariant.GLASS,
+                        label = "Up",
+                    )
+                }
+                if (canMoveDown) {
+                    TuduPill(
+                        onClick = onMoveDown,
+                        size = TuduPillSize.SM,
+                        variant = TuduPillVariant.GLASS,
+                        label = "Down",
+                    )
                 }
             }
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun BreakConnectorTimelineRow(
     block: ScheduledBlock,
     isEditing: Boolean,
     onToggleEdit: () -> Unit,
-    onSelectOverride: (BreakOverride) -> Unit,
+    onSelectMinutes: (Int) -> Unit,
+    onResetDefault: () -> Unit,
 ) {
     val colors = AppTheme.colors
     val interactionSource = remember { MutableInteractionSource() }
+    val isCustom = block.isCustomOverride
+    val timeRange = formatCompactTimeRange(block.startMinuteOfDay, block.endMinuteOfDay)
+    val pillLabel = if (isCustom) {
+        "${block.plannedMinutes}m Break (Custom) · $timeRange"
+    } else {
+        "${block.plannedMinutes}m Break · $timeRange"
+    }
 
-    Row(
+    val pillBg = if (isCustom) colors.priorityContainer else colors.bgSurface2
+    val pillBorder = if (isCustom) colors.priorityAccent else colors.borderHairline
+    val pillFg = if (isCustom) colors.priorityAccent else colors.textSecondary
+    val leadingGlyph = if (isCustom) TuduIconGlyph.EDIT else TuduIconGlyph.CLOCK
+
+    Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        BasicText(
-            text = TaskLifecycleEngine.formatMinuteOfDay(block.startMinuteOfDay),
-            style = AppTheme.typography.labelSm.tabular().copy(color = colors.textMuted),
-            modifier = Modifier.width(AppTheme.spacing.timelineGutter).padding(end = 8.dp),
-        )
-
-        Column(
+        // 48dp touch envelope wrapping compact Break Connector Pill
+        Box(
             modifier = Modifier
-                .weight(1f)
-                .drawBehind {
-                    val railX = 6.dp.toPx()
-                    drawLine(
-                        color = colors.borderHairline,
-                        start = Offset(railX, 0f),
-                        end = Offset(railX, size.height),
-                        strokeWidth = 1.dp.toPx(),
-                    )
-                }
-                .padding(start = 32.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+                .defaultMinSize(minHeight = AppTheme.spacing.minTouchTarget)
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = null,
+                    enabled = block.status == BlockStatus.UPCOMING,
+                    role = Role.Button,
+                    onClick = onToggleEdit,
+                ),
+            contentAlignment = Alignment.Center,
         ) {
-            // 48dp touch envelope wrapping compact Break Connector Pill
-            Box(
+            Row(
                 modifier = Modifier
-                    .defaultMinSize(minHeight = AppTheme.spacing.minTouchTarget)
-                    .clickable(
-                        interactionSource = interactionSource,
-                        indication = null,
-                        enabled = block.status == BlockStatus.UPCOMING,
-                        role = Role.Button,
-                        onClick = onToggleEdit,
-                    ),
-                contentAlignment = Alignment.CenterStart,
+                    .clip(CircleShape)
+                    .background(pillBg, CircleShape)
+                    .border(1.dp, pillBorder, CircleShape)
+                    .padding(horizontal = 14.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Row(
-                    modifier = Modifier
-                        .clip(AppTheme.shapes.pill)
-                        .background(colors.bgSurface1, AppTheme.shapes.pill)
-                        .border(1.dp, colors.borderHairline, AppTheme.shapes.pill)
-                        .padding(horizontal = 12.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(6.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (block.isCustomBreak) colors.accentPrimary else colors.textMuted,
-                                CircleShape,
-                            ),
-                    )
-                    BasicText(
-                        text = block.title,
-                        style = AppTheme.typography.labelSm.tabular().copy(color = colors.textSecondary),
-                    )
-                    if (block.status == BlockStatus.UPCOMING) {
-                        TuduIcon(glyph = TuduIconGlyph.EDIT, tint = colors.textMuted, size = 12.dp)
-                    }
-                }
-            }
-
-            // Inline per-break override dropdown: 5 min | 10 min | 15 min | Skip break
-            AnimatedVisibility(visible = isEditing && block.status == BlockStatus.UPCOMING) {
-                val currentChoice = BreakOverrideChoice.entries.firstOrNull {
-                    val ov = it.override
-                    ov is BreakOverride.Minutes && ov.minutes == block.plannedMinutes
-                }
-                TuduDropdown(
-                    selected = currentChoice,
-                    options = BreakOverrideChoice.entries,
-                    optionLabel = { it.label },
-                    onSelect = { choice ->
-                        if (choice != null) onSelectOverride(choice.override)
-                    },
-                    prefixLabel = "Break",
-                    noneLabel = "${block.plannedMinutes} min",
-                    size = TuduPillSize.SM,
-                    popoverWidth = 188.dp,
+                TuduIcon(glyph = leadingGlyph, tint = pillFg, size = 14.dp)
+                BasicText(
+                    text = pillLabel,
+                    style = AppTheme.typography.labelSm.tabular().copy(color = pillFg),
                 )
             }
         }
+
+        // Inline Break Duration Stepper (5m, 10m, 15m, 20m, -5m/+5m, Reset)
+        AnimatedVisibility(visible = isEditing && block.status == BlockStatus.UPCOMING) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(AppTheme.shapes.popover)
+                    .background(colors.bgSurface1, AppTheme.shapes.popover)
+                    .border(1.dp, colors.borderOutline, AppTheme.shapes.popover)
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    BasicText(
+                        text = "Break Duration",
+                        style = AppTheme.typography.labelMd.copy(color = colors.textPrimary),
+                    )
+                    if (isCustom) {
+                        TuduPill(
+                            onClick = onResetDefault,
+                            size = TuduPillSize.SM,
+                            variant = TuduPillVariant.GHOST,
+                            label = "Reset",
+                            contentColor = colors.priorityAccent,
+                        )
+                    }
+                }
+
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    BREAK_PRESET_MINUTES.forEach { preset ->
+                        val selected = block.plannedMinutes == preset
+                        TuduPill(
+                            onClick = { onSelectMinutes(preset) },
+                            size = TuduPillSize.SM,
+                            variant = if (selected) TuduPillVariant.OUTLINED else TuduPillVariant.TONAL,
+                            label = "${preset}m",
+                            containerColor = if (selected) colors.priorityContainer else null,
+                            contentColor = if (selected) colors.priorityAccent else null,
+                            outlineColor = if (selected) colors.priorityAccent else null,
+                            selected = selected,
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        TuduPill(
+                            onClick = { onSelectMinutes((block.plannedMinutes - 5).coerceAtLeast(1)) },
+                            size = TuduPillSize.SM,
+                            variant = TuduPillVariant.TONAL,
+                            label = "−5m",
+                            enabled = block.plannedMinutes > 1,
+                        )
+                        BasicText(
+                            text = "${block.plannedMinutes}m",
+                            style = AppTheme.typography.titleMd.tabular().copy(color = colors.textHero),
+                        )
+                        TuduPill(
+                            onClick = { onSelectMinutes((block.plannedMinutes + 5).coerceAtMost(60)) },
+                            size = TuduPillSize.SM,
+                            variant = TuduPillVariant.TONAL,
+                            label = "+5m",
+                            enabled = block.plannedMinutes < 60,
+                        )
+                    }
+
+                    TuduPill(
+                        onClick = { onSelectMinutes(0) },
+                        size = TuduPillSize.SM,
+                        variant = TuduPillVariant.GHOST,
+                        label = "Skip",
+                        contentColor = colors.textMuted,
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun computeTaskBlockOrdinals(blocks: List<ScheduledBlock>): Map<String, Pair<Int, Int>> {
+    val workBlocks = blocks.filter { it.kind == SegmentKind.WORK }
+    val totalsByTask = workBlocks.groupingBy { it.taskId ?: it.id }.eachCount()
+    val seenByTask = mutableMapOf<String, Int>()
+    val result = mutableMapOf<String, Pair<Int, Int>>()
+    for (block in workBlocks) {
+        val key = block.taskId ?: block.id
+        val next = (seenByTask[key] ?: 0) + 1
+        seenByTask[key] = next
+        val total = totalsByTask[key] ?: 1
+        result[block.id] = next to total
+    }
+    return result
+}
+
+private fun formatCompact24h(minuteOfDay: Int): String {
+    val safe = ((minuteOfDay % 1440) + 1440) % 1440
+    val h = safe / 60
+    val m = safe % 60
+    return "${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}"
+}
+
+private fun formatCompactTimeRange(startMin: Int, endMin: Int): String {
+    val startText = TaskLifecycleEngine.formatMinuteOfDay(startMin)
+    val endText = TaskLifecycleEngine.formatMinuteOfDay(endMin)
+    val startAmPm = startText.takeLast(2)
+    val endAmPm = endText.takeLast(2)
+    return if (startAmPm == endAmPm && (startAmPm == "AM" || startAmPm == "PM")) {
+        "${startText.dropLast(3)}–$endText"
+    } else {
+        "$startText–$endText"
     }
 }
 
@@ -1003,7 +1248,7 @@ private fun DailySessionSummaryCard(
             SummaryMetricCell(
                 label = "Overtime",
                 value = TaskLifecycleEngine.formatDurationCompact(summary.totalOvertimeSec),
-                valueColor = if (summary.totalOvertimeSec > 0L) colors.financeWarn else colors.textSecondary,
+                valueColor = if (summary.totalOvertimeSec > 0L) colors.alertAccent else colors.textSecondary,
                 modifier = Modifier.weight(1f),
             )
         }
@@ -1021,7 +1266,7 @@ private fun DailySessionSummaryCard(
             SummaryMetricCell(
                 label = "Est vs Act",
                 value = deltaText,
-                valueColor = if (deltaSec > 0L) colors.financeWarn else colors.financeSafe,
+                valueColor = if (deltaSec > 0L) colors.alertAccent else colors.sagePositive,
                 modifier = Modifier.weight(1f),
             )
         }
@@ -1092,7 +1337,7 @@ private fun WorkWindowEditorSheet(
                 .liquidGlassSurface(
                     shape = AppTheme.shapes.sheetTop,
                     baseColor = colors.bgSurface1.copy(alpha = 0.96f),
-                    rimColor = colors.borderGlassRim,
+                    rimColor = colors.borderOutline,
                 )
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
@@ -1227,7 +1472,7 @@ private fun PullTasksPickerSheet(
                 .liquidGlassSurface(
                     shape = AppTheme.shapes.sheetTop,
                     baseColor = colors.bgSurface1.copy(alpha = 0.96f),
-                    rimColor = colors.borderGlassRim,
+                    rimColor = colors.borderOutline,
                 )
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
@@ -1284,7 +1529,7 @@ private fun PullTasksPickerSheet(
                 if (openTasks.isEmpty()) {
                     item {
                         BasicText(
-                            text = "No open tasks in Tab 1 yet. Add a task first.",
+                            text = "No open tasks in Tasks yet. Add a task first.",
                             style = AppTheme.typography.bodyMd.copy(color = colors.textSecondary),
                         )
                     }
@@ -1293,7 +1538,7 @@ private fun PullTasksPickerSheet(
                         val alreadyQueued = task.id in queuedTaskIds
                         TuduMatteCard(
                             containerColor = colors.bgSurfaceLow,
-                            accentRailColor = if (task.isPinned) colors.priorityPin else null,
+                            accentRailColor = if (task.isPinned) colors.priorityAccent else null,
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -1362,7 +1607,7 @@ fun FocusTimerDockTray(
                 BasicText(
                     text = if (isOvertime) "OVERTIME" else if (isPaused) "PAUSED" else "ACTIVE FOCUS",
                     style = AppTheme.typography.labelSm.copy(
-                        color = if (isOvertime) colors.financeWarn else colors.textMuted,
+                        color = if (isOvertime) colors.alertAccent else colors.textMuted,
                     ),
                 )
                 BasicText(
@@ -1375,7 +1620,7 @@ fun FocusTimerDockTray(
             BasicText(
                 text = clockText,
                 style = AppTheme.typography.displayLg.tabular().copy(
-                    color = if (isOvertime) colors.financeWarn else colors.textHero,
+                    color = if (isOvertime) colors.alertAccent else colors.textHero,
                 ),
             )
         }

@@ -302,6 +302,7 @@ data class TaskFocusPreferences(
     @SerialName("late_start_silent_threshold_min") val lateStartSilentThresholdMinutes: Int = 5,
     @SerialName("late_start_default_action") val lateStartDefaultAction: String = LateStartDefaultAction.ASK.wireValue,
     @SerialName("default_break_minutes") val defaultBreakMinutes: Int = 10,
+    @SerialName("default_work_block_minutes") val defaultWorkBlockMinutes: Int = 30,
     @SerialName("work_window_start_minute") val workWindowStartMinute: Int = 9 * 60,
     @SerialName("work_window_end_minute") val workWindowEndMinute: Int = 17 * 60 + 30,
     @SerialName("default_reminder_preset") val defaultReminderPreset: String = ReminderPreset.OFF.wireValue,

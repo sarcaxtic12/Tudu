@@ -5,6 +5,7 @@ import com.hyder.tudu.data.DailySessionSummary
 import com.hyder.tudu.data.FocusRepository
 import com.hyder.tudu.data.TaskItem
 import com.hyder.tudu.data.TaskRepository
+import com.hyder.tudu.data.UserSettingsRepository
 import com.hyder.tudu.shared.AppPreferencesStore
 import com.hyder.tudu.shared.BlockEndAction
 import com.hyder.tudu.shared.BlockStatus
@@ -26,6 +27,7 @@ import com.hyder.tudu.shared.SegmenterConfig
 import com.hyder.tudu.shared.SegmenterPrompt
 import com.hyder.tudu.shared.SegmenterSessionState
 import com.hyder.tudu.shared.SegmenterTaskInput
+import com.hyder.tudu.shared.TaskFocusPreferences
 import com.hyder.tudu.shared.TaskLifecycleEngine
 import com.hyder.tudu.shared.Temporal
 import com.hyder.tudu.shared.TerminationReason
@@ -70,6 +72,9 @@ data class FocusUiState(
     ),
     val queuedTasks: List<SegmenterTaskInput> = emptyList(),
     val extendScheduleMode: ExtendScheduleMode = ExtendScheduleMode.SHIFT_DAY,
+    val breakDurationOverrides: Map<Int, Int> = emptyMap(),
+    val earlyFinishBankedMinutes: Int = 0,
+    val editingBreakSlotIndex: Int? = null,
     val editingBreakBlockId: String? = null,
     val editingWorkBlockId: String? = null,
     val showWindowEditor: Boolean = false,
@@ -90,6 +95,19 @@ data class FocusUiState(
     val infoBanner: String? = null,
 ) {
     val activeBlock: ScheduledBlock? get() = session.activeBlock
+
+    val activeWorkBlockOrdinal: Int?
+        get() {
+            val active = activeBlock ?: return null
+            if (active.kind != SegmentKind.WORK) return null
+            val idx = session.blocks
+                .filter { it.kind == SegmentKind.WORK }
+                .indexOfFirst { it.id == active.id }
+            return if (idx >= 0) idx + 1 else null
+        }
+
+    val breakBankMinutes: Int
+        get() = session.breakBankMinutes
 
     val showBlockEndSheet: Boolean
         get() = session.activePrompt is SegmenterPrompt.BlockEndDecision && activeBlock != null
@@ -148,6 +166,7 @@ data class FocusUiState(
 class FocusViewModel(
     private val focusRepository: FocusRepository,
     private val taskRepository: TaskRepository,
+    private val userSettingsRepository: UserSettingsRepository? = null,
     private val liveTimerBridge: LiveTimerBridge? = null,
     private val preferencesStore: AppPreferencesStore? = null,
     private val scope: CoroutineScope,
@@ -159,6 +178,7 @@ class FocusViewModel(
     private var lateStartDefaultAction: LateStartDefaultAction =
         preferencesStore?.load()?.lateStartDefaultAction ?: LateStartDefaultAction.ASK
     private var observedLogicalDate: String = currentTodayLogicalDate()
+    private var lastObservedFocusPrefs: TaskFocusPreferences? = null
     private var activeBlockStartedAtUtc: Long? = null
     private var lastWallClockTickUtcMs: Long? = null
     private var dynamicBlockSeq: Long = 0L
@@ -171,6 +191,7 @@ class FocusViewModel(
 
     init {
         observeDailySummary()
+        observeUserSettings()
         if (liveTimerBridge != null) {
             scope.launch {
                 liveTimerBridge.actions.collect { action ->
@@ -224,12 +245,102 @@ class FocusViewModel(
         }
     }
 
+    private fun observeUserSettings() {
+        val repo = userSettingsRepository ?: return
+        scope.launch {
+            repo.observeSettings().collect { doc ->
+                val prefs = doc.preferences
+                val prev = lastObservedFocusPrefs
+                lastObservedFocusPrefs = prefs
+
+                val cutoffChanged = prefs.logicalDayCutoffHour != cutoffHour
+                cutoffHour = prefs.logicalDayCutoffHour.coerceIn(0, 12)
+                lateStartDefaultAction = LateStartDefaultAction.fromWire(prefs.lateStartDefaultAction)
+
+                val resolvedMode = resolveScheduleMode(prefs.defaultScheduleMode)
+                val resolvedWorkBlockMin = prefs.defaultWorkBlockMinutes.coerceIn(5, 120)
+                val resolvedBreakMin = prefs.defaultBreakMinutes.coerceIn(1, 30)
+                val resolvedLateThreshold = prefs.lateStartSilentThresholdMinutes.coerceIn(0, 30)
+                val resolvedStartMin = prefs.workWindowStartMinute.coerceIn(0, 23 * 60)
+                val resolvedEndMin = prefs.workWindowEndMinute.coerceIn(resolvedStartMin + 30, 24 * 60 - 1)
+
+                val current = _uiState.value
+                val baseConfig = current.session.config
+                val updatedConfig = baseConfig.copy(
+                    window = if (prev == null ||
+                        prev.workWindowStartMinute != prefs.workWindowStartMinute ||
+                        prev.workWindowEndMinute != prefs.workWindowEndMinute
+                    ) {
+                        WorkWindow(resolvedStartMin, resolvedEndMin)
+                    } else {
+                        baseConfig.window
+                    },
+                    mode = if (prev == null || prev.defaultScheduleMode != prefs.defaultScheduleMode) {
+                        resolvedMode
+                    } else {
+                        baseConfig.mode
+                    },
+                    roundRobinQuantumMinutes = resolvedWorkBlockMin,
+                    defaultBreakMinutes = resolvedBreakMin,
+                    lateStartSilentThresholdMinutes = resolvedLateThreshold,
+                    breakDurationOverrides = current.breakDurationOverrides,
+                    earlyFinishBankedMinutes = current.earlyFinishBankedMinutes,
+                )
+
+                if (updatedConfig != baseConfig) {
+                    val nextSession = if (canRebuildFullSchedule(current.session) && current.queuedTasks.isNotEmpty()) {
+                        WorkSegmenterEngine.buildSchedule(updatedConfig, current.queuedTasks)
+                    } else {
+                        current.session.copy(config = updatedConfig)
+                    }
+                    _uiState.update { it.copy(session = nextSession) }
+                }
+
+                if (cutoffChanged) {
+                    observeDailySummary()
+                }
+            }
+        }
+    }
+
+    private fun resolveScheduleMode(raw: String): ScheduleMode {
+        val normalized = raw.trim().uppercase()
+        return when (normalized) {
+            "FOCUS", "CONSECUTIVE" -> ScheduleMode.FOCUS
+            else -> ScheduleMode.ROUND_ROBIN
+        }
+    }
+
     /**
-     * Re-subscribes daily summary observer when the logical day rolls past cutoff (default 04:00).
+     * Re-subscribes daily summary observer and clears ephemeral daily break overrides / banked
+     * minutes when the logical day rolls past cutoff (default 04:00).
      */
     fun refreshLogicalDay() {
         val today = currentTodayLogicalDate()
         if (today != observedLogicalDate) {
+            _uiState.update { current ->
+                val clearedConfig = current.session.config.copy(
+                    perBreakOverrides = emptyMap(),
+                    breakDurationOverrides = emptyMap(),
+                    earlyFinishBankedMinutes = 0,
+                )
+                val clearedSession = if (canRebuildFullSchedule(current.session) && current.queuedTasks.isNotEmpty()) {
+                    WorkSegmenterEngine.buildSchedule(clearedConfig, current.queuedTasks)
+                } else {
+                    current.session.copy(
+                        config = clearedConfig,
+                        bankedBufferSec = 0L,
+                        earlyFinishBankedMinutes = 0,
+                    )
+                }
+                current.copy(
+                    session = clearedSession,
+                    breakDurationOverrides = emptyMap(),
+                    earlyFinishBankedMinutes = 0,
+                    editingBreakSlotIndex = null,
+                    editingBreakBlockId = null,
+                )
+            }
             observeDailySummary()
         }
     }
@@ -355,6 +466,7 @@ class FocusViewModel(
             val appended = mutableListOf<ScheduledBlock>()
             var cursor = lastEnd
             if (current.session.blocks.isNotEmpty() && defaultBreak > 0) {
+                val nextBreakSlot = (current.session.blocks.mapNotNull { it.breakSlotIndex }.maxOrNull() ?: -1) + 1
                 appended.add(
                     ScheduledBlock(
                         id = "break-add-${++dynamicBlockSeq}",
@@ -364,6 +476,7 @@ class FocusViewModel(
                         plannedSec = defaultBreak * 60L,
                         startMinuteOfDay = cursor,
                         endMinuteOfDay = cursor + defaultBreak,
+                        breakSlotIndex = nextBreakSlot,
                     ),
                 )
                 cursor += defaultBreak
@@ -707,8 +820,19 @@ class FocusViewModel(
         }
 
         val updated = WorkSegmenterEngine.completeActiveBlockEarly(sessionClosed)
-        val completedBlock = updated.blocks.firstOrNull { it.id == active.id } ?: active
-        val pausesForBlock = updated.pauses.filter { it.blockId == active.id }
+        val reclaimedSec = if (active.kind == SegmentKind.WORK) {
+            (active.plannedSec - active.actualActiveSec).coerceAtLeast(0L)
+        } else {
+            0L
+        }
+        val reclaimedMin = (reclaimedSec / 60L).toInt()
+        val nextEarlyBankedMin = current.earlyFinishBankedMinutes + reclaimedMin
+        val updatedWithBank = updated.copy(
+            config = updated.config.copy(earlyFinishBankedMinutes = nextEarlyBankedMin),
+            earlyFinishBankedMinutes = nextEarlyBankedMin,
+        )
+        val completedBlock = updatedWithBank.blocks.firstOrNull { it.id == active.id } ?: active
+        val pausesForBlock = updatedWithBank.pauses.filter { it.blockId == active.id }
         persistBlockAsync(
             block = completedBlock,
             pauses = pausesForBlock,
@@ -722,20 +846,36 @@ class FocusViewModel(
         activeBlockStartedAtUtc = null
         lastWallClockTickUtcMs = null
 
-        val offer = computeLinkedTaskCompletionOffer(completedBlock, updated)
-        val noMoreUpcoming = updated.blocks.none { it.status == BlockStatus.UPCOMING }
+        val offer = computeLinkedTaskCompletionOffer(completedBlock, updatedWithBank)
+        val noMoreUpcoming = updatedWithBank.blocks.none { it.status == BlockStatus.UPCOMING }
         _uiState.update {
             it.copy(
-                session = updated,
-                showDailySummary = noMoreUpcoming && updated.activePrompt == null,
+                session = updatedWithBank,
+                earlyFinishBankedMinutes = nextEarlyBankedMin,
+                showDailySummary = noMoreUpcoming && updatedWithBank.activePrompt == null,
                 linkedTaskCompletionOffer = offer ?: it.linkedTaskCompletionOffer,
             )
         }
     }
 
     fun resolveEarlyCompletion(resolution: EarlyCompletionResolution) {
-        val updated = WorkSegmenterEngine.applyEarlyCompletionResolution(_uiState.value.session, resolution)
-        val nextActive = updated.activeBlock
+        val current = _uiState.value
+        val prompt = current.session.activePrompt as? SegmenterPrompt.EarlyCompletion
+        val promptReclaimedMin = ((prompt?.reclaimedSec ?: 0L) / 60L).toInt()
+        val updated = WorkSegmenterEngine.applyEarlyCompletionResolution(current.session, resolution)
+        val nextEarlyBankedMin = when (resolution) {
+            EarlyCompletionResolution.START_NEXT_EARLY ->
+                (current.earlyFinishBankedMinutes - promptReclaimedMin).coerceAtLeast(0)
+            EarlyCompletionResolution.BANK_BUFFER ->
+                maxOf(current.earlyFinishBankedMinutes, updated.earlyFinishBankedMinutes)
+            EarlyCompletionResolution.KEEP_SCHEDULE ->
+                current.earlyFinishBankedMinutes
+        }
+        val syncedSession = updated.copy(
+            config = updated.config.copy(earlyFinishBankedMinutes = nextEarlyBankedMin),
+            earlyFinishBankedMinutes = nextEarlyBankedMin,
+        )
+        val nextActive = syncedSession.activeBlock
         val now = clockUtcMs()
         if (nextActive != null) {
             activeBlockStartedAtUtc = now
@@ -743,14 +883,20 @@ class FocusViewModel(
             onBlockActivated(nextActive, now)
             ensureTickerRunning()
         }
-        val noMoreUpcoming = nextActive == null && updated.blocks.none { it.status == BlockStatus.UPCOMING }
+        val noMoreUpcoming = nextActive == null && syncedSession.blocks.none { it.status == BlockStatus.UPCOMING }
         _uiState.update {
             it.copy(
-                session = updated,
+                session = syncedSession,
+                earlyFinishBankedMinutes = nextEarlyBankedMin,
                 showDailySummary = noMoreUpcoming,
             )
         }
         syncLiveTimerNotification()
+    }
+
+    fun extendActiveBlockBy(minutes: Int) {
+        if (minutes <= 0) return
+        applyBlockEndAction(BlockEndAction.Extend(minutes, _uiState.value.extendScheduleMode))
     }
 
     fun reorderRemainingWorkBlocks(fromBlockId: String, toBlockId: String) {
@@ -782,11 +928,49 @@ class FocusViewModel(
 
     fun overrideBreak(breakBlockId: String, override: BreakOverride) {
         _uiState.update { state ->
+            val updated = WorkSegmenterEngine.overrideBreak(state.session, breakBlockId, override)
             state.copy(
-                session = WorkSegmenterEngine.overrideBreak(state.session, breakBlockId, override),
+                session = updated,
+                breakDurationOverrides = updated.config.breakDurationOverrides,
+                editingBreakBlockId = null,
+                editingBreakSlotIndex = null,
+            )
+        }
+    }
+
+    fun setBreakOverride(slotIndex: Int, minutes: Int) {
+        val clamped = minutes.coerceIn(0, 60)
+        _uiState.update { state ->
+            val updated = WorkSegmenterEngine.overrideBreakDuration(state.session, slotIndex, clamped)
+            state.copy(
+                session = updated,
+                breakDurationOverrides = updated.config.breakDurationOverrides,
+                editingBreakSlotIndex = null,
                 editingBreakBlockId = null,
             )
         }
+    }
+
+    fun clearBreakOverride(slotIndex: Int) {
+        _uiState.update { state ->
+            val updated = WorkSegmenterEngine.overrideBreakDuration(state.session, slotIndex, null)
+            state.copy(
+                session = updated,
+                breakDurationOverrides = updated.config.breakDurationOverrides,
+                editingBreakSlotIndex = null,
+                editingBreakBlockId = null,
+            )
+        }
+    }
+
+    fun openBreakStepper(slotIndex: Int) {
+        _uiState.update {
+            it.copy(editingBreakSlotIndex = if (it.editingBreakSlotIndex == slotIndex) null else slotIndex)
+        }
+    }
+
+    fun closeBreakStepper() {
+        _uiState.update { it.copy(editingBreakSlotIndex = null) }
     }
 
     fun setEditingBreakBlock(blockId: String?) {

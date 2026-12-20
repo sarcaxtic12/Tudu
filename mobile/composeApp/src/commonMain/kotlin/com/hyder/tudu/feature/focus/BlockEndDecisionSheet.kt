@@ -1,6 +1,7 @@
 package com.hyder.tudu.feature.focus
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -9,10 +10,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
@@ -20,14 +19,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.hyder.tudu.core.designsystem.AppTheme
 import com.hyder.tudu.core.designsystem.TuduButton
 import com.hyder.tudu.core.designsystem.TuduButtonStyle
 import com.hyder.tudu.core.designsystem.TuduDropdownPill
-import com.hyder.tudu.core.designsystem.TuduPill
-import com.hyder.tudu.core.designsystem.TuduPillSize
-import com.hyder.tudu.core.designsystem.TuduPillVariant
 import com.hyder.tudu.core.designsystem.TuduSegmentedSwitcher
 import com.hyder.tudu.core.designsystem.liquidGlassSurface
 import com.hyder.tudu.core.designsystem.tabular
@@ -52,11 +49,11 @@ private enum class AdjustChoice(val label: String) {
 }
 
 /**
- * Compact 3-Row Bottom-Anchored Liquid Glass Block-End Decision Sheet
- * modeled directly on Stitch's `tudu_block_end_decision_sheet/code.html`:
- *  1. Read-only header with muted amber `+MM:SS` overtime pill & break-bank preview.
- *  2. Two side-by-side frosted dropdown pills (`Extend` with +5/+10/+15/Keep Going + Shift|Trim toggle; `Adjust`).
- *  3. One full-width monochrome primary CTA.
+ * Obsidian Charcoal Block-End Decision Sheet matching Stitch `07_focus_work_segmenter`:
+ *  1. `Overtime +MM:SS` badge (`alertContainer`/`alertAccent`), `Block X complete` headline,
+ *     linked task subtitle, and up-next / Break Bank preview.
+ *  2. Two side-by-side frosted dropdown pills (`Extend +5m` with Shift/Trim switcher; `Adjust`).
+ *  3. Full-width monochrome primary CTA (`Complete & Take Xm Break`).
  */
 @Composable
 fun BlockEndDecisionSheet(
@@ -68,9 +65,16 @@ fun BlockEndDecisionSheet(
     onExtendScheduleModeChange: (ExtendScheduleMode) -> Unit,
     onAction: (BlockEndAction) -> Unit,
     modifier: Modifier = Modifier,
+    blockOrdinal: Int? = null,
+    breakBankMinutes: Int = remainingBreaksMinutes,
 ) {
     val colors = AppTheme.colors
     val overtimeText = TaskLifecycleEngine.formatTimerClock(activeBlock.overtimeSec, isOvertime = true)
+    val headlineText = when {
+        activeBlock.kind == SegmentKind.BREAK -> "Break complete"
+        blockOrdinal != null -> "Block $blockOrdinal complete"
+        else -> "Block complete"
+    }
     val primaryCtaLabel = when {
         nextBlock == null -> "Complete Session"
         nextBlock.kind == SegmentKind.BREAK -> "Complete & Take ${nextBlock.plannedMinutes}m Break"
@@ -78,20 +82,26 @@ fun BlockEndDecisionSheet(
     }
     val nextPreviewText = buildString {
         if (nextBlock != null) {
-            append("Up next: ")
-            append(if (nextBlock.kind == SegmentKind.BREAK) "${nextBlock.plannedMinutes}m Break" else "${nextBlock.title} (${nextBlock.plannedMinutes}m)")
+            append("Next: ")
+            append(
+                if (nextBlock.kind == SegmentKind.BREAK) {
+                    "${nextBlock.plannedMinutes}m Break"
+                } else {
+                    "${nextBlock.title} (${nextBlock.plannedMinutes}m)"
+                },
+            )
         } else {
             append("Final block of today's schedule")
         }
-        if (remainingBreaksMinutes > 0) {
-            append(" · ${remainingBreaksMinutes}m breaks left")
+        if (breakBankMinutes > 0) {
+            append(" · Break Bank ${breakBankMinutes}m")
         }
     }
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(colors.bgOuter.copy(alpha = 0.72f))
+            .background(colors.bgOuter.copy(alpha = if (colors.isDark) 0.56f else 0.36f))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -102,69 +112,57 @@ fun BlockEndDecisionSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .liquidGlassSurface(
-                    shape = AppTheme.shapes.sheetTop,
-                    baseColor = colors.bgSurface1.copy(alpha = 0.92f),
-                    rimColor = colors.borderGlassRim,
-                )
                 .navigationBarsPadding()
-                .padding(horizontal = 20.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+                .padding(horizontal = AppTheme.spacing.pageHorizontal, vertical = 16.dp)
+                .liquidGlassSurface(
+                    shape = AppTheme.shapes.sheetOuter,
+                    baseColor = colors.bgSurface1.copy(alpha = 0.94f),
+                    rimColor = colors.borderOutline,
+                    borderWidth = 2.dp,
+                )
+                .padding(horizontal = 20.dp, vertical = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            // Centered grab handle
-            Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            // Row 1: Overtime Pill + Block Complete Headline + Linked Task Subtitle
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Box(
                     modifier = Modifier
-                        .width(40.dp)
-                        .height(4.dp)
                         .clip(CircleShape)
-                        .background(colors.textSecondary.copy(alpha = 0.30f), CircleShape),
-                )
-            }
-
-            // Row 1: Read-only Context Header + Overtime Amber Badge + Up-next Preview
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.Top,
+                        .background(colors.alertContainer, CircleShape)
+                        .border(1.dp, colors.alertAccent.copy(alpha = 0.35f), CircleShape)
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
                 ) {
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        BasicText(
-                            text = if (activeBlock.kind == SegmentKind.BREAK) "Break Complete" else "Block Complete",
-                            style = AppTheme.typography.labelSm.copy(color = colors.textSecondary),
-                        )
-                        BasicText(
-                            text = activeBlock.title,
-                            style = AppTheme.typography.headlineMd.copy(color = colors.textHero),
-                        )
-                    }
-
-                    // Muted Amber Overtime Pill
-                    TuduPill(
-                        onClick = null,
-                        size = TuduPillSize.SM,
-                        variant = TuduPillVariant.OUTLINED,
-                        label = overtimeText,
-                        containerColor = colors.bgSurface2.copy(alpha = 0.80f),
-                        contentColor = colors.financeWarn,
-                        outlineColor = colors.financeWarn.copy(alpha = 0.32f),
+                    BasicText(
+                        text = "Overtime $overtimeText",
+                        style = AppTheme.typography.labelSm.tabular().copy(color = colors.alertAccent),
                     )
                 }
 
                 BasicText(
+                    text = headlineText,
+                    style = AppTheme.typography.headlineMd.copy(color = colors.textHero),
+                )
+
+                BasicText(
+                    text = activeBlock.title,
+                    style = AppTheme.typography.titleMd.copy(color = colors.textSecondary),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+
+                BasicText(
                     text = nextPreviewText,
-                    style = AppTheme.typography.bodySm.tabular().copy(color = colors.textSecondary),
+                    style = AppTheme.typography.bodySm.tabular().copy(color = colors.textMuted),
                 )
             }
 
             // Row 2: Two side-by-side Frosted Dropdown Pills (opening upward cleanly)
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 TuduDropdownPill(
-                    label = "Extend",
+                    label = "Extend +5m",
                     options = ExtendChoice.entries,
                     optionLabel = { it.label },
                     onSelect = { choice ->

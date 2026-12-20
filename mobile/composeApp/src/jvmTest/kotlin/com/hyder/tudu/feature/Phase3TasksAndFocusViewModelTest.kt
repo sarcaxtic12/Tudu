@@ -30,6 +30,7 @@ import com.hyder.tudu.shared.RecurrenceFrequency
 import com.hyder.tudu.shared.RecurrenceRule
 import com.hyder.tudu.shared.ReminderOffsetUnit
 import com.hyder.tudu.shared.ReminderPreset
+import com.hyder.tudu.shared.ScheduleMode
 import com.hyder.tudu.shared.ScheduledBlock
 import com.hyder.tudu.shared.SecureTokenStore
 import com.hyder.tudu.shared.SegmentKind
@@ -698,6 +699,165 @@ class Phase3TasksAndFocusViewModelTest {
             assertEquals(7200L, focusedArchive.estimatedSec)
             assertEquals(5700L, focusedArchive.actualFocusSec)
             assertFalse(unfocusedArchive.hasFocusRun)
+        } finally {
+            vmScope.cancel()
+            db.close()
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun phase4BreakStepperOverridesBreakBankDoneEarlyLogicalDayResetAndMiniBarAccuracy() = runBlocking {
+        val (db, dir) = openTempDatabase()
+        val vmScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val localStore = RoomSyncLocalStore(db, defaultClientId = "jvm-test")
+            val prefs = InMemoryPreferencesStore()
+            val taskRepo = TaskRepository(db, localStore)
+            val focusRepo = FocusRepository(db, localStore)
+            val settingsRepo = UserSettingsRepository(db, localStore, preferencesStore = prefs)
+
+            // 2026-12-20 15:00 EST = 2026-12-20T20:00:00Z
+            var nowUtc = 1797796800000L
+            val focusVm = FocusViewModel(
+                focusRepository = focusRepo,
+                taskRepository = taskRepo,
+                userSettingsRepository = settingsRepo,
+                preferencesStore = prefs,
+                scope = vmScope,
+                clockUtcMs = { nowUtc },
+                tzIanaProvider = { Temporal.DEFAULT_TZ_IANA },
+                enableRealtimeTicker = false,
+            )
+
+            // 1. Observe UserSettingsRepository updates (mode, default work block duration, default break)
+            settingsRepo.updatePreferences(nowUtc = nowUtc) {
+                it.copy(
+                    defaultScheduleMode = "CONSECUTIVE",
+                    defaultWorkBlockMinutes = 45,
+                    defaultBreakMinutes = 15,
+                )
+            }
+            awaitCondition(description = "UserSettingsRepository focus defaults observed") {
+                val cfg = focusVm.uiState.value.session.config
+                cfg.mode == ScheduleMode.FOCUS &&
+                    cfg.roundRobinQuantumMinutes == 45 &&
+                    cfg.defaultBreakMinutes == 15
+            }
+
+            // Switch back to Round-Robin 30m work / 10m break for deterministic timeline checks
+            settingsRepo.updatePreferences(nowUtc = nowUtc + 100L) {
+                it.copy(
+                    defaultScheduleMode = ScheduleMode.ROUND_ROBIN.name,
+                    defaultWorkBlockMinutes = 30,
+                    defaultBreakMinutes = 10,
+                )
+            }
+            awaitCondition(description = "Round-Robin 30m/10m defaults observed") {
+                val cfg = focusVm.uiState.value.session.config
+                cfg.mode == ScheduleMode.ROUND_ROBIN &&
+                    cfg.roundRobinQuantumMinutes == 30 &&
+                    cfg.defaultBreakMinutes == 10
+            }
+
+            val task1 = taskRepo.saveTask(
+                TaskDraft(title = "COMP 2804 Problem Set", priority = TaskPriority.HIGH, estimatedMinutes = 60, dueLocalDate = "2026-12-20"),
+                nowUtc = nowUtc + 200L,
+                tzIana = Temporal.DEFAULT_TZ_IANA,
+                cutoffHour = 4,
+            )
+            val task2 = taskRepo.saveTask(
+                TaskDraft(title = "Co-op API PR Review", priority = TaskPriority.MEDIUM, estimatedMinutes = 30, dueLocalDate = "2026-12-20"),
+                nowUtc = nowUtc + 300L,
+                tzIana = Temporal.DEFAULT_TZ_IANA,
+                cutoffHour = 4,
+            )
+            focusVm.pullTasksIntoSchedule(listOf(task1, task2))
+
+            // Expect 3 work blocks (30m each) + 2 breaks (10m each) -> breakBankMinutes == 20
+            val initialBlocks = focusVm.uiState.value.session.blocks
+            val firstBreak = initialBlocks.first { it.kind == SegmentKind.BREAK }
+            val slot0 = firstBreak.breakSlotIndex!!
+            val blockAfterBreakBefore = initialBlocks[initialBlocks.indexOf(firstBreak) + 1]
+            assertEquals(10, firstBreak.plannedMinutes)
+            assertFalse(firstBreak.isCustomOverride)
+            assertEquals(20, focusVm.uiState.value.breakBankMinutes)
+
+            // 2. Open break stepper & apply 20m override on slot 0 -> isCustomOverride=true, downstream shifts +10m, breakBank=30m
+            focusVm.openBreakStepper(slot0)
+            assertEquals(slot0, focusVm.uiState.value.editingBreakSlotIndex)
+
+            focusVm.setBreakOverride(slot0, 20)
+            assertNull(focusVm.uiState.value.editingBreakSlotIndex)
+            assertEquals(20, focusVm.uiState.value.breakDurationOverrides[slot0])
+            assertEquals(30, focusVm.uiState.value.breakBankMinutes)
+
+            val afterOverrideBlocks = focusVm.uiState.value.session.blocks
+            val overriddenBreak = afterOverrideBlocks.first { it.breakSlotIndex == slot0 }
+            val blockAfterBreakOverridden = afterOverrideBlocks[afterOverrideBlocks.indexOf(overriddenBreak) + 1]
+            assertTrue(overriddenBreak.isCustomOverride)
+            assertEquals(20, overriddenBreak.plannedMinutes)
+            assertEquals(blockAfterBreakBefore.startMinuteOfDay + 10, blockAfterBreakOverridden.startMinuteOfDay)
+            assertEquals(blockAfterBreakBefore.endMinuteOfDay + 10, blockAfterBreakOverridden.endMinuteOfDay)
+
+            // 3. Clear break override -> restores 10m default, isCustomOverride=false, downstream shifts back, breakBank=20m
+            focusVm.clearBreakOverride(slot0)
+            assertFalse(focusVm.uiState.value.breakDurationOverrides.containsKey(slot0))
+            assertEquals(20, focusVm.uiState.value.breakBankMinutes)
+            val resetBlocks = focusVm.uiState.value.session.blocks
+            val resetBreak = resetBlocks.first { it.breakSlotIndex == slot0 }
+            val blockAfterReset = resetBlocks[resetBlocks.indexOf(resetBreak) + 1]
+            assertFalse(resetBreak.isCustomOverride)
+            assertEquals(10, resetBreak.plannedMinutes)
+            assertEquals(blockAfterBreakBefore.startMinuteOfDay, blockAfterReset.startMinuteOfDay)
+
+            // Re-apply a custom override on slot 1 so we can also verify logical-day rollover clears it
+            focusVm.setBreakOverride(1, 15)
+            assertEquals(15, focusVm.uiState.value.breakDurationOverrides[1])
+            assertEquals(25, focusVm.uiState.value.breakBankMinutes)
+
+            // 4. Start session & verify ActiveTimerMiniBarState across active, paused, and overtime states
+            focusVm.startSessionOrNextBlock(evaluateLateStart = false)
+            focusVm.advanceTimerBy(600L) // 10m elapsed of 30m -> 20:00 remaining, progress 1/3
+            val activeBar = focusVm.uiState.value.activeTimerMiniBar
+            assertNotNull(activeBar)
+            assertEquals("COMP 2804 Problem Set", activeBar.blockTitle)
+            assertEquals("20:00", activeBar.formattedTime)
+            assertTrue(activeBar.progressFraction in 0.32f..0.34f)
+            assertFalse(activeBar.isOvertime)
+            assertFalse(activeBar.isPaused)
+
+            focusVm.togglePauseResume()
+            val pausedBar = focusVm.uiState.value.activeTimerMiniBar!!
+            assertTrue(pausedBar.isPaused)
+            assertFalse(pausedBar.isOvertime)
+
+            focusVm.togglePauseResume()
+            assertFalse(focusVm.uiState.value.activeTimerMiniBar!!.isPaused)
+
+            // 5. Tap Done Early with 20m remaining -> banks 20m immediately into earlyFinishBankedMinutes & breakBankMinutes
+            focusVm.completeActiveBlockEarly()
+            assertEquals(20, focusVm.uiState.value.earlyFinishBankedMinutes)
+            assertEquals(45, focusVm.uiState.value.breakBankMinutes) // 10m (slot 0) + 15m (slot 1) + 20m banked
+
+            // Resolve early completion by banking buffer -> no double-counting
+            focusVm.resolveEarlyCompletion(EarlyCompletionResolution.BANK_BUFFER)
+            assertEquals(20, focusVm.uiState.value.earlyFinishBankedMinutes)
+            assertEquals(45, focusVm.uiState.value.breakBankMinutes)
+
+            // Start next upcoming block (10m break) and tick past it into overtime -> verify overtime mini-bar
+            focusVm.startSessionOrNextBlock(evaluateLateStart = false)
+            focusVm.advanceTimerBy(675L) // 10m + 1m 15s overtime
+            val overtimeBar = focusVm.uiState.value.activeTimerMiniBar!!
+            assertTrue(overtimeBar.isOvertime)
+            assertEquals("+01:15", overtimeBar.formattedTime)
+            assertEquals(1f, overtimeBar.progressFraction)
+
+            // 6. Advance clock past 04:00 logical-day cutoff -> refreshLogicalDay clears overrides & early banked minutes
+            nowUtc += 14L * 3600L * 1000L // 2026-12-21 05:00 EST
+            focusVm.refreshLogicalDay()
+            assertTrue(focusVm.uiState.value.breakDurationOverrides.isEmpty())
+            assertEquals(0, focusVm.uiState.value.earlyFinishBankedMinutes)
         } finally {
             vmScope.cancel()
             db.close()
