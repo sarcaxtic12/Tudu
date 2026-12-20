@@ -385,7 +385,10 @@ class Phase4SpendViewModelTest {
                 splits = listOf("Groceries" to 3_500L, "Shopping" to 1_500L),
             )
             awaitCondition(description = "splits persisted locally and synced") {
-                db.spendDao().getSplitsForTransaction(tx.idBytes).size == 2 &&
+                val splits = db.spendDao().getSplitsForTransaction(tx.idBytes)
+                putSplitsCallCount == 1 &&
+                    splits.size == 2 &&
+                    splits.all { it.syncState == "synced" } &&
                     vm.uiState.value.dailyGroups.flatMap { it.items }.first { it.idHex == tx.idHex }.hasSplits
             }
             assertEquals(1, putSplitsCallCount)
