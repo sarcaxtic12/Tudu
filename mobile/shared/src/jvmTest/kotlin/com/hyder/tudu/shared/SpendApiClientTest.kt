@@ -522,7 +522,8 @@ class SpendApiClientTest {
                             "excludedSpendMinor": 25000,
                             "displayedSpendMinor": 70000
                         }
-                    ]
+                    ],
+                    "virtual_round_up_minor": 345
                 }""",
                 status = HttpStatusCode.OK,
                 headers = jsonHeaders,
@@ -549,6 +550,79 @@ class SpendApiClientTest {
         assertEquals(stats.monthKey, domain.monthKey)
         assertEquals(stats.hero.remainingPoolMinor, domain.hero.remainingPoolMinor)
         assertEquals(stats.categoryBreakdown.first().category, domain.categoryBreakdown.first().category)
+        assertEquals(345L, stats.virtualRoundUpMinor)
+        assertEquals(345L, domain.virtualRoundUpMinor)
+        api.close()
+    }
+
+    @Test
+    fun adminBackupWorkspaceSnapshotAndSpendResetEndpointsUseExactContracts() = runTest {
+        val sampleSnapshot = """{"schema_version":1,"exported_at_utc":1765740000000,"tasks":[]}"""
+        var sawResetConfirm = false
+        var capturedImportBody = ""
+        val engine = MockEngine { req ->
+            assertEquals("Bearer test-spend-token", req.headers[HttpHeaders.Authorization])
+            when (req.url.encodedPath) {
+                "/api/v1/admin/backup" -> {
+                    assertEquals(HttpMethod.Post, req.method)
+                    respond(
+                        content = """{"ok":true,"backup_path":"/var/backups/tudu-1.db","retained":5,"pruned_count":1}""",
+                        status = HttpStatusCode.OK,
+                        headers = jsonHeaders,
+                    )
+                }
+                "/api/v1/workspace/export" -> {
+                    assertEquals(HttpMethod.Get, req.method)
+                    respond(
+                        content = sampleSnapshot,
+                        status = HttpStatusCode.OK,
+                        headers = jsonHeaders,
+                    )
+                }
+                "/api/v1/workspace/import" -> {
+                    assertEquals(HttpMethod.Post, req.method)
+                    capturedImportBody = (req.body as TextContent).text
+                    respond(
+                        content = """{"ok":true,"imported_counts":{"tasks":4,"transactions":12},"server_head_seq":99}""",
+                        status = HttpStatusCode.OK,
+                        headers = jsonHeaders,
+                    )
+                }
+                "/api/v1/spend/reset" -> {
+                    assertEquals(HttpMethod.Post, req.method)
+                    val body = Json.parseToJsonElement((req.body as TextContent).text).jsonObject
+                    sawResetConfirm = body["confirm"]?.jsonPrimitive?.boolean == true
+                    respond(
+                        content = """{"ok":true,"cleared_transactions":18}""",
+                        status = HttpStatusCode.OK,
+                        headers = jsonHeaders,
+                    )
+                }
+                else -> respond("{}", HttpStatusCode.NotFound, jsonHeaders)
+            }
+        }
+
+        val api = createClient(engine)
+
+        val backup = api.triggerServerBackup().getOrThrow()
+        assertTrue(backup.ok)
+        assertEquals(5, backup.retained)
+        assertEquals(1, backup.prunedCount)
+
+        val exported = api.exportWorkspaceSnapshot().getOrThrow()
+        assertEquals(sampleSnapshot, exported)
+
+        val imported = api.importWorkspaceSnapshot(sampleSnapshot).getOrThrow()
+        assertTrue(imported.ok)
+        assertEquals(sampleSnapshot, capturedImportBody)
+        assertEquals(4, imported.importedCounts["tasks"])
+        assertEquals(99L, imported.serverHeadSeq)
+
+        val reset = api.resetSpendLedger().getOrThrow()
+        assertTrue(sawResetConfirm)
+        assertTrue(reset.ok)
+        assertEquals(18, reset.clearedTransactions)
+
         api.close()
     }
 
@@ -566,6 +640,10 @@ class SpendApiClientTest {
         assertFailsWith<SyncAuthException> {
             noTokenClient.fetchInbox()
         }
+        assertTrue(noTokenClient.triggerServerBackup().exceptionOrNull() is SyncAuthException)
+        assertTrue(noTokenClient.exportWorkspaceSnapshot().exceptionOrNull() is SyncAuthException)
+        assertTrue(noTokenClient.importWorkspaceSnapshot("{}").exceptionOrNull() is SyncAuthException)
+        assertTrue(noTokenClient.resetSpendLedger().exceptionOrNull() is SyncAuthException)
         noTokenClient.close()
 
         val unauthorizedClient = createClient(engine, token = "bad-token")

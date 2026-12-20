@@ -30,8 +30,12 @@ data class TaskEntity(
     @ColumnInfo(name = "estimated_sec") val estimatedSec: Int? = null,
     @ColumnInfo(name = "initial_due_local_date") val initialDueLocalDate: String? = null,
     @ColumnInfo(name = "due_local_date") val dueLocalDate: String? = null,
+    @ColumnInfo(name = "due_time_local") val dueTimeLocal: String? = null,
     @ColumnInfo(name = "reschedule_count") val rescheduleCount: Int = 0,
     @ColumnInfo(name = "reminder_at_utc") val reminderAtUtc: Long? = null,
+    @ColumnInfo(name = "reminder_preset") val reminderPreset: String = "off",
+    @ColumnInfo(name = "reminder_custom_value") val reminderCustomValue: Int? = null,
+    @ColumnInfo(name = "reminder_custom_unit") val reminderCustomUnit: String? = null,
     @ColumnInfo(name = "notes") val notes: String? = null,
     @ColumnInfo(name = "subtasks_json") val subtasksJson: String? = null,
     @ColumnInfo(name = "tags_json") val tagsJson: String? = null,
@@ -57,8 +61,12 @@ data class TaskEntity(
                 estimatedSec == other.estimatedSec &&
                 initialDueLocalDate == other.initialDueLocalDate &&
                 dueLocalDate == other.dueLocalDate &&
+                dueTimeLocal == other.dueTimeLocal &&
                 rescheduleCount == other.rescheduleCount &&
                 reminderAtUtc == other.reminderAtUtc &&
+                reminderPreset == other.reminderPreset &&
+                reminderCustomValue == other.reminderCustomValue &&
+                reminderCustomUnit == other.reminderCustomUnit &&
                 notes == other.notes &&
                 subtasksJson == other.subtasksJson &&
                 tagsJson == other.tagsJson &&
@@ -392,4 +400,26 @@ data class RawNotificationOutboxEntity(
     val lastError: String? = null,
     @ColumnInfo(name = "created_at_utc")
     val createdAtUtc: Long,
+)
+
+/**
+ * Pinned synced user settings table (PK = "default"): NEVER evicted locally.
+ */
+@Entity(tableName = "user_settings")
+data class UserSettingsEntity(
+    @PrimaryKey
+    @ColumnInfo(name = "id")
+    val id: String = "default",
+    @ColumnInfo(name = "profile_json") val profileJson: String = "{}",
+    @ColumnInfo(name = "preferences_json") val preferencesJson: String = "{}",
+    @ColumnInfo(name = "spend_settings_json") val spendSettingsJson: String = "{}",
+    @ColumnInfo(name = "app_settings_json") val appSettingsJson: String = "{}",
+    @ColumnInfo(name = "base_tags_json") val baseTagsJson: String = "[]",
+    @ColumnInfo(name = "custom_tags_json") val customTagsJson: String = "[]",
+    @ColumnInfo(name = "avatar_data_uri") val avatarDataUri: String? = null,
+    @ColumnInfo(name = "version") val version: Int = 1,
+    @ColumnInfo(name = "server_seq") val serverSeq: Long = 0L,
+    @ColumnInfo(name = "updated_at_utc") val updatedAtUtc: Long = 0L,
+    @ColumnInfo(name = "deleted_at_utc") val deletedAtUtc: Long? = null,
+    @ColumnInfo(name = "sync_state") val syncState: String = "pending",
 )

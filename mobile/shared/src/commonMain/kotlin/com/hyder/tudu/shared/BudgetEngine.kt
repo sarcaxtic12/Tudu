@@ -3,10 +3,69 @@ package com.hyder.tudu.shared
 import kotlin.math.abs
 
 /**
- * Pure integer-cent CAD budget rollover & spend stats engine.
+ * Pure integer-cent budget rollover & spend stats engine.
  * Exact parity with SPEC.md §4.1, §4.4 and server/src/domain/budgetEngine.ts.
  * Zero floating-point arithmetic is permitted for currency values.
  */
+enum class OverspendHandling(val wireValue: String, val label: String) {
+    DEDUCT_NEXT_DAY("deduct_next_day", "Deduct next day"),
+    RESET_AT_CUTOFF("reset_at_cutoff", "Reset at cutoff"),
+    ;
+
+    companion object {
+        fun fromWire(raw: String?): OverspendHandling =
+            entries.firstOrNull { it.wireValue.equals(raw?.trim(), ignoreCase = true) }
+                ?: DEDUCT_NEXT_DAY
+    }
+}
+
+enum class CurrencyCode(val code: String, val symbol: String, val label: String) {
+    CAD("CAD", "$", "CAD ($)"),
+    USD("USD", "$", "USD ($)"),
+    EUR("EUR", "€", "EUR (€)"),
+    GBP("GBP", "£", "GBP (£)"),
+    ;
+
+    companion object {
+        fun fromWire(raw: String?): CurrencyCode =
+            entries.firstOrNull { it.code.equals(raw?.trim(), ignoreCase = true) } ?: CAD
+    }
+}
+
+/**
+ * Pure integer minor-unit currency formatter (zero floating-point arithmetic).
+ */
+object MoneyFormatter {
+    fun format(
+        minor: Long,
+        currency: CurrencyCode = CurrencyCode.CAD,
+        includeCode: Boolean = false,
+        showPlusSign: Boolean = false,
+        useThousandsGrouping: Boolean = true,
+    ): String {
+        val sign = when {
+            minor < 0L -> "-"
+            showPlusSign && minor > 0L -> "+"
+            else -> ""
+        }
+        val absMinor = abs(minor)
+        val majorRaw = (absMinor / 100L).toString()
+        val major = if (useThousandsGrouping && majorRaw.length > 3) {
+            buildString(majorRaw.length + majorRaw.length / 3) {
+                for (i in majorRaw.indices) {
+                    if (i > 0 && (majorRaw.length - i) % 3 == 0) append(',')
+                    append(majorRaw[i])
+                }
+            }
+        } else {
+            majorRaw
+        }
+        val cents = (absMinor % 100L).toString().padStart(2, '0')
+        val suffix = if (includeCode) " ${currency.code}" else ""
+        return "$sign${currency.symbol}$major.$cents$suffix"
+    }
+}
+
 data class BudgetCategorySplitInput(
     val categoryId: String,
     val amountMinor: Long,
@@ -15,7 +74,7 @@ data class BudgetCategorySplitInput(
 data class BudgetTransactionInput(
     val id: String,
     val logicalDate: String, // YYYY-MM-DD
-    val homeAmountMinor: Long, // positive integer CAD cents
+    val homeAmountMinor: Long, // positive integer minor units
     val entryType: String = "PURCHASE", // PURCHASE | REFUND_CREDIT | ...
     val isExcludedLarge: Boolean = false,
     val status: String = "APPROVED",
@@ -31,6 +90,9 @@ data class MonthlyBudgetConfig(
     val activeDaysMask: Int = Temporal.ACTIVE_DAYS_MON_FRI,
     val budgetLocked: Boolean = false,
     val largePurchaseThresholdMinor: Long = 15_000L,
+    val rolloverEnabled: Boolean = true,
+    val rolloverCeilingMinor: Long? = null,
+    val overspendHandling: OverspendHandling = OverspendHandling.DEDUCT_NEXT_DAY,
 )
 
 data class DailyBudgetRow(
@@ -109,6 +171,7 @@ data class SpendStatsResult(
     val categoryBreakdown: List<CategoryBreakdownItem>,
     val topMerchants: List<MerchantLeaderboardItem>,
     val sixMonthComparison: List<SixMonthColumnItem>,
+    val virtualRoundUpMinor: Long = 0L,
 )
 
 data class TodaySafeToSpend(
@@ -131,6 +194,15 @@ object BudgetEngine {
     )
 
     /**
+     * Virtual spare-change round-up to the nearest whole currency unit in exact integer minor units:
+     * `(100L - (abs(a) % 100L)) % 100L` per transaction (exact parity with server `budgetEngine.ts`).
+     */
+    fun computeVirtualRoundUpMinor(amountsMinor: List<Long>): Long =
+        amountsMinor.sumOf { amount ->
+            (100L - (abs(amount) % 100L)) % 100L
+        }
+
+    /**
      * Auto-flags transactions >= thresholdMinor OR > 40% of monthly budget.
      */
     fun shouldAutoExcludeLargePurchase(
@@ -147,8 +219,10 @@ object BudgetEngine {
     /**
      * Exact integer-cent daily budget rollover for a single month:
      * - Remainder cents distributed +1 cent to earliest active days so sum(baseAllowance) == currentAssignedMinor.
-     * - Unspent daily allowance rolls forward to next active day.
-     * - Daily overspend deducts directly from next active day.
+     * - Unspent daily allowance rolls forward to next active day (respecting [MonthlyBudgetConfig.rolloverEnabled]
+     *   and optional [MonthlyBudgetConfig.rolloverCeilingMinor]).
+     * - Daily overspend either deducts from next active day ([OverspendHandling.DEDUCT_NEXT_DAY])
+     *   or resets to 0 at logical cutoff ([OverspendHandling.RESET_AT_CUTOFF]).
      * - Off-day spend deducts from overall monthly pool without distorting active-day base allocation.
      * - Excluded large purchases & REFUND_CREDITs stay outside operating daily burn.
      */
@@ -192,6 +266,7 @@ object BudgetEngine {
         var totalOffDaySpendMinor = 0L
         var totalExcludedSpendMinor = 0L
         var cumulativeIdealMinor = 0L
+        val ceilingMinor = config.rolloverCeilingMinor?.coerceAtLeast(0L)
 
         for (date in dates) {
             val active = Temporal.isDayActive(date, mask)
@@ -205,7 +280,25 @@ object BudgetEngine {
                 cumulativeIdealMinor += baseAllowance
 
                 val effectiveAllowance = baseAllowance + runningRolloverMinor
-                runningRolloverMinor = effectiveAllowance - daySpend
+                val rawEndOfDay = effectiveAllowance - daySpend
+                runningRolloverMinor = when {
+                    rawEndOfDay > 0L -> {
+                        if (!config.rolloverEnabled) {
+                            0L
+                        } else if (ceilingMinor != null) {
+                            minOf(rawEndOfDay, ceilingMinor)
+                        } else {
+                            rawEndOfDay
+                        }
+                    }
+                    rawEndOfDay < 0L -> {
+                        when (config.overspendHandling) {
+                            OverspendHandling.DEDUCT_NEXT_DAY -> rawEndOfDay
+                            OverspendHandling.RESET_AT_CUTOFF -> 0L
+                        }
+                    }
+                    else -> 0L
+                }
                 totalOperatingSpendMinor += daySpend
 
                 daily.add(
@@ -304,7 +397,7 @@ object BudgetEngine {
         val safeToSpend = if (rollover.budgetLocked && rollover.isOverrun) {
             0L
         } else if (row.isActiveDay) {
-            row.endOfDayRolloverMinor
+            row.effectiveAllowanceMinor - row.operatingSpendMinor
         } else {
             0L
         }
@@ -331,6 +424,7 @@ object BudgetEngine {
 
         val catTotals = HashMap<String, Pair<Long, Int>>()
         val merchTotals = HashMap<String, Pair<Long, Int>>()
+        val roundUpAmounts = ArrayList<Long>()
         var totalForBreakdown = 0L
 
         for (tx in monthTransactions) {
@@ -340,6 +434,7 @@ object BudgetEngine {
 
             val amt = tx.homeAmountMinor
             totalForBreakdown += amt
+            roundUpAmounts.add(amt)
 
             if (tx.splits.isNotEmpty()) {
                 for (split in tx.splits) {
@@ -433,6 +528,7 @@ object BudgetEngine {
             categoryBreakdown = categoryBreakdown,
             topMerchants = topMerchants,
             sixMonthComparison = sixMonthComparison,
+            virtualRoundUpMinor = computeVirtualRoundUpMinor(roundUpAmounts),
         )
     }
 }

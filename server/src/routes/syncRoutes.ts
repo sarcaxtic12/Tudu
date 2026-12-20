@@ -1,6 +1,7 @@
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
 import { addDays, computeLogicalDate } from '../domain/temporal.js';
+import { MAX_AVATAR_DATA_URI_LENGTH, PayloadValidationError } from '../storage/spendRepo.js';
 import { SyncCursorExpiredError, type SyncMutation, type SyncRepo } from '../storage/syncRepo.js';
 
 const syncMutationSchema = z.object({
@@ -12,6 +13,7 @@ const syncMutationSchema = z.object({
     'envelope',
     'budget_allocation',
     'transaction',
+    'user_settings',
   ]),
   entity_id: z.string().min(1),
   op: z.enum(['upsert', 'delete']),
@@ -24,6 +26,21 @@ const pushBodySchema = z.object({
   client_id: z.string().min(1).default('default-client'),
   floor_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   mutations: z.array(syncMutationSchema).max(500),
+});
+
+const workspaceImportSchema = z.object({
+  schema_version: z.number().int().min(1).max(2),
+  exported_at_utc: z.string().optional(),
+  tasks: z.array(z.record(z.string(), z.unknown())).default([]),
+  focus_segments: z.array(z.record(z.string(), z.unknown())).default([]),
+  focus_pauses: z.array(z.record(z.string(), z.unknown())).default([]),
+  envelopes: z.array(z.record(z.string(), z.unknown())).default([]),
+  budget_allocations: z.array(z.record(z.string(), z.unknown())).default([]),
+  transactions: z.array(z.record(z.string(), z.unknown())).default([]),
+  transaction_splits: z.array(z.record(z.string(), z.unknown())).default([]),
+  user_merchant_rules: z.array(z.record(z.string(), z.unknown())).default([]),
+  monthly_metric_rollups: z.array(z.record(z.string(), z.unknown())).default([]),
+  user_settings: z.record(z.string(), z.unknown()).nullable().optional(),
 });
 
 export function createSyncRouter(syncRepo: SyncRepo, retentionDays: number, cutoffHour: number): Router {
@@ -41,6 +58,24 @@ export function createSyncRouter(syncRepo: SyncRepo, retentionDays: number, cuto
       return;
     }
 
+    for (const m of parsed.data.mutations) {
+      if (m.entity_type === 'user_settings' && m.op === 'upsert') {
+        const avatar = m.payload.avatar_data_uri;
+        if (avatar !== undefined && avatar !== null) {
+          if (typeof avatar !== 'string') {
+            res.status(400).json({ error: 'avatar_data_uri must be a string or null' });
+            return;
+          }
+          if (avatar.length > MAX_AVATAR_DATA_URI_LENGTH) {
+            res.status(400).json({
+              error: `avatar_data_uri exceeds maximum length of ${MAX_AVATAR_DATA_URI_LENGTH} characters`,
+            });
+            return;
+          }
+        }
+      }
+    }
+
     const mutations: SyncMutation[] = parsed.data.mutations.map((m) => ({
       mutation_id: m.mutation_id,
       entity_type: m.entity_type,
@@ -51,12 +86,20 @@ export function createSyncRouter(syncRepo: SyncRepo, retentionDays: number, cuto
       payload: m.payload,
     }));
 
-    const out = syncRepo.pushMutations(
-      parsed.data.client_id,
-      mutations,
-      parsed.data.floor_date ?? defaultFloorDate(),
-    );
-    res.status(200).json(out);
+    try {
+      const out = syncRepo.pushMutations(
+        parsed.data.client_id,
+        mutations,
+        parsed.data.floor_date ?? defaultFloorDate(),
+      );
+      res.status(200).json(out);
+    } catch (err) {
+      if (err instanceof PayloadValidationError) {
+        res.status(400).json({ error: err.message });
+        return;
+      }
+      throw err;
+    }
   });
 
   router.get('/v1/sync/pull', (req: Request, res: Response) => {
@@ -138,6 +181,44 @@ export function createSyncRouter(syncRepo: SyncRepo, retentionDays: number, cuto
 
     const page = syncRepo.getArchivePage({ domain, cursorDate, cursorId, limit });
     res.status(200).json(page);
+  });
+
+  router.get('/v1/workspace/export', (_req: Request, res: Response) => {
+    const snapshot = syncRepo.exportWorkspaceSnapshot();
+    res.status(200).json(snapshot);
+  });
+
+  router.post('/v1/workspace/import', (req: Request, res: Response) => {
+    const parsed = workspaceImportSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid workspace import payload', details: parsed.error.flatten() });
+      return;
+    }
+
+    const settings = parsed.data.user_settings;
+    if (settings && settings.avatar_data_uri !== undefined && settings.avatar_data_uri !== null) {
+      if (typeof settings.avatar_data_uri !== 'string') {
+        res.status(400).json({ error: 'avatar_data_uri must be a string or null' });
+        return;
+      }
+      if (settings.avatar_data_uri.length > MAX_AVATAR_DATA_URI_LENGTH) {
+        res.status(400).json({
+          error: `avatar_data_uri exceeds maximum length of ${MAX_AVATAR_DATA_URI_LENGTH} characters`,
+        });
+        return;
+      }
+    }
+
+    try {
+      const result = syncRepo.importWorkspaceSnapshot(parsed.data);
+      res.status(200).json(result);
+    } catch (err) {
+      if (err instanceof PayloadValidationError) {
+        res.status(400).json({ error: err.message });
+        return;
+      }
+      throw err;
+    }
   });
 
   return router;

@@ -343,9 +343,8 @@ private enum class TaskStatusFilterOption(
 }
 
 private fun taskPriorityLabel(priority: TaskPriority): String = when (priority) {
-    TaskPriority.LOW -> "Low"
-    TaskPriority.NORMAL -> "Normal"
-    TaskPriority.MEDIUM -> "Medium"
+    TaskPriority.NONE -> "None"
+    TaskPriority.MEDIUM -> "Med"
     TaskPriority.HIGH -> "High"
 }
 

@@ -8,6 +8,7 @@ import {
 } from '../domain/budgetEngine.js';
 import {
   categorizeMerchant,
+  type CategorizationResult,
   type GeminiCategorizerClient,
 } from '../domain/categorizer.js';
 import { reconcileCibcCsv } from '../domain/csvReconciler.js';
@@ -99,6 +100,10 @@ const cibcCsvSchema = z.object({
   tz_iana: z.string().min(1).default('America/Toronto'),
 });
 
+const spendResetSchema = z.object({
+  confirm: z.literal(true),
+});
+
 interface TxMetadata {
   source?: 'CIBC' | 'WALLET';
   raw_merchant?: string | null;
@@ -155,6 +160,34 @@ export function createSpendRouter(params: {
   const router = Router();
   const { database, spendRepo, syncRepo, cutoffHour, largePurchaseThresholdMinor, geminiClient } =
     params;
+
+  const autoReleaseStaleHolds = (referenceNowUtc: number, holdAutoReleaseHours: number): number => {
+    const cutoffUtc = referenceNowUtc - holdAutoReleaseHours * 3_600_000;
+    const staleHolds = spendRepo.listStalePendingHolds(cutoffUtc);
+    for (const hold of staleHolds) {
+      const seq = syncRepo.recordChangeAndEvent({
+        entityType: 'transaction',
+        entityId: hold.id,
+        op: 'upsert',
+        version: hold.version + 1,
+        logicalDate: hold.logical_date,
+        occurredAtUtc: referenceNowUtc,
+        payload: {
+          ...hold,
+          status: 'PREAUTH_RELEASE',
+          version: hold.version + 1,
+        },
+        eventType: 'transaction.hold_auto_released',
+      });
+      database.db
+        .prepare(
+          "UPDATE transactions SET status = 'PREAUTH_RELEASE', version = version + 1, server_seq = ? WHERE id = ?",
+        )
+        .run(seq, hold.id);
+      spendRepo.resolveOpenPairsForTransaction(hold.id, 'DISMISSED', referenceNowUtc);
+    }
+    return staleHolds.length;
+  };
 
   const handleIngest = async (req: Request, res: Response): Promise<void> => {
     const parsedBody = ingestNotificationSchema.safeParse(req.body);
@@ -217,20 +250,38 @@ export function createSpendRouter(params: {
       return;
     }
 
+    const spendSettings = spendRepo.getSpendSettings();
+    const effectiveDecision =
+      !spendSettings.auto_detect_card_holds && filtered.decision === 'PROVISIONAL_HOLD'
+        ? 'PURCHASE'
+        : filtered.decision;
+
     const norm = normalizeCanadianMerchant(filtered.rawMerchant ?? '');
-    const categorization = await categorizeMerchant(
-      {
-        normalizedMerchant: norm.normalized,
-        posPrefixHint: norm.posPrefixHint,
-        amountMinor: filtered.amountMinor,
-        instrumentId: filtered.cardLast4,
-        nowUtc: postedAtUtc,
-      },
-      spendRepo,
-      geminiClient,
-    );
+    const categorization: CategorizationResult = spendSettings.auto_tag_by_merchant
+      ? await categorizeMerchant(
+          {
+            normalizedMerchant: norm.normalized,
+            posPrefixHint: norm.posPrefixHint,
+            amountMinor: filtered.amountMinor,
+            instrumentId: filtered.cardLast4,
+            nowUtc: postedAtUtc,
+          },
+          spendRepo,
+          geminiClient,
+        )
+      : {
+          tier: 'FALLBACK',
+          canonicalMerchantName: norm.normalized || filtered.rawMerchant || 'Unknown Merchant',
+          coreCategory: 'UNCATEGORIZED',
+          subcategory: null,
+          confidence: 0,
+          isAmbiguous: true,
+          wroteToCache: false,
+        };
 
     const result = database.withImmediateTransaction(() => {
+      autoReleaseStaleHolds(postedAtUtc, spendSettings.hold_auto_release_hours);
+
       // Look for dedup candidates within [-120h, +3m]
       const windowTxs = spendRepo.listTransactionsInWindow(
         postedAtUtc - 120 * 3_600_000,
@@ -239,7 +290,13 @@ export function createSpendRouter(params: {
 
       const candidates: DedupCandidate[] = [];
       for (const tx of windowTxs) {
-        if (tx.status === 'MERGED_SECONDARY' || tx.status === 'DISMISSED') continue;
+        if (
+          tx.status === 'MERGED_SECONDARY' ||
+          tx.status === 'DISMISSED' ||
+          tx.status === 'PREAUTH_RELEASE'
+        ) {
+          continue;
+        }
         const meta = parseTxMetadata(tx.metadata_json);
         if (meta.source !== 'CIBC' && meta.source !== 'WALLET') continue;
         candidates.push({
@@ -266,16 +323,18 @@ export function createSpendRouter(params: {
         occurredAtUtc: postedAtUtc,
         tzIana,
         status:
-          filtered.decision === 'PROVISIONAL_HOLD'
+          effectiveDecision === 'PROVISIONAL_HOLD'
             ? 'PROVISIONAL_HOLD'
-            : filtered.decision === 'TRANSIT_TAP_HOLD'
+            : effectiveDecision === 'TRANSIT_TAP_HOLD'
               ? 'TRANSIT_TAP_HOLD'
               : 'PENDING_INBOX',
         isDebit: filtered.isDebit,
         fxRateToCad: d.fx_rate_to_cad,
       };
 
-      const dedup = evaluateDedup(incomingCandidate, candidates);
+      const dedup = evaluateDedup(incomingCandidate, candidates, {
+        autoDetectCardHolds: spendSettings.auto_detect_card_holds,
+      });
 
       if (dedup.action === 'SAME_SOURCE_DUP' && dedup.matchedCandidateId) {
         spendRepo.linkRawEvent(rawEventId, dedup.matchedCandidateId);
@@ -291,7 +350,7 @@ export function createSpendRouter(params: {
       const monthBudgets = spendRepo.listBudgetAllocations(monthKey);
       const totalMonthBudget = monthBudgets.reduce((acc, b) => acc + b.current_assigned_minor, 0);
       const isExcludedLarge =
-        filtered.decision === 'PURCHASE' &&
+        effectiveDecision === 'PURCHASE' &&
         shouldAutoExcludeLargePurchase(
           filtered.amountMinor ?? 0,
           totalMonthBudget,
@@ -300,15 +359,24 @@ export function createSpendRouter(params: {
           ? 1
           : 0;
 
+      const shouldAutoApprove =
+        spendSettings.require_pending_approval === false &&
+        effectiveDecision === 'PURCHASE' &&
+        dedup.action === 'NEW' &&
+        isExcludedLarge === 0 &&
+        categorization.confidence >= 0.85;
+
       const txId = generateUuidV7(postedAtUtc);
       const initialStatus =
-        filtered.decision === 'PREAUTH_RELEASE'
+        effectiveDecision === 'PREAUTH_RELEASE'
           ? 'PREAUTH_RELEASE'
-          : filtered.decision === 'PROVISIONAL_HOLD'
+          : effectiveDecision === 'PROVISIONAL_HOLD'
             ? 'PROVISIONAL_HOLD'
-            : filtered.decision === 'TRANSIT_TAP_HOLD'
+            : effectiveDecision === 'TRANSIT_TAP_HOLD'
               ? 'TRANSIT_TAP_HOLD'
-              : 'PENDING_INBOX';
+              : shouldAutoApprove
+                ? 'POSTED'
+                : 'PENDING_INBOX';
 
       const metadata: TxMetadata = {
         source: filtered.source,
@@ -456,7 +524,7 @@ export function createSpendRouter(params: {
       }
 
       return {
-        status: 'pending_inbox',
+        status: initialStatus === 'POSTED' ? 'posted' : 'pending_inbox',
         raw_event_id: rawEventId,
         transaction_id: createdTx.id,
         categorization,
@@ -475,9 +543,14 @@ export function createSpendRouter(params: {
   });
 
   router.get('/v1/inbox', (_req: Request, res: Response) => {
-    const items = spendRepo.listPendingInbox();
-    const pairs = spendRepo.listOpenInboxPairs();
-    res.status(200).json({ items, review_pairs: pairs });
+    const out = database.withImmediateTransaction(() => {
+      const spendSettings = spendRepo.getSpendSettings();
+      autoReleaseStaleHolds(Date.now(), spendSettings.hold_auto_release_hours);
+      const items = spendRepo.listPendingInbox();
+      const pairs = spendRepo.listOpenInboxPairs();
+      return { items, review_pairs: pairs };
+    });
+    res.status(200).json(out);
   });
 
   const approveAllHandler = (_req: Request, res: Response): void => {
@@ -1019,10 +1092,12 @@ export function createSpendRouter(params: {
     const includeExcluded =
       req.query.include_excluded === 'true' || req.query.include_excluded === '1';
 
+    const spendSettings = spendRepo.getSpendSettings();
     const monthAllocations = spendRepo.listBudgetAllocations(monthKey);
     const initialAssignedMinor = monthAllocations.reduce((s, b) => s + b.initial_assigned_minor, 0);
     const currentAssignedMinor = monthAllocations.reduce((s, b) => s + b.current_assigned_minor, 0);
-    const activeDaysMask = monthAllocations[0]?.active_days_mask ?? ACTIVE_DAYS_MON_FRI;
+    const activeDaysMask =
+      monthAllocations[0]?.active_days_mask ?? spendSettings.active_days_mask ?? ACTIVE_DAYS_MON_FRI;
 
     const monthTxRecords = spendRepo.listTransactionsByMonth(monthKey);
     const monthSplits = spendRepo.listSplitsByTransactionIds(monthTxRecords.map((t) => t.id));
@@ -1050,6 +1125,9 @@ export function createSpendRouter(params: {
         currentAssignedMinor,
         activeDaysMask,
         largePurchaseThresholdMinor,
+        rolloverEnabled: spendSettings.rollover_enabled,
+        rolloverCeilingMinor: spendSettings.rollover_ceiling_minor,
+        overspendHandling: spendSettings.overspend_handling,
       },
       monthTransactions: monthTxs,
       sixMonthBudgets,
@@ -1062,6 +1140,56 @@ export function createSpendRouter(params: {
 
   router.get('/v1/stats', handleStats);
   router.get('/v1/spend/stats', handleStats);
+
+  router.post('/v1/spend/reset', (req: Request, res: Response) => {
+    const parsed = spendResetSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({
+        error: 'Spend reset requires explicit confirmation: { confirm: true }',
+        details: parsed.error.flatten(),
+      });
+      return;
+    }
+
+    const result = database.withImmediateTransaction(() => {
+      const activeTxs = spendRepo.listActiveTransactions();
+      const nowUtc = Date.now();
+
+      for (const tx of activeTxs) {
+        const seq = syncRepo.recordChangeAndEvent({
+          entityType: 'transaction',
+          entityId: tx.id,
+          op: 'delete',
+          version: tx.version + 1,
+          logicalDate: tx.logical_date,
+          occurredAtUtc: nowUtc,
+          payload: {
+            ...tx,
+            deleted_at_utc: nowUtc,
+            version: tx.version + 1,
+          },
+          eventType: 'transaction.spend_reset',
+        });
+        database.db
+          .prepare(
+            'UPDATE transactions SET deleted_at_utc = ?, version = version + 1, server_seq = ? WHERE id = ?',
+          )
+          .run(nowUtc, seq, tx.id);
+      }
+
+      database.db
+        .prepare("UPDATE inbox_pairs SET status = 'DISMISSED', resolved_at_utc = ? WHERE status = 'REVIEW'")
+        .run(nowUtc);
+      database.db.prepare('DELETE FROM balance_checkpoints').run();
+
+      return {
+        ok: true as const,
+        cleared_transactions: activeTxs.length,
+      };
+    });
+
+    res.status(200).json(result);
+  });
 
   return router;
 }

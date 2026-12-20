@@ -15,6 +15,7 @@ import com.hyder.tudu.app.TuduAppDependencies
 import com.hyder.tudu.data.FocusRepository
 import com.hyder.tudu.data.SpendRepository
 import com.hyder.tudu.data.TaskRepository
+import com.hyder.tudu.data.UserSettingsRepository
 import com.hyder.tudu.data.local.AndroidDatabaseFactory
 import com.hyder.tudu.data.local.RoomSyncLocalStore
 import com.hyder.tudu.data.local.TuduDatabase
@@ -85,10 +86,18 @@ class TuduApplication : Application() {
             clockUtcMs = { System.currentTimeMillis() },
         )
 
+        val userSettingsRepository = UserSettingsRepository(
+            db = database,
+            localStore = localStore,
+            preferencesStore = preferencesStore,
+            syncTrigger = syncTrigger,
+        )
+
         appDependencies = TuduAppDependencies(
             taskRepository = taskRepository,
             focusRepository = focusRepository,
             spendRepository = spendRepository,
+            userSettingsRepository = userSettingsRepository,
             liveTimerBridge = liveTimerBridge,
             reminderBridge = reminderBridge,
             tokenStore = tokenStore,

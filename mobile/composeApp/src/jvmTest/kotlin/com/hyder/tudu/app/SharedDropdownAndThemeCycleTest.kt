@@ -103,7 +103,7 @@ class SharedDropdownAndThemeCycleTest {
             assertEquals(ComposerMode.ADVANCED, afterReset.composerMode)
 
             // Clearing back to BASIC and resetting also preserves BASIC
-            controller.setSharedPriority(TaskPriority.LOW)
+            controller.setSharedPriority(TaskPriority.NONE)
             controller.setSharedSpendCategory("Dining & Coffee")
             controller.setComposerMode(ComposerMode.BASIC)
             controller.resetComposerSelections()

@@ -194,7 +194,7 @@ fun TaskComposerCard(
                 onSelect = { chosen ->
                     onSelectPriority(chosen)
                     onDraftChange { current ->
-                        val resolved = chosen ?: TaskPriority.NORMAL
+                        val resolved = chosen ?: TaskPriority.NONE
                         val suggestedReminder = if (resolved == TaskPriority.HIGH && current.reminderAtUtc == null) {
                             nowUtcProvider() + 60 * 60_000L
                         } else {
@@ -303,10 +303,13 @@ fun TaskComposerCard(
                             onDraftChange { cur ->
                                 val nextRule = when (freq) {
                                     RecurrenceFrequency.DAILY -> RecurrenceRule(RecurrenceFrequency.DAILY)
+                                    RecurrenceFrequency.WEEKDAYS -> RecurrenceRule(RecurrenceFrequency.WEEKDAYS)
                                     RecurrenceFrequency.WEEKLY -> RecurrenceRule(
                                         RecurrenceFrequency.WEEKLY,
                                         cur.recurrence?.daysOfWeek.orEmpty(),
                                     )
+                                    RecurrenceFrequency.MONTHLY -> RecurrenceRule(RecurrenceFrequency.MONTHLY)
+                                    RecurrenceFrequency.YEARLY -> RecurrenceRule(RecurrenceFrequency.YEARLY)
                                     RecurrenceFrequency.NONE, null -> null
                                 }
                                 cur.copy(recurrence = nextRule)

@@ -1,10 +1,12 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
 import { generateUuidV7, isValidUuid } from '../src/domain/uuidv7.js';
-import { TuduDatabase } from '../src/storage/db.js';
+import { MIGRATION_V1_SQL, TuduDatabase } from '../src/storage/db.js';
 import { SpendRepo } from '../src/storage/spendRepo.js';
+import { TasksRepo } from '../src/storage/tasksRepo.js';
 
 const tempDirs: string[] = [];
 
@@ -111,6 +113,82 @@ describe('SQLite WAL storage & durability', () => {
       if (i > 0) {
         expect(id > (ids[i - 1] ?? '')).toBe(true);
       }
+    }
+  });
+
+  it('upgrades a v1 database to v2 cleanly, normalizing priority 4 -> 3 and creating user_settings', () => {
+    const dir = makeTempDir();
+    const dbPath = path.join(dir, 'v1-upgrade.db');
+    const legacyTaskId = generateUuidV7();
+
+    // Seed a strict v1 database without v2 columns or user_settings table
+    const rawV1 = new DatabaseSync(dbPath, { open: true, enableForeignKeyConstraints: true });
+    try {
+      rawV1.exec(MIGRATION_V1_SQL);
+      rawV1
+        .prepare('INSERT INTO schema_migrations (version, applied_at_utc) VALUES (?, ?)')
+        .run(1, Date.now());
+      rawV1
+        .prepare("INSERT INTO sync_meta (key, value) VALUES ('min_available_seq', '0')")
+        .run();
+      rawV1
+        .prepare(
+          `INSERT INTO tasks (
+            id, title, priority, status, created_at_utc, created_tz_iana, created_logical_date
+          ) VALUES (?, ?, ?, 'open', ?, 'America/Toronto', '2026-12-01')`,
+        )
+        .run(legacyTaskId, 'Legacy low-priority task', 4, Date.parse('2026-12-01T12:00:00Z'));
+    } finally {
+      rawV1.close();
+    }
+
+    // Open with TuduDatabase -> must run MIGRATION_V2_SQL cleanly
+    const upgraded = new TuduDatabase(dbPath);
+    try {
+      const versions = upgraded
+        .getAll('SELECT version FROM schema_migrations ORDER BY version ASC')
+        .map((r) => Number(r.version));
+      expect(versions).toEqual([1, 2]);
+
+      const tasksRepo = new TasksRepo(upgraded);
+      const task = tasksRepo.getById(legacyTaskId);
+      expect(task).not.toBeNull();
+      expect(task?.priority).toBe(3);
+      expect(task?.due_time_local).toBeNull();
+      expect(task?.reminder_preset).toBe('off');
+      expect(task?.reminder_custom_value).toBeNull();
+      expect(task?.reminder_custom_unit).toBeNull();
+
+      // Verify user_settings table exists and works
+      const spendRepo = new SpendRepo(upgraded);
+      expect(spendRepo.getUserSettings('default')).toBeNull();
+      const saved = spendRepo.upsertUserSettings(
+        { updated_at_utc: '2026-12-20T10:00:00.000Z' },
+        1,
+      );
+      expect(saved.id).toBe('default');
+      expect(JSON.parse(saved.base_tags_json)).toEqual([
+        'Assignment',
+        'Exam',
+        'Final',
+        'Study',
+        'Work',
+        'Prayer',
+      ]);
+    } finally {
+      upgraded.close();
+    }
+
+    // Re-opening an already-v2 database must be idempotent
+    const reopened = new TuduDatabase(dbPath);
+    try {
+      const versions = reopened
+        .getAll('SELECT version FROM schema_migrations ORDER BY version ASC')
+        .map((r) => Number(r.version));
+      expect(versions).toEqual([1, 2]);
+      expect(new SpendRepo(reopened).getUserSettings('default')?.id).toBe('default');
+    } finally {
+      reopened.close();
     }
   });
 });

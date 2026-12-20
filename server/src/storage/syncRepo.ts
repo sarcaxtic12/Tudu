@@ -1,7 +1,12 @@
 import { generateUuidV7 } from '../domain/uuidv7.js';
 import { asNullableString, asNumber, asString, type SqlRow, type TuduDatabase } from './db.js';
 import type { FocusRepo, UpsertFocusPauseInput, UpsertFocusSegmentInput } from './focusRepo.js';
-import type { SpendRepo } from './spendRepo.js';
+import {
+  PayloadValidationError,
+  type SpendRepo,
+  type TransactionSplitRecord,
+  type UserSettingsRecord,
+} from './spendRepo.js';
 import type { TasksRepo, UpsertTaskInput } from './tasksRepo.js';
 
 export type SyncEntityType =
@@ -10,7 +15,8 @@ export type SyncEntityType =
   | 'focus_pause'
   | 'envelope'
   | 'budget_allocation'
-  | 'transaction';
+  | 'transaction'
+  | 'user_settings';
 
 export type SyncOp = 'upsert' | 'delete';
 
@@ -61,7 +67,65 @@ export class SyncCursorExpiredError extends Error {
   }
 }
 
-const PINNED_ENTITY_TYPES = new Set<string>(['envelope', 'budget_allocation']);
+const PINNED_ENTITY_TYPES = new Set<string>(['envelope', 'budget_allocation', 'user_settings']);
+
+export interface WorkspaceImportInput {
+  readonly schema_version: number;
+  readonly exported_at_utc?: string | undefined;
+  readonly tasks: readonly Record<string, unknown>[];
+  readonly focus_segments: readonly Record<string, unknown>[];
+  readonly focus_pauses: readonly Record<string, unknown>[];
+  readonly envelopes: readonly Record<string, unknown>[];
+  readonly budget_allocations: readonly Record<string, unknown>[];
+  readonly transactions: readonly Record<string, unknown>[];
+  readonly transaction_splits: readonly Record<string, unknown>[];
+  readonly user_merchant_rules: readonly Record<string, unknown>[];
+  readonly monthly_metric_rollups: readonly Record<string, unknown>[];
+  readonly user_settings?: Record<string, unknown> | null | undefined;
+}
+
+export interface WorkspaceImportedCounts {
+  readonly tasks: number;
+  readonly focus_segments: number;
+  readonly focus_pauses: number;
+  readonly envelopes: number;
+  readonly budget_allocations: number;
+  readonly transactions: number;
+  readonly transaction_splits: number;
+  readonly user_merchant_rules: number;
+  readonly monthly_metric_rollups: number;
+  readonly user_settings: number;
+}
+
+function asJsonColumnOrUndefined(val: unknown): string | undefined {
+  if (val === undefined) return undefined;
+  if (typeof val === 'string') return val;
+  if (val !== null && typeof val === 'object') return JSON.stringify(val);
+  return undefined;
+}
+
+function normalizeIsoTimestamp(val: unknown, fallbackMs: number): string {
+  if (typeof val === 'string' && val.trim().length > 0) return val;
+  if (typeof val === 'number' && Number.isFinite(val)) return new Date(val).toISOString();
+  return new Date(fallbackMs).toISOString();
+}
+
+function normalizeNullableIsoTimestamp(val: unknown): string | null | undefined {
+  if (val === undefined) return undefined;
+  if (val === null) return null;
+  if (typeof val === 'string') return val;
+  if (typeof val === 'number' && Number.isFinite(val)) return new Date(val).toISOString();
+  return null;
+}
+
+function validateAvatarDataUri(val: unknown): string | null | undefined {
+  if (val === undefined) return undefined;
+  if (val === null) return null;
+  if (typeof val !== 'string') {
+    throw new PayloadValidationError('avatar_data_uri must be a string or null');
+  }
+  return val;
+}
 
 function rowToCheckpoint(row: SqlRow): BalanceCheckpointRecord {
   return {
@@ -251,6 +315,29 @@ export class SyncRepo {
             ...(p as unknown as UpsertTaskInput),
             id: m.entity_id,
             title: String(p.title ?? 'Untitled task'),
+            priority: p.priority !== undefined ? Number(p.priority) : undefined,
+            due_time_local:
+              p.due_time_local !== undefined
+                ? p.due_time_local === null
+                  ? null
+                  : String(p.due_time_local)
+                : undefined,
+            reminder_preset:
+              p.reminder_preset !== undefined && p.reminder_preset !== null
+                ? String(p.reminder_preset)
+                : undefined,
+            reminder_custom_value:
+              p.reminder_custom_value !== undefined
+                ? p.reminder_custom_value === null
+                  ? null
+                  : Math.trunc(Number(p.reminder_custom_value))
+                : undefined,
+            reminder_custom_unit:
+              p.reminder_custom_unit !== undefined
+                ? p.reminder_custom_unit === null
+                  ? null
+                  : String(p.reminder_custom_unit)
+                : undefined,
             created_at_utc: Number(p.created_at_utc ?? nowUtc),
             created_tz_iana: String(p.created_tz_iana ?? 'America/Toronto'),
             created_logical_date: String(p.created_logical_date ?? m.logical_date ?? '1970-01-01'),
@@ -469,6 +556,58 @@ export class SyncRepo {
           .run(seq, saved.id);
         return seq;
       }
+
+      case 'user_settings': {
+        const settingsId = m.entity_id && m.entity_id.trim().length > 0 ? m.entity_id.trim() : 'default';
+        if (m.op === 'delete') {
+          const deletedAtIso = new Date(nowUtc).toISOString();
+          const deleted = this.spendRepo.softDeleteUserSettings(settingsId, deletedAtIso, nextSeqHint);
+          const seq = this.recordChangeAndEvent({
+            entityType: 'user_settings',
+            entityId: settingsId,
+            op: 'delete',
+            version: deleted?.version ?? 1,
+            logicalDate: null,
+            occurredAtUtc: nowUtc,
+            payload: deleted ?? { id: settingsId, deleted_at_utc: deletedAtIso },
+          });
+          if (deleted) {
+            this.database.db
+              .prepare('UPDATE user_settings SET server_seq = ? WHERE id = ?')
+              .run(seq, settingsId);
+          }
+          return seq;
+        }
+
+        const saved = this.spendRepo.upsertUserSettings(
+          {
+            id: settingsId,
+            profile_json: asJsonColumnOrUndefined(p.profile_json),
+            preferences_json: asJsonColumnOrUndefined(p.preferences_json),
+            spend_settings_json: asJsonColumnOrUndefined(p.spend_settings_json),
+            app_settings_json: asJsonColumnOrUndefined(p.app_settings_json),
+            base_tags_json: asJsonColumnOrUndefined(p.base_tags_json),
+            custom_tags_json: asJsonColumnOrUndefined(p.custom_tags_json),
+            avatar_data_uri: validateAvatarDataUri(p.avatar_data_uri),
+            updated_at_utc: normalizeIsoTimestamp(p.updated_at_utc, nowUtc),
+            deleted_at_utc: normalizeNullableIsoTimestamp(p.deleted_at_utc),
+          },
+          nextSeqHint,
+        );
+        const seq = this.recordChangeAndEvent({
+          entityType: 'user_settings',
+          entityId: saved.id,
+          op: 'upsert',
+          version: saved.version,
+          logicalDate: null,
+          occurredAtUtc: nowUtc,
+          payload: saved,
+        });
+        this.database.db
+          .prepare('UPDATE user_settings SET server_seq = ? WHERE id = ?')
+          .run(seq, saved.id);
+        return seq;
+      }
     }
   }
 
@@ -588,7 +727,434 @@ export class SyncRepo {
       user_merchant_rules: this.spendRepo.listUserMerchantRules(),
       monthly_metric_rollups: this.spendRepo.listMonthlyMetricRollups(),
       balance_checkpoints: balanceCheckpoints,
+      user_settings: this.spendRepo.getUserSettings('default'),
     };
+  }
+
+  public exportWorkspaceSnapshot(): {
+    schema_version: 2;
+    exported_at_utc: string;
+    tasks: ReturnType<TasksRepo['listAll']>;
+    focus_segments: ReturnType<FocusRepo['listAllSegments']>;
+    focus_pauses: ReturnType<FocusRepo['listAllPauses']>;
+    envelopes: ReturnType<SpendRepo['listEnvelopes']>;
+    budget_allocations: ReturnType<SpendRepo['listBudgetAllocations']>;
+    transactions: ReturnType<SpendRepo['listAllTransactions']>;
+    transaction_splits: ReturnType<SpendRepo['listAllTransactionSplits']>;
+    user_merchant_rules: ReturnType<SpendRepo['listUserMerchantRules']>;
+    monthly_metric_rollups: ReturnType<SpendRepo['listMonthlyMetricRollups']>;
+    user_settings: UserSettingsRecord | null;
+  } {
+    return {
+      schema_version: 2,
+      exported_at_utc: new Date().toISOString(),
+      tasks: this.tasksRepo.listAll(),
+      focus_segments: this.focusRepo.listAllSegments(),
+      focus_pauses: this.focusRepo.listAllPauses(),
+      envelopes: this.spendRepo.listEnvelopes(),
+      budget_allocations: this.spendRepo.listBudgetAllocations(),
+      transactions: this.spendRepo.listAllTransactions(),
+      transaction_splits: this.spendRepo.listAllTransactionSplits(),
+      user_merchant_rules: this.spendRepo.listUserMerchantRules(),
+      monthly_metric_rollups: this.spendRepo.listMonthlyMetricRollups(),
+      user_settings: this.spendRepo.getUserSettings('default'),
+    };
+  }
+
+  public importWorkspaceSnapshot(snapshot: WorkspaceImportInput): {
+    ok: true;
+    imported_counts: WorkspaceImportedCounts;
+  } {
+    return this.database.withImmediateTransaction(() => {
+      const nowUtc = Date.now();
+
+      let taskCount = 0;
+      for (const raw of snapshot.tasks) {
+        const id = String(raw.id ?? '');
+        if (!id) throw new PayloadValidationError('Task record missing id');
+        const nextSeqHint = this.getHeadSeq() + 1;
+        const saved = this.tasksRepo.upsert(
+          {
+            ...(raw as unknown as UpsertTaskInput),
+            id,
+            title: String(raw.title ?? 'Untitled task'),
+            priority: raw.priority !== undefined ? Number(raw.priority) : undefined,
+            due_time_local:
+              raw.due_time_local !== undefined
+                ? raw.due_time_local === null
+                  ? null
+                  : String(raw.due_time_local)
+                : undefined,
+            reminder_preset:
+              raw.reminder_preset !== undefined && raw.reminder_preset !== null
+                ? String(raw.reminder_preset)
+                : undefined,
+            reminder_custom_value:
+              raw.reminder_custom_value !== undefined
+                ? raw.reminder_custom_value === null
+                  ? null
+                  : Math.trunc(Number(raw.reminder_custom_value))
+                : undefined,
+            reminder_custom_unit:
+              raw.reminder_custom_unit !== undefined
+                ? raw.reminder_custom_unit === null
+                  ? null
+                  : String(raw.reminder_custom_unit)
+                : undefined,
+            created_at_utc: Number(raw.created_at_utc ?? nowUtc),
+            created_tz_iana: String(raw.created_tz_iana ?? 'America/Toronto'),
+            created_logical_date: String(raw.created_logical_date ?? '1970-01-01'),
+          },
+          nextSeqHint,
+        );
+        const seq = this.recordChangeAndEvent({
+          entityType: 'task',
+          entityId: saved.id,
+          op: saved.deleted_at_utc !== null ? 'delete' : 'upsert',
+          version: saved.version,
+          logicalDate: saved.created_logical_date,
+          occurredAtUtc: nowUtc,
+          payload: saved,
+          eventType: 'task.workspace_imported',
+        });
+        this.database.db.prepare('UPDATE tasks SET server_seq = ? WHERE id = ?').run(seq, saved.id);
+        taskCount += 1;
+      }
+
+      let segmentCount = 0;
+      for (const raw of snapshot.focus_segments) {
+        const id = String(raw.id ?? '');
+        if (!id) throw new PayloadValidationError('Focus segment record missing id');
+        const nextSeqHint = this.getHeadSeq() + 1;
+        const saved = this.focusRepo.upsertSegment(
+          {
+            ...(raw as unknown as UpsertFocusSegmentInput),
+            id,
+            segment_kind: String(raw.segment_kind ?? 'work'),
+            planned_sec: Math.trunc(Number(raw.planned_sec ?? 1500)),
+            started_at_utc: Number(raw.started_at_utc ?? nowUtc),
+            tz_iana: String(raw.tz_iana ?? 'America/Toronto'),
+            logical_date: String(raw.logical_date ?? '1970-01-01'),
+          },
+          nextSeqHint,
+        );
+        const seq = this.recordChangeAndEvent({
+          entityType: 'focus_segment',
+          entityId: saved.id,
+          op: saved.deleted_at_utc !== null ? 'delete' : 'upsert',
+          version: saved.version,
+          logicalDate: saved.logical_date,
+          occurredAtUtc: nowUtc,
+          payload: saved,
+          eventType: 'focus_segment.workspace_imported',
+        });
+        this.database.db
+          .prepare('UPDATE focus_segments SET server_seq = ? WHERE id = ?')
+          .run(seq, saved.id);
+        segmentCount += 1;
+      }
+
+      let pauseCount = 0;
+      for (const raw of snapshot.focus_pauses) {
+        const id = String(raw.id ?? '');
+        const segmentId = String(raw.segment_id ?? '');
+        if (!id || !segmentId) throw new PayloadValidationError('Focus pause record missing id or segment_id');
+        const nextSeqHint = this.getHeadSeq() + 1;
+        const saved = this.focusRepo.upsertPause(
+          {
+            ...(raw as unknown as UpsertFocusPauseInput),
+            id,
+            segment_id: segmentId,
+            paused_at_utc: Number(raw.paused_at_utc ?? nowUtc),
+          },
+          nextSeqHint,
+        );
+        const seq = this.recordChangeAndEvent({
+          entityType: 'focus_pause',
+          entityId: saved.id,
+          op: saved.deleted_at_utc !== null ? 'delete' : 'upsert',
+          version: saved.version,
+          logicalDate: null,
+          occurredAtUtc: nowUtc,
+          payload: saved,
+          eventType: 'focus_pause.workspace_imported',
+        });
+        this.database.db
+          .prepare('UPDATE focus_pauses SET server_seq = ? WHERE id = ?')
+          .run(seq, saved.id);
+        pauseCount += 1;
+      }
+
+      let envelopeCount = 0;
+      for (const raw of snapshot.envelopes) {
+        const id = String(raw.id ?? '');
+        if (!id) throw new PayloadValidationError('Envelope record missing id');
+        const nextSeqHint = this.getHeadSeq() + 1;
+        const saved = this.spendRepo.upsertEnvelope(
+          {
+            id,
+            name: String(raw.name ?? 'Operating'),
+            envelope_kind: raw.envelope_kind !== undefined ? String(raw.envelope_kind) : undefined,
+            rollover_policy: raw.rollover_policy !== undefined ? String(raw.rollover_policy) : undefined,
+            default_discretionary:
+              raw.default_discretionary !== undefined ? Number(raw.default_discretionary) : undefined,
+            archived_at_utc:
+              raw.archived_at_utc !== undefined
+                ? raw.archived_at_utc === null
+                  ? null
+                  : Number(raw.archived_at_utc)
+                : undefined,
+            deleted_at_utc:
+              raw.deleted_at_utc !== undefined
+                ? raw.deleted_at_utc === null
+                  ? null
+                  : Number(raw.deleted_at_utc)
+                : undefined,
+          },
+          nextSeqHint,
+        );
+        const seq = this.recordChangeAndEvent({
+          entityType: 'envelope',
+          entityId: saved.id,
+          op: saved.deleted_at_utc !== null ? 'delete' : 'upsert',
+          version: saved.version,
+          logicalDate: null,
+          occurredAtUtc: nowUtc,
+          payload: saved,
+          eventType: 'envelope.workspace_imported',
+        });
+        this.database.db.prepare('UPDATE envelopes SET server_seq = ? WHERE id = ?').run(seq, saved.id);
+        envelopeCount += 1;
+      }
+
+      let allocationCount = 0;
+      for (const raw of snapshot.budget_allocations) {
+        const id = String(raw.id ?? '');
+        const envelopeId = String(raw.envelope_id ?? '');
+        if (!id || !envelopeId) {
+          throw new PayloadValidationError('Budget allocation record missing id or envelope_id');
+        }
+        const nextSeqHint = this.getHeadSeq() + 1;
+        const saved = this.spendRepo.upsertBudgetAllocation(
+          {
+            id,
+            envelope_id: envelopeId,
+            month_key: String(raw.month_key ?? '1970-01'),
+            start_date: String(raw.start_date ?? '1970-01-01'),
+            end_date: String(raw.end_date ?? '1970-01-31'),
+            currency_code: raw.currency_code !== undefined ? String(raw.currency_code) : undefined,
+            initial_assigned_minor: Math.trunc(
+              Number(raw.initial_assigned_minor ?? raw.current_assigned_minor ?? 0),
+            ),
+            current_assigned_minor: Math.trunc(
+              Number(raw.current_assigned_minor ?? raw.initial_assigned_minor ?? 0),
+            ),
+            active_days_mask: raw.active_days_mask !== undefined ? Number(raw.active_days_mask) : undefined,
+            deleted_at_utc:
+              raw.deleted_at_utc !== undefined
+                ? raw.deleted_at_utc === null
+                  ? null
+                  : Number(raw.deleted_at_utc)
+                : undefined,
+          },
+          nextSeqHint,
+        );
+        const seq = this.recordChangeAndEvent({
+          entityType: 'budget_allocation',
+          entityId: saved.id,
+          op: saved.deleted_at_utc !== null ? 'delete' : 'upsert',
+          version: saved.version,
+          logicalDate: saved.start_date,
+          occurredAtUtc: nowUtc,
+          payload: saved,
+          eventType: 'budget_allocation.workspace_imported',
+        });
+        this.database.db
+          .prepare('UPDATE budget_allocations SET server_seq = ? WHERE id = ?')
+          .run(seq, saved.id);
+        allocationCount += 1;
+      }
+
+      let txCount = 0;
+      for (const raw of snapshot.transactions) {
+        const id = String(raw.id ?? '');
+        if (!id) throw new PayloadValidationError('Transaction record missing id');
+        const nextSeqHint = this.getHeadSeq() + 1;
+        const saved = this.spendRepo.upsertTransaction(
+          {
+            id,
+            envelope_id:
+              raw.envelope_id !== undefined
+                ? raw.envelope_id === null
+                  ? null
+                  : String(raw.envelope_id)
+                : undefined,
+            merchant_id:
+              raw.merchant_id !== undefined
+                ? raw.merchant_id === null
+                  ? null
+                  : String(raw.merchant_id)
+                : undefined,
+            entry_type: raw.entry_type !== undefined ? String(raw.entry_type) : undefined,
+            tx_kind: raw.tx_kind !== undefined ? String(raw.tx_kind) : undefined,
+            amount_minor: Math.trunc(Number(raw.amount_minor ?? 0)),
+            currency_code: raw.currency_code !== undefined ? String(raw.currency_code) : undefined,
+            home_amount_minor:
+              raw.home_amount_minor !== undefined ? Math.trunc(Number(raw.home_amount_minor)) : undefined,
+            is_discretionary:
+              raw.is_discretionary !== undefined ? Number(raw.is_discretionary) : undefined,
+            is_excluded_large:
+              raw.is_excluded_large !== undefined ? Number(raw.is_excluded_large) : undefined,
+            status: raw.status !== undefined ? String(raw.status) : undefined,
+            fx_status: raw.fx_status !== undefined ? String(raw.fx_status) : undefined,
+            occurred_at_utc: Number(raw.occurred_at_utc ?? nowUtc),
+            tz_iana: String(raw.tz_iana ?? 'America/Toronto'),
+            logical_date: String(raw.logical_date ?? '1970-01-01'),
+            notes: raw.notes !== undefined ? (raw.notes === null ? null : String(raw.notes)) : undefined,
+            metadata_json:
+              raw.metadata_json !== undefined
+                ? raw.metadata_json === null
+                  ? null
+                  : String(raw.metadata_json)
+                : undefined,
+            deleted_at_utc:
+              raw.deleted_at_utc !== undefined
+                ? raw.deleted_at_utc === null
+                  ? null
+                  : Number(raw.deleted_at_utc)
+                : undefined,
+          },
+          nextSeqHint,
+        );
+        const seq = this.recordChangeAndEvent({
+          entityType: 'transaction',
+          entityId: saved.id,
+          op: saved.deleted_at_utc !== null ? 'delete' : 'upsert',
+          version: saved.version,
+          logicalDate: saved.logical_date,
+          occurredAtUtc: nowUtc,
+          payload: saved,
+          eventType: 'transaction.workspace_imported',
+        });
+        this.database.db
+          .prepare('UPDATE transactions SET server_seq = ? WHERE id = ?')
+          .run(seq, saved.id);
+        txCount += 1;
+      }
+
+      const splitsByTx = new Map<string, TransactionSplitRecord[]>();
+      let splitCount = 0;
+      for (const raw of snapshot.transaction_splits) {
+        const id = String(raw.id ?? '');
+        const txId = String(raw.transaction_id ?? '');
+        const categoryId = String(raw.category_id ?? '');
+        if (!id || !txId || !categoryId) {
+          throw new PayloadValidationError('Transaction split record missing id, transaction_id, or category_id');
+        }
+        const list = splitsByTx.get(txId) ?? [];
+        list.push({
+          id,
+          transaction_id: txId,
+          category_id: categoryId,
+          amount_minor: Math.trunc(Number(raw.amount_minor ?? 0)),
+        });
+        splitsByTx.set(txId, list);
+        splitCount += 1;
+      }
+      for (const [txId, splits] of splitsByTx.entries()) {
+        this.spendRepo.replaceTransactionSplits(txId, splits);
+      }
+
+      let ruleCount = 0;
+      for (const raw of snapshot.user_merchant_rules) {
+        const id = String(raw.id ?? '');
+        const normalizedMerchant = String(raw.normalized_merchant ?? '');
+        const coreCategory = String(raw.core_category ?? '');
+        if (!id || !normalizedMerchant || !coreCategory) {
+          throw new PayloadValidationError('User merchant rule missing required fields');
+        }
+        this.spendRepo.upsertUserMerchantRule({
+          id,
+          normalized_merchant: normalizedMerchant,
+          instrument_id: raw.instrument_id === null || raw.instrument_id === undefined ? null : String(raw.instrument_id),
+          amount_bucket: raw.amount_bucket === null || raw.amount_bucket === undefined ? null : String(raw.amount_bucket),
+          core_category: coreCategory,
+          subcategory: raw.subcategory === null || raw.subcategory === undefined ? null : String(raw.subcategory),
+          updated_at_utc: Number(raw.updated_at_utc ?? nowUtc),
+        });
+        ruleCount += 1;
+      }
+
+      let rollupCount = 0;
+      for (const raw of snapshot.monthly_metric_rollups) {
+        const monthKey = String(raw.month_key ?? '');
+        const metricKey = String(raw.metric_key ?? '');
+        if (!monthKey || !metricKey) {
+          throw new PayloadValidationError('Monthly metric rollup missing month_key or metric_key');
+        }
+        this.spendRepo.upsertMonthlyMetricRollup({
+          month_key: monthKey,
+          metric_key: metricKey,
+          value_minor: Math.trunc(Number(raw.value_minor ?? 0)),
+          value_json: raw.value_json === null || raw.value_json === undefined ? null : String(raw.value_json),
+          updated_at_utc: Number(raw.updated_at_utc ?? nowUtc),
+        });
+        rollupCount += 1;
+      }
+
+      let settingsCount = 0;
+      if (snapshot.user_settings && typeof snapshot.user_settings === 'object') {
+        const raw = snapshot.user_settings;
+        const settingsId =
+          typeof raw.id === 'string' && raw.id.trim().length > 0 ? raw.id.trim() : 'default';
+        const nextSeqHint = this.getHeadSeq() + 1;
+        const saved = this.spendRepo.upsertUserSettings(
+          {
+            id: settingsId,
+            profile_json: asJsonColumnOrUndefined(raw.profile_json),
+            preferences_json: asJsonColumnOrUndefined(raw.preferences_json),
+            spend_settings_json: asJsonColumnOrUndefined(raw.spend_settings_json),
+            app_settings_json: asJsonColumnOrUndefined(raw.app_settings_json),
+            base_tags_json: asJsonColumnOrUndefined(raw.base_tags_json),
+            custom_tags_json: asJsonColumnOrUndefined(raw.custom_tags_json),
+            avatar_data_uri: validateAvatarDataUri(raw.avatar_data_uri),
+            updated_at_utc: normalizeIsoTimestamp(raw.updated_at_utc, nowUtc),
+            deleted_at_utc: normalizeNullableIsoTimestamp(raw.deleted_at_utc),
+          },
+          nextSeqHint,
+        );
+        const seq = this.recordChangeAndEvent({
+          entityType: 'user_settings',
+          entityId: saved.id,
+          op: saved.deleted_at_utc !== null ? 'delete' : 'upsert',
+          version: saved.version,
+          logicalDate: null,
+          occurredAtUtc: nowUtc,
+          payload: saved,
+          eventType: 'user_settings.workspace_imported',
+        });
+        this.database.db
+          .prepare('UPDATE user_settings SET server_seq = ? WHERE id = ?')
+          .run(seq, saved.id);
+        settingsCount = 1;
+      }
+
+      return {
+        ok: true as const,
+        imported_counts: {
+          tasks: taskCount,
+          focus_segments: segmentCount,
+          focus_pauses: pauseCount,
+          envelopes: envelopeCount,
+          budget_allocations: allocationCount,
+          transactions: txCount,
+          transaction_splits: splitCount,
+          user_merchant_rules: ruleCount,
+          monthly_metric_rollups: rollupCount,
+          user_settings: settingsCount,
+        },
+      };
+    });
   }
 
   public getArchivePage(params: {

@@ -10,7 +10,7 @@ export interface HotBackupResult {
   readonly pruned: readonly string[];
 }
 
-const MIGRATION_V1_SQL = `
+export const MIGRATION_V1_SQL = `
 CREATE TABLE IF NOT EXISTS schema_migrations (
   version INTEGER PRIMARY KEY,
   applied_at_utc INTEGER NOT NULL
@@ -243,6 +243,30 @@ CREATE INDEX IF NOT EXISTS idx_budget_month ON budget_allocations (month_key, en
 CREATE INDEX IF NOT EXISTS idx_user_rules_merchant ON user_merchant_rules (normalized_merchant);
 `;
 
+export const MIGRATION_V2_SQL = `
+ALTER TABLE tasks ADD COLUMN due_time_local TEXT;
+ALTER TABLE tasks ADD COLUMN reminder_preset TEXT NOT NULL DEFAULT 'off';
+ALTER TABLE tasks ADD COLUMN reminder_custom_value INTEGER;
+ALTER TABLE tasks ADD COLUMN reminder_custom_unit TEXT;
+
+UPDATE tasks SET priority = 3 WHERE priority = 4;
+
+CREATE TABLE IF NOT EXISTS user_settings (
+  id TEXT PRIMARY KEY NOT NULL DEFAULT 'default',
+  profile_json TEXT NOT NULL DEFAULT '{}',
+  preferences_json TEXT NOT NULL DEFAULT '{}',
+  spend_settings_json TEXT NOT NULL DEFAULT '{}',
+  app_settings_json TEXT NOT NULL DEFAULT '{}',
+  base_tags_json TEXT NOT NULL DEFAULT '["Assignment","Exam","Final","Study","Work","Prayer"]',
+  custom_tags_json TEXT NOT NULL DEFAULT '[]',
+  avatar_data_uri TEXT,
+  version INTEGER NOT NULL DEFAULT 1,
+  server_seq INTEGER NOT NULL DEFAULT 0,
+  updated_at_utc TEXT NOT NULL,
+  deleted_at_utc TEXT
+);
+`;
+
 export function asString(val: SQLOutputValue | undefined, fallback = ''): string {
   return typeof val === 'string' ? val : fallback;
 }
@@ -296,14 +320,25 @@ export class TuduDatabase {
   private runMigrations(): void {
     this.withImmediateTransaction(() => {
       this.db.exec(MIGRATION_V1_SQL);
-      const existing = this.db
+      const existingV1 = this.db
         .prepare('SELECT version FROM schema_migrations WHERE version = ?')
         .get(1) as SqlRow | undefined;
-      if (!existing) {
+      if (!existingV1) {
         this.db
           .prepare('INSERT INTO schema_migrations (version, applied_at_utc) VALUES (?, ?)')
           .run(1, Date.now());
       }
+
+      const existingV2 = this.db
+        .prepare('SELECT version FROM schema_migrations WHERE version = ?')
+        .get(2) as SqlRow | undefined;
+      if (!existingV2) {
+        this.db.exec(MIGRATION_V2_SQL);
+        this.db
+          .prepare('INSERT INTO schema_migrations (version, applied_at_utc) VALUES (?, ?)')
+          .run(2, Date.now());
+      }
+
       const minSeq = this.db
         .prepare('SELECT value FROM sync_meta WHERE key = ?')
         .get('min_available_seq') as SqlRow | undefined;

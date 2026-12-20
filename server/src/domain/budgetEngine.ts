@@ -22,6 +22,8 @@ export interface BudgetTransactionInput {
   readonly splits?: readonly BudgetCategorySplitInput[] | undefined;
 }
 
+export type OverspendHandling = 'deduct_next_day' | 'reset_at_cutoff';
+
 export interface MonthlyBudgetConfig {
   readonly monthKey: string; // YYYY-MM
   readonly initialAssignedMinor: number;
@@ -29,6 +31,9 @@ export interface MonthlyBudgetConfig {
   readonly activeDaysMask: number; // bitmask (bit 0 = Sun ... bit 6 = Sat)
   readonly budgetLocked?: boolean | undefined;
   readonly largePurchaseThresholdMinor?: number | undefined;
+  readonly rolloverEnabled?: boolean | undefined;
+  readonly rolloverCeilingMinor?: number | null | undefined;
+  readonly overspendHandling?: OverspendHandling | undefined;
 }
 
 export interface DailyBudgetRow {
@@ -105,6 +110,20 @@ export interface SpendStatsResult {
   readonly categoryBreakdown: CategoryBreakdownItem[];
   readonly topMerchants: MerchantLeaderboardItem[];
   readonly sixMonthComparison: SixMonthColumnItem[];
+  readonly virtual_round_up_minor: number;
+}
+
+/**
+ * Computes total virtual spare-change round-up to the nearest whole dollar ($1.00 = 100 minor units)
+ * using strictly integer minor-unit math: (100 - (Math.abs(a) % 100)) % 100.
+ */
+export function computeVirtualRoundUpMinor(amountsMinor: readonly number[]): number {
+  let total = 0;
+  for (const a of amountsMinor) {
+    const abs = Math.abs(Math.trunc(a));
+    total += (100 - (abs % 100)) % 100;
+  }
+  return total;
 }
 
 const IGNORED_STATUSES = new Set<string>([
@@ -152,6 +171,12 @@ export function computeMonthlyRollover(
 
   const initialBudgetMinor = Math.trunc(config.initialAssignedMinor);
   const currentBudgetMinor = Math.trunc(config.currentAssignedMinor);
+  const rolloverEnabled = config.rolloverEnabled ?? true;
+  const rolloverCeilingMinor =
+    config.rolloverCeilingMinor !== undefined && config.rolloverCeilingMinor !== null
+      ? Math.max(0, Math.trunc(config.rolloverCeilingMinor))
+      : null;
+  const overspendHandling: OverspendHandling = config.overspendHandling ?? 'deduct_next_day';
 
   const basePerActiveDay = totalActiveDays > 0 ? Math.trunc(currentBudgetMinor / totalActiveDays) : 0;
   const remainderCents = totalActiveDays > 0 ? currentBudgetMinor - basePerActiveDay * totalActiveDays : 0;
@@ -196,7 +221,17 @@ export function computeMonthlyRollover(
       cumulativeIdealMinor += baseAllowance;
 
       const effectiveAllowance = baseAllowance + runningRolloverMinor;
-      runningRolloverMinor = effectiveAllowance - daySpend;
+      let nextRollover = effectiveAllowance - daySpend;
+      if (nextRollover > 0) {
+        if (!rolloverEnabled) {
+          nextRollover = 0;
+        } else if (rolloverCeilingMinor !== null) {
+          nextRollover = Math.min(nextRollover, rolloverCeilingMinor);
+        }
+      } else if (nextRollover < 0 && overspendHandling === 'reset_at_cutoff') {
+        nextRollover = 0;
+      }
+      runningRolloverMinor = nextRollover;
       totalOperatingSpendMinor += daySpend;
 
       daily.push({
@@ -269,6 +304,7 @@ export function computeMonthlyStats(params: {
 
   const catTotals = new Map<string, { totalMinor: number; txCount: number }>();
   const merchTotals = new Map<string, { totalMinor: number; visitCount: number }>();
+  const roundUpAmounts: number[] = [];
   let totalForBreakdown = 0;
 
   for (const tx of params.monthTransactions) {
@@ -277,6 +313,7 @@ export function computeMonthlyStats(params: {
     if (tx.isExcludedLarge && !params.includeExcluded) continue;
 
     const amt = Math.trunc(tx.homeAmountMinor);
+    roundUpAmounts.push(amt);
     totalForBreakdown += amt;
 
     if (tx.splits && tx.splits.length > 0) {
@@ -371,5 +408,6 @@ export function computeMonthlyStats(params: {
     categoryBreakdown,
     topMerchants,
     sixMonthComparison,
+    virtual_round_up_minor: computeVirtualRoundUpMinor(roundUpAmounts),
   };
 }

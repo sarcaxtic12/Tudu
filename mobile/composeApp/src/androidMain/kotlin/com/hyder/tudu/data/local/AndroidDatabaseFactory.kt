@@ -29,7 +29,7 @@ object AndroidDatabaseFactory {
             context = appContext,
             name = dbFile.absolutePath,
         )
-            .addMigrations(TUDU_MIGRATION_1_2)
+            .addMigrations(TUDU_MIGRATION_1_2, TUDU_MIGRATION_2_3)
             .setDriver(IncrementalVacuumDriver(BundledSQLiteDriver()))
             .build()
     }

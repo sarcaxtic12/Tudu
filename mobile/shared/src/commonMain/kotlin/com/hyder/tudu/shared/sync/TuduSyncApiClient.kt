@@ -13,12 +13,14 @@ import io.ktor.client.request.post
 import io.ktor.client.request.put
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
+import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.http.encodeURLPathPart
 import io.ktor.serialization.kotlinx.json.json
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
 
 class SyncAuthException(message: String) : Exception(message)
@@ -322,6 +324,61 @@ class TuduSyncApiClient(
         }
         checkStatus(response)
         return response.body()
+    }
+
+    // --- Phase 2B Admin, Workspace Snapshot & Spend Reset Endpoints ---
+
+    suspend fun triggerServerBackup(): Result<ServerBackupResult> = runApiResult {
+        val base = requireBaseUrl()
+        val token = requireToken()
+        val response = client.post("$base/api/v1/admin/backup") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            contentType(ContentType.Application.Json)
+        }
+        checkStatus(response)
+        response.body()
+    }
+
+    suspend fun exportWorkspaceSnapshot(): Result<String> = runApiResult {
+        val base = requireBaseUrl()
+        val token = requireToken()
+        val response = client.get("$base/api/v1/workspace/export") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+        }
+        checkStatus(response)
+        response.bodyAsText()
+    }
+
+    suspend fun importWorkspaceSnapshot(snapshotJson: String): Result<WorkspaceImportResult> = runApiResult {
+        val base = requireBaseUrl()
+        val token = requireToken()
+        val response = client.post("$base/api/v1/workspace/import") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            contentType(ContentType.Application.Json)
+            setBody(snapshotJson)
+        }
+        checkStatus(response)
+        response.body()
+    }
+
+    suspend fun resetSpendLedger(): Result<SpendResetResult> = runApiResult {
+        val base = requireBaseUrl()
+        val token = requireToken()
+        val response = client.post("$base/api/v1/spend/reset") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            contentType(ContentType.Application.Json)
+            setBody(SpendResetRequestDto(confirm = true))
+        }
+        checkStatus(response)
+        response.body()
+    }
+
+    private inline fun <T> runApiResult(block: () -> T): Result<T> = try {
+        Result.success(block())
+    } catch (c: CancellationException) {
+        throw c
+    } catch (t: Throwable) {
+        Result.failure(t)
     }
 
     fun close() {

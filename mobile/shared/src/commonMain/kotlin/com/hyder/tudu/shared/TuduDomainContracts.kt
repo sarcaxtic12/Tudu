@@ -2,6 +2,8 @@ package com.hyder.tudu.shared
 
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
 import kotlin.math.abs
 
 /**
@@ -244,3 +246,133 @@ interface SecureTokenStore {
     fun setApiToken(token: String)
     fun clearApiToken()
 }
+
+// --- Synced User Settings Contracts (Pinned Entity: user_settings) ---
+
+@Serializable
+enum class MenuStyleWire(val wireValue: String, val label: String) {
+    @SerialName("sheet")
+    SHEET("sheet", "Bottom Sheet"),
+
+    @SerialName("drawer")
+    DRAWER("drawer", "Side Drawer"),
+
+    @SerialName("tab")
+    TAB("tab", "Menu Tab"),
+    ;
+
+    companion object {
+        fun fromWire(raw: String?): MenuStyleWire =
+            entries.firstOrNull { it.wireValue.equals(raw?.trim(), ignoreCase = true) } ?: SHEET
+    }
+}
+
+@Serializable
+data class UserProfileSettings(
+    @SerialName("display_name") val displayName: String = "",
+    @SerialName("subtitle") val subtitle: String = "",
+    @SerialName("email") val email: String? = null,
+    @SerialName("tz_iana") val tzIana: String = Temporal.DEFAULT_TZ_IANA,
+)
+
+@Serializable
+data class SpendSettingsConfig(
+    @SerialName("primary_currency") val primaryCurrency: String = CurrencyCode.CAD.code,
+    @SerialName("daily_allowance_minor") val dailyAllowanceMinor: Long? = null,
+    @SerialName("monthly_cap_minor") val monthlyCapMinor: Long? = null,
+    @SerialName("active_days_mask") val activeDaysMask: Int = Temporal.ACTIVE_DAYS_MON_FRI,
+    @SerialName("rollover_enabled") val rolloverEnabled: Boolean = true,
+    @SerialName("rollover_ceiling_minor") val rolloverCeilingMinor: Long? = null,
+    @SerialName("overspend_handling") val overspendHandling: String = OverspendHandling.DEDUCT_NEXT_DAY.wireValue,
+    @SerialName("auto_detect_card_holds") val autoDetectCardHolds: Boolean = true,
+    @SerialName("require_pending_approval") val requirePendingApproval: Boolean = true,
+    @SerialName("hold_auto_release_hours") val holdAutoReleaseHours: Int = 72,
+    @SerialName("auto_tag_by_merchant") val autoTagByMerchant: Boolean = true,
+    @SerialName("round_up_spare_change") val roundUpSpareChange: Boolean = false,
+    @SerialName("allowance_threshold_pct") val allowanceThresholdPct: Int = 80,
+    @SerialName("weekly_spend_digest") val weeklySpendDigest: Boolean = false,
+) {
+    val currencyCode: CurrencyCode get() = CurrencyCode.fromWire(primaryCurrency)
+    val overspendPolicy: OverspendHandling get() = OverspendHandling.fromWire(overspendHandling)
+}
+
+@Serializable
+data class TaskFocusPreferences(
+    @SerialName("logical_day_cutoff_hour") val logicalDayCutoffHour: Int = Temporal.DEFAULT_CUTOFF_HOUR,
+    @SerialName("late_start_silent_threshold_min") val lateStartSilentThresholdMinutes: Int = 5,
+    @SerialName("late_start_default_action") val lateStartDefaultAction: String = LateStartDefaultAction.ASK.wireValue,
+    @SerialName("default_break_minutes") val defaultBreakMinutes: Int = 10,
+    @SerialName("work_window_start_minute") val workWindowStartMinute: Int = 9 * 60,
+    @SerialName("work_window_end_minute") val workWindowEndMinute: Int = 17 * 60 + 30,
+    @SerialName("default_reminder_preset") val defaultReminderPreset: String = ReminderPreset.OFF.wireValue,
+    @SerialName("default_schedule_mode") val defaultScheduleMode: String = ScheduleMode.ROUND_ROBIN.name,
+    @SerialName("default_budget_mode") val defaultBudgetModeWire: String = "MONTHLY",
+    @SerialName("large_purchase_threshold_minor") val largePurchaseThresholdMinor: Long = 15_000L,
+    @SerialName("ignore_keywords") val ignoreKeywords: List<String> = emptyList(),
+)
+
+@Serializable
+data class AppUiSettings(
+    @SerialName("theme_polarity") val themePolarityWire: String = "DARK",
+    @SerialName("high_contrast") val highContrast: Boolean = false,
+    @SerialName("reduced_motion_override") val reducedMotionOverride: Boolean? = null,
+    @SerialName("reduced_transparency") val reducedTransparency: Boolean = false,
+    @SerialName("menu_style") val menuStyle: String = MenuStyleWire.SHEET.wireValue,
+    @SerialName("haptics_enabled") val hapticsEnabled: Boolean = true,
+) {
+    val resolvedMenuStyle: MenuStyleWire get() = MenuStyleWire.fromWire(menuStyle)
+}
+
+@Serializable
+data class UserSettingsDocument(
+    @SerialName("id") val id: String = DEFAULT_ID,
+    @SerialName("profile") val profile: UserProfileSettings = UserProfileSettings(),
+    @SerialName("preferences") val preferences: TaskFocusPreferences = TaskFocusPreferences(),
+    @SerialName("spend_settings") val spendSettings: SpendSettingsConfig = SpendSettingsConfig(),
+    @SerialName("app_settings") val appSettings: AppUiSettings = AppUiSettings(),
+    @SerialName("base_tags") val baseTags: List<String> = DEFAULT_BASE_TAGS,
+    @SerialName("custom_tags") val customTags: List<String> = emptyList(),
+    @SerialName("avatar_data_uri") val avatarDataUri: String? = null,
+    @SerialName("version") val version: Int = 1,
+    @SerialName("server_seq") val serverSeq: Long = 0L,
+    @SerialName("updated_at_utc") val updatedAtUtc: Long = 0L,
+    @SerialName("deleted_at_utc") val deletedAtUtc: Long? = null,
+) {
+    val allTags: List<String>
+        get() = (baseTags + customTags).map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+
+    companion object {
+        const val DEFAULT_ID = "default"
+        val DEFAULT_BASE_TAGS: List<String> = listOf("Work", "School", "Personal", "Errands")
+    }
+}
+
+// --- Phase 2B Platform Bridge Interfaces (default no-op for JVM/iOS/Android stubs) ---
+
+interface WorkspaceSnapshotBridge {
+    suspend fun saveSnapshotJson(suggestedFileName: String, snapshotJson: String): Result<String>? = null
+    suspend fun pickSnapshotJson(): Result<String>? = null
+}
+
+object NoOpWorkspaceSnapshotBridge : WorkspaceSnapshotBridge
+
+interface AvatarPickerBridge {
+    suspend fun pickAvatarDataUri(): Result<String>? = null
+}
+
+object NoOpAvatarPickerBridge : AvatarPickerBridge
+
+interface SpendAlertsBridge {
+    fun notifyAllowanceThreshold(
+        percentUsed: Int,
+        spentFormatted: String,
+        allowanceFormatted: String,
+    ) = Unit
+
+    fun notifyWeeklySpendDigest(
+        title: String,
+        summary: String,
+    ) = Unit
+}
+
+object NoOpSpendAlertsBridge : SpendAlertsBridge

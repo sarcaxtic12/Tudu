@@ -4,6 +4,7 @@ import androidx.compose.ui.window.ComposeUIViewController
 import com.hyder.tudu.data.FocusRepository
 import com.hyder.tudu.data.SpendRepository
 import com.hyder.tudu.data.TaskRepository
+import com.hyder.tudu.data.UserSettingsRepository
 import com.hyder.tudu.data.local.IosDatabaseFactory
 import com.hyder.tudu.data.local.RoomSyncLocalStore
 import com.hyder.tudu.shared.AppHaptics
@@ -34,6 +35,7 @@ fun MainViewController(): UIViewController {
     val syncTrigger = IosSyncTriggerStub()
     val haptics = IosPlatformHapticsStub()
     val clockUtcMs = { (NSDate().timeIntervalSince1970 * 1000.0).toLong() }
+    val preferencesStore = InMemoryPreferencesStore()
     val dependencies = TuduAppDependencies(
         taskRepository = TaskRepository(db, localStore, reminderBridge, syncTrigger),
         focusRepository = FocusRepository(db, localStore, syncTrigger),
@@ -43,12 +45,18 @@ fun MainViewController(): UIViewController {
             syncTrigger = syncTrigger,
             clockUtcMs = clockUtcMs,
         ),
+        userSettingsRepository = UserSettingsRepository(
+            db = db,
+            localStore = localStore,
+            preferencesStore = preferencesStore,
+            syncTrigger = syncTrigger,
+        ),
         haptics = haptics,
         liveTimerBridge = IosLiveTimerBridgeStub(),
         reminderBridge = reminderBridge,
         tokenStore = tokenStore,
         endpointProvider = tokenStore,
-        preferencesStore = InMemoryPreferencesStore(),
+        preferencesStore = preferencesStore,
         permissionsBridge = IosPlatformPermissionsBridgeStub(),
         syncTrigger = syncTrigger,
         ingestSource = IosTransactionIngestSourceStub(),

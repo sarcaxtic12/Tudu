@@ -247,7 +247,7 @@ class Phase3TasksAndFocusViewModelTest {
             vm.updateComposerDraft {
                 TaskDraft(
                     title = "Daily Mobility",
-                    priority = TaskPriority.NORMAL,
+                    priority = TaskPriority.NONE,
                     dueLocalDate = "2026-12-13",
                     estimatedMinutes = 15,
                     recurrence = RecurrenceRule(RecurrenceFrequency.DAILY),
@@ -315,7 +315,7 @@ class Phase3TasksAndFocusViewModelTest {
                 cutoffHour = 4,
             )
             val taskB = taskRepo.saveTask(
-                TaskDraft(title = "Review Notes", priority = TaskPriority.NORMAL, estimatedMinutes = 30, dueLocalDate = "2026-12-14"),
+                TaskDraft(title = "Review Notes", priority = TaskPriority.NONE, estimatedMinutes = 30, dueLocalDate = "2026-12-14"),
                 nowUtc = nowUtc + 1000L,
                 tzIana = Temporal.DEFAULT_TZ_IANA,
                 cutoffHour = 4,
@@ -384,13 +384,13 @@ class Phase3TasksAndFocusViewModelTest {
 
             // Pulling multiple tasks mid-session assigns strictly unique LazyColumn keys
             val taskC = taskRepo.saveTask(
-                TaskDraft(title = "Task C", priority = TaskPriority.NORMAL, estimatedMinutes = 15, dueLocalDate = "2026-12-14"),
+                TaskDraft(title = "Task C", priority = TaskPriority.NONE, estimatedMinutes = 15, dueLocalDate = "2026-12-14"),
                 nowUtc = nowUtc + 2000L,
                 tzIana = Temporal.DEFAULT_TZ_IANA,
                 cutoffHour = 4,
             )
             val taskD = taskRepo.saveTask(
-                TaskDraft(title = "Task D", priority = TaskPriority.NORMAL, estimatedMinutes = 15, dueLocalDate = "2026-12-14"),
+                TaskDraft(title = "Task D", priority = TaskPriority.NONE, estimatedMinutes = 15, dueLocalDate = "2026-12-14"),
                 nowUtc = nowUtc + 3000L,
                 tzIana = Temporal.DEFAULT_TZ_IANA,
                 cutoffHour = 4,

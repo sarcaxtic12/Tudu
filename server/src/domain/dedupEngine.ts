@@ -86,6 +86,10 @@ function isFxMatch(
   return { matched: false, reason: '' };
 }
 
+export interface DedupOptions {
+  readonly autoDetectCardHolds?: boolean | undefined;
+}
+
 /**
  * Evaluates an incoming notification candidate against existing unmatched candidates
  * using FIFO ordering for identical same-day purchases (e.g., two $4.50 coffees).
@@ -93,7 +97,9 @@ function isFxMatch(
 export function evaluateDedup(
   incoming: DedupCandidate,
   existingCandidates: readonly DedupCandidate[],
+  options?: DedupOptions,
 ): DedupDecision {
+  const autoDetectCardHolds = options?.autoDetectCardHolds ?? true;
   // 1. Same-source idempotency window (<= 90s, same amount, same merchant/card)
   for (const cand of existingCandidates) {
     if (cand.source !== incoming.source) continue;
@@ -144,6 +150,7 @@ export function evaluateDedup(
 
     // Specialized state machine A: Gas pump provisional hold ($50-$250) superseded within 72h
     if (
+      autoDetectCardHolds &&
       wallet.status === 'PROVISIONAL_HOLD' &&
       cibc.status !== 'PROVISIONAL_HOLD' &&
       deltaMs >= MIN_DELTA_MS &&
@@ -162,6 +169,7 @@ export function evaluateDedup(
 
     // Specialized state machine B: Transit $0/$1 tap hold superseded by settled fare
     if (
+      autoDetectCardHolds &&
       wallet.status === 'TRANSIT_TAP_HOLD' &&
       cibc.status !== 'TRANSIT_TAP_HOLD' &&
       deltaMs >= MIN_DELTA_MS &&

@@ -198,4 +198,48 @@ class WorkSegmenterEngineTest {
         live = WorkSegmenterEngine.applyBlockEndAction(live, BlockEndAction.CompleteAndAdvance(skipNextBreak = false))
         assertEquals(origBreakStart + 5, live.blocks[1].startMinuteOfDay)
     }
+
+    @Test
+    fun appliesBreakDurationOverridesDynamicallyShiftsDownstreamAndTracksBreakBank() {
+        val tasks = listOf(
+            SegmenterTaskInput("t1", "Alpha", estimatedMinutes = 30, priority = 1),
+            SegmenterTaskInput("t2", "Beta", estimatedMinutes = 30, priority = 2),
+            SegmenterTaskInput("t3", "Gamma", estimatedMinutes = 30, priority = 3),
+        )
+        val initial = WorkSegmenterEngine.buildSchedule(
+            config = SegmenterConfig(
+                window = WorkWindow(9 * 60, 13 * 60),
+                mode = ScheduleMode.FOCUS,
+                defaultBreakMinutes = 10,
+                breakDurationOverrides = mapOf(0 to 20, 1 to 0),
+                earlyFinishBankedMinutes = 7,
+            ),
+            tasks = tasks,
+        )
+
+        // Slot 0 overridden to 20m (custom), slot 1 skipped (0m)
+        val breaks = initial.blocks.filter { it.kind == SegmentKind.BREAK }
+        assertEquals(1, breaks.size)
+        assertEquals(20, breaks[0].plannedMinutes)
+        assertTrue(breaks[0].isCustomOverride)
+        assertEquals(0, breaks[0].breakSlotIndex)
+
+        // Timestamps: t1 09:00-09:30, break-0 09:30-09:50, t2 09:50-10:20, t3 10:20-10:50
+        val t2 = initial.blocks.first { it.taskId == "t2" }
+        val t3 = initial.blocks.first { it.taskId == "t3" }
+        assertEquals(9 * 60 + 50, t2.startMinuteOfDay)
+        assertEquals(10 * 60 + 20, t3.startMinuteOfDay)
+        assertEquals(10 * 60 + 50, t3.endMinuteOfDay)
+
+        // breakBankMinutes = remaining scheduled breaks (20m) + earlyFinishBankedMinutes (7m) = 27m
+        assertEquals(7, initial.earlyFinishBankedMinutes)
+        assertEquals(27, initial.breakBankMinutes)
+
+        // Live override of slot 0 from 20m -> 5m shifts t2 & t3 earlier by 15m and updates breakBankMinutes
+        val shortened = WorkSegmenterEngine.overrideBreakDuration(initial, breakSlotIndex = 0, overrideMinutes = 5)
+        assertEquals(9 * 60 + 35, shortened.blocks.first { it.taskId == "t2" }.startMinuteOfDay)
+        assertEquals(10 * 60 + 35, shortened.blocks.first { it.taskId == "t3" }.endMinuteOfDay)
+        assertEquals(5 + 7, shortened.breakBankMinutes)
+        assertTrue(shortened.blocks.first { it.kind == SegmentKind.BREAK }.isCustomOverride)
+    }
 }

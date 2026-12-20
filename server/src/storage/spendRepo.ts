@@ -112,6 +112,192 @@ export interface InboxPairRecord {
   readonly resolved_at_utc: number | null;
 }
 
+export const MAX_AVATAR_DATA_URI_LENGTH = 160_000;
+
+export const DEFAULT_BASE_TAGS_JSON = '["Assignment","Exam","Final","Study","Work","Prayer"]';
+
+export class PayloadValidationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'PayloadValidationError';
+  }
+}
+
+export interface UserSettingsRecord {
+  readonly id: string;
+  readonly profile_json: string;
+  readonly preferences_json: string;
+  readonly spend_settings_json: string;
+  readonly app_settings_json: string;
+  readonly base_tags_json: string;
+  readonly custom_tags_json: string;
+  readonly avatar_data_uri: string | null;
+  readonly version: number;
+  readonly server_seq: number;
+  readonly updated_at_utc: string;
+  readonly deleted_at_utc: string | null;
+}
+
+export interface UpsertUserSettingsInput {
+  readonly id?: string | undefined;
+  readonly profile_json?: string | undefined;
+  readonly preferences_json?: string | undefined;
+  readonly spend_settings_json?: string | undefined;
+  readonly app_settings_json?: string | undefined;
+  readonly base_tags_json?: string | undefined;
+  readonly custom_tags_json?: string | undefined;
+  readonly avatar_data_uri?: string | null | undefined;
+  readonly updated_at_utc: string;
+  readonly deleted_at_utc?: string | null | undefined;
+}
+
+export type PrimaryCurrency = 'CAD' | 'USD' | 'EUR' | 'GBP';
+export type OverspendHandlingMode = 'deduct_next_day' | 'reset_at_cutoff';
+export type HoldAutoReleaseHours = 48 | 72 | 168;
+export type AllowanceThresholdPct = 0 | 80 | 90;
+
+export interface SpendSettings {
+  readonly primary_currency: PrimaryCurrency;
+  readonly daily_allowance_minor: number;
+  readonly monthly_cap_minor: number;
+  readonly active_days_mask: number;
+  readonly rollover_enabled: boolean;
+  readonly rollover_ceiling_minor: number | null;
+  readonly overspend_handling: OverspendHandlingMode;
+  readonly auto_detect_card_holds: boolean;
+  readonly require_pending_approval: boolean;
+  readonly hold_auto_release_hours: HoldAutoReleaseHours;
+  readonly auto_tag_by_merchant: boolean;
+  readonly round_up_spare_change: boolean;
+  readonly allowance_threshold_pct: AllowanceThresholdPct;
+  readonly weekly_spend_digest: boolean;
+}
+
+export const DEFAULT_SPEND_SETTINGS: SpendSettings = {
+  primary_currency: 'CAD',
+  daily_allowance_minor: 0,
+  monthly_cap_minor: 0,
+  active_days_mask: 62,
+  rollover_enabled: true,
+  rollover_ceiling_minor: null,
+  overspend_handling: 'deduct_next_day',
+  auto_detect_card_holds: true,
+  require_pending_approval: true,
+  hold_auto_release_hours: 72,
+  auto_tag_by_merchant: true,
+  round_up_spare_change: false,
+  allowance_threshold_pct: 80,
+  weekly_spend_digest: false,
+};
+
+export function parseSpendSettings(rawJson: string | null | undefined): SpendSettings {
+  if (!rawJson) return { ...DEFAULT_SPEND_SETTINGS };
+  try {
+    const parsed = JSON.parse(rawJson) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== 'object') {
+      return { ...DEFAULT_SPEND_SETTINGS };
+    }
+
+    const currency = parsed.primary_currency;
+    const primary_currency: PrimaryCurrency =
+      currency === 'CAD' || currency === 'USD' || currency === 'EUR' || currency === 'GBP'
+        ? currency
+        : DEFAULT_SPEND_SETTINGS.primary_currency;
+
+    const daily_allowance_minor =
+      typeof parsed.daily_allowance_minor === 'number' && Number.isFinite(parsed.daily_allowance_minor)
+        ? Math.max(0, Math.trunc(parsed.daily_allowance_minor))
+        : DEFAULT_SPEND_SETTINGS.daily_allowance_minor;
+
+    const monthly_cap_minor =
+      typeof parsed.monthly_cap_minor === 'number' && Number.isFinite(parsed.monthly_cap_minor)
+        ? Math.max(0, Math.trunc(parsed.monthly_cap_minor))
+        : DEFAULT_SPEND_SETTINGS.monthly_cap_minor;
+
+    const active_days_mask =
+      typeof parsed.active_days_mask === 'number' &&
+      Number.isFinite(parsed.active_days_mask) &&
+      Math.trunc(parsed.active_days_mask) > 0
+        ? Math.trunc(parsed.active_days_mask) & 127
+        : DEFAULT_SPEND_SETTINGS.active_days_mask;
+
+    const rollover_enabled =
+      typeof parsed.rollover_enabled === 'boolean'
+        ? parsed.rollover_enabled
+        : DEFAULT_SPEND_SETTINGS.rollover_enabled;
+
+    const rollover_ceiling_minor =
+      parsed.rollover_ceiling_minor === null
+        ? null
+        : typeof parsed.rollover_ceiling_minor === 'number' &&
+            Number.isFinite(parsed.rollover_ceiling_minor)
+          ? Math.max(0, Math.trunc(parsed.rollover_ceiling_minor))
+          : DEFAULT_SPEND_SETTINGS.rollover_ceiling_minor;
+
+    const overspend = parsed.overspend_handling;
+    const overspend_handling: OverspendHandlingMode =
+      overspend === 'deduct_next_day' || overspend === 'reset_at_cutoff'
+        ? overspend
+        : DEFAULT_SPEND_SETTINGS.overspend_handling;
+
+    const auto_detect_card_holds =
+      typeof parsed.auto_detect_card_holds === 'boolean'
+        ? parsed.auto_detect_card_holds
+        : DEFAULT_SPEND_SETTINGS.auto_detect_card_holds;
+
+    const require_pending_approval =
+      typeof parsed.require_pending_approval === 'boolean'
+        ? parsed.require_pending_approval
+        : DEFAULT_SPEND_SETTINGS.require_pending_approval;
+
+    const holdHours = parsed.hold_auto_release_hours;
+    const hold_auto_release_hours: HoldAutoReleaseHours =
+      holdHours === 48 || holdHours === 72 || holdHours === 168
+        ? holdHours
+        : DEFAULT_SPEND_SETTINGS.hold_auto_release_hours;
+
+    const auto_tag_by_merchant =
+      typeof parsed.auto_tag_by_merchant === 'boolean'
+        ? parsed.auto_tag_by_merchant
+        : DEFAULT_SPEND_SETTINGS.auto_tag_by_merchant;
+
+    const round_up_spare_change =
+      typeof parsed.round_up_spare_change === 'boolean'
+        ? parsed.round_up_spare_change
+        : DEFAULT_SPEND_SETTINGS.round_up_spare_change;
+
+    const thresholdPct = parsed.allowance_threshold_pct;
+    const allowance_threshold_pct: AllowanceThresholdPct =
+      thresholdPct === 0 || thresholdPct === 80 || thresholdPct === 90
+        ? thresholdPct
+        : DEFAULT_SPEND_SETTINGS.allowance_threshold_pct;
+
+    const weekly_spend_digest =
+      typeof parsed.weekly_spend_digest === 'boolean'
+        ? parsed.weekly_spend_digest
+        : DEFAULT_SPEND_SETTINGS.weekly_spend_digest;
+
+    return {
+      primary_currency,
+      daily_allowance_minor,
+      monthly_cap_minor,
+      active_days_mask,
+      rollover_enabled,
+      rollover_ceiling_minor,
+      overspend_handling,
+      auto_detect_card_holds,
+      require_pending_approval,
+      hold_auto_release_hours,
+      auto_tag_by_merchant,
+      round_up_spare_change,
+      allowance_threshold_pct,
+      weekly_spend_digest,
+    };
+  } catch {
+    return { ...DEFAULT_SPEND_SETTINGS };
+  }
+}
+
 export interface MonthlyMetricRollupRecord {
   readonly month_key: string;
   readonly metric_key: string;
@@ -251,6 +437,23 @@ function rowToRollup(row: SqlRow): MonthlyMetricRollupRecord {
     value_minor: asNumber(row.value_minor),
     value_json: asNullableString(row.value_json),
     updated_at_utc: asNumber(row.updated_at_utc),
+  };
+}
+
+function rowToUserSettings(row: SqlRow): UserSettingsRecord {
+  return {
+    id: asString(row.id, 'default'),
+    profile_json: asString(row.profile_json, '{}'),
+    preferences_json: asString(row.preferences_json, '{}'),
+    spend_settings_json: asString(row.spend_settings_json, '{}'),
+    app_settings_json: asString(row.app_settings_json, '{}'),
+    base_tags_json: asString(row.base_tags_json, DEFAULT_BASE_TAGS_JSON),
+    custom_tags_json: asString(row.custom_tags_json, '[]'),
+    avatar_data_uri: asNullableString(row.avatar_data_uri),
+    version: asNumber(row.version, 1),
+    server_seq: asNumber(row.server_seq, 0),
+    updated_at_utc: asString(row.updated_at_utc),
+    deleted_at_utc: asNullableString(row.deleted_at_utc),
   };
 }
 
@@ -511,6 +714,31 @@ export class SpendRepo {
     return this.getTransactionById(id);
   }
 
+  public listAllTransactions(): TransactionRecord[] {
+    return this.database
+      .getAll('SELECT * FROM transactions ORDER BY logical_date DESC, id DESC')
+      .map(rowToTransaction);
+  }
+
+  public listActiveTransactions(): TransactionRecord[] {
+    return this.database
+      .getAll('SELECT * FROM transactions WHERE deleted_at_utc IS NULL ORDER BY id ASC')
+      .map(rowToTransaction);
+  }
+
+  public listStalePendingHolds(cutoffUtc: number): TransactionRecord[] {
+    return this.database
+      .getAll(
+        `SELECT * FROM transactions
+         WHERE deleted_at_utc IS NULL
+           AND status IN ('PROVISIONAL_HOLD', 'TRANSIT_TAP_HOLD')
+           AND occurred_at_utc < ?
+         ORDER BY occurred_at_utc ASC, id ASC`,
+        Math.trunc(cutoffUtc),
+      )
+      .map(rowToTransaction);
+  }
+
   public listTransactionsSinceFloor(floorDate: string): TransactionRecord[] {
     return this.database
       .getAll(
@@ -662,6 +890,12 @@ export class SpendRepo {
         ...args,
       )
       .map(rowToRawEventLog);
+  }
+
+  public listAllTransactionSplits(): TransactionSplitRecord[] {
+    return this.database
+      .getAll('SELECT * FROM transaction_splits ORDER BY transaction_id ASC, id ASC')
+      .map(rowToTransactionSplit);
   }
 
   public listSplitsForTransaction(transactionId: string): TransactionSplitRecord[] {
@@ -896,5 +1130,90 @@ export class SpendRepo {
     return this.database
       .getAll('SELECT * FROM monthly_metric_rollups ORDER BY month_key DESC, metric_key ASC')
       .map(rowToRollup);
+  }
+
+  public getUserSettings(id = 'default'): UserSettingsRecord | null {
+    const row = this.database.getRow('SELECT * FROM user_settings WHERE id = ?', id);
+    return row ? rowToUserSettings(row) : null;
+  }
+
+  public getSpendSettings(): SpendSettings {
+    const settings = this.getUserSettings('default');
+    if (!settings || settings.deleted_at_utc !== null) {
+      return { ...DEFAULT_SPEND_SETTINGS };
+    }
+    return parseSpendSettings(settings.spend_settings_json);
+  }
+
+  public upsertUserSettings(input: UpsertUserSettingsInput, serverSeq: number): UserSettingsRecord {
+    const id = input.id && input.id.trim().length > 0 ? input.id.trim() : 'default';
+    const existing = this.getUserSettings(id);
+    const nextAvatar =
+      input.avatar_data_uri !== undefined ? input.avatar_data_uri : (existing?.avatar_data_uri ?? null);
+    if (nextAvatar !== null && nextAvatar.length > MAX_AVATAR_DATA_URI_LENGTH) {
+      throw new PayloadValidationError(
+        `avatar_data_uri exceeds maximum length of ${MAX_AVATAR_DATA_URI_LENGTH} characters`,
+      );
+    }
+
+    const nextVersion = existing ? existing.version + 1 : 1;
+
+    this.database.db
+      .prepare(
+        `INSERT INTO user_settings (
+          id, profile_json, preferences_json, spend_settings_json, app_settings_json,
+          base_tags_json, custom_tags_json, avatar_data_uri,
+          version, server_seq, updated_at_utc, deleted_at_utc
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          profile_json = excluded.profile_json,
+          preferences_json = excluded.preferences_json,
+          spend_settings_json = excluded.spend_settings_json,
+          app_settings_json = excluded.app_settings_json,
+          base_tags_json = excluded.base_tags_json,
+          custom_tags_json = excluded.custom_tags_json,
+          avatar_data_uri = excluded.avatar_data_uri,
+          version = excluded.version,
+          server_seq = excluded.server_seq,
+          updated_at_utc = excluded.updated_at_utc,
+          deleted_at_utc = excluded.deleted_at_utc`,
+      )
+      .run(
+        id,
+        input.profile_json ?? existing?.profile_json ?? '{}',
+        input.preferences_json ?? existing?.preferences_json ?? '{}',
+        input.spend_settings_json ?? existing?.spend_settings_json ?? '{}',
+        input.app_settings_json ?? existing?.app_settings_json ?? '{}',
+        input.base_tags_json ?? existing?.base_tags_json ?? DEFAULT_BASE_TAGS_JSON,
+        input.custom_tags_json ?? existing?.custom_tags_json ?? '[]',
+        nextAvatar,
+        nextVersion,
+        serverSeq,
+        input.updated_at_utc,
+        input.deleted_at_utc !== undefined
+          ? input.deleted_at_utc
+          : (existing?.deleted_at_utc ?? null),
+      );
+
+    const saved = this.getUserSettings(id);
+    if (!saved) throw new Error(`Failed to reload user_settings ${id}`);
+    return saved;
+  }
+
+  public softDeleteUserSettings(
+    id: string,
+    deletedAtUtc: string,
+    serverSeq: number,
+  ): UserSettingsRecord | null {
+    const existing = this.getUserSettings(id);
+    if (!existing) return null;
+    this.database.db
+      .prepare(
+        `UPDATE user_settings
+         SET deleted_at_utc = ?, updated_at_utc = ?, version = version + 1, server_seq = ?
+         WHERE id = ?`,
+      )
+      .run(deletedAtUtc, deletedAtUtc, serverSeq, id);
+    return this.getUserSettings(id);
   }
 }

@@ -10,6 +10,7 @@ import com.hyder.tudu.shared.sync.SyncBootstrapResponseDto
 import com.hyder.tudu.shared.sync.SyncCursorState
 import com.hyder.tudu.shared.sync.SyncLocalStore
 import com.hyder.tudu.shared.sync.SyncOrchestrator
+import com.hyder.tudu.shared.sync.TaskSyncDto
 import com.hyder.tudu.shared.sync.TuduSyncApiClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
@@ -17,6 +18,7 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlin.test.Test
@@ -94,7 +96,21 @@ class SyncOrchestratorTest {
                         "floor_date": "2026-09-15",
                         "tasks": [{"id":"t1","title":"Ship Phase 2"}],
                         "balance_checkpoints": [{"client_id":"pixel-9","envelope_id":"e1","as_of_date":"2026-09-15","opening_balance_minor":4200,"as_of_server_seq":15}],
-                        "monthly_metric_rollups": [{"month_key":"2026-12","metric_key":"operating_spend_minor","value_minor":12500,"updated_at_utc":1765740000000}]
+                        "monthly_metric_rollups": [{"month_key":"2026-12","metric_key":"operating_spend_minor","value_minor":12500,"updated_at_utc":1765740000000}],
+                        "user_settings": {
+                            "id": "default",
+                            "profile_json": "{\"display_name\":\"Hyder\"}",
+                            "preferences_json": "{}",
+                            "spend_settings_json": "{\"primary_currency\":\"CAD\"}",
+                            "app_settings_json": "{}",
+                            "base_tags_json": "[\"Work\"]",
+                            "custom_tags_json": "[\"SideProject\"]",
+                            "avatar_data_uri": null,
+                            "version": 3,
+                            "server_seq": 15,
+                            "updated_at_utc": "2026-12-14T20:00:00.000Z",
+                            "deleted_at_utc": null
+                        }
                     }""",
                     status = HttpStatusCode.OK,
                     headers = jsonHeaders,
@@ -134,8 +150,34 @@ class SyncOrchestratorTest {
         assertEquals(15L, store.cursorState.lastConfirmedPullSeq)
         assertEquals(1, store.lastBootstrap?.balanceCheckpoints?.size)
         assertEquals(4200L, store.lastBootstrap?.balanceCheckpoints?.first()?.openingBalanceMinor)
+        assertEquals("default", store.lastBootstrap?.userSettings?.id)
+        assertEquals(3, store.lastBootstrap?.userSettings?.version)
+        assertEquals(2, summary.pulledCount) // 1 task + 1 user_settings
         assertTrue("m1" in store.ackedIds)
         api.close()
+    }
+
+    @Test
+    fun taskSyncDtoRoundTripsReminderAndDueTimeFields() {
+        val wireJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+        val dto = TaskSyncDto(
+            id = "01945c1e-8c00-7000-8000-000000000001",
+            title = "Pay hydro bill",
+            priority = 2,
+            dueLocalDate = "2026-12-20",
+            dueTimeLocal = "17:30",
+            reminderPreset = ReminderPreset.CUSTOM.wireValue,
+            reminderCustomValue = 45,
+            reminderCustomUnit = ReminderOffsetUnit.MIN.wireValue,
+            createdAtUtc = 1765740000000L,
+            createdLogicalDate = "2026-12-14",
+        )
+        val encoded = wireJson.encodeToString(TaskSyncDto.serializer(), dto)
+        val decoded = wireJson.decodeFromString(TaskSyncDto.serializer(), encoded)
+        assertEquals("17:30", decoded.dueTimeLocal)
+        assertEquals("custom", decoded.reminderPreset)
+        assertEquals(45, decoded.reminderCustomValue)
+        assertEquals("min", decoded.reminderCustomUnit)
     }
 
     @Test

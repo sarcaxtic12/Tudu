@@ -7,6 +7,30 @@ import {
   type TuduDatabase,
 } from './db.js';
 
+export const VALID_REMINDER_PRESETS = [
+  'off',
+  'at_due_time',
+  '15m_before',
+  '30m_before',
+  '1h_before',
+  '1d_9am',
+  '2d_9am',
+  '1w_before',
+  'custom',
+] as const;
+
+export const VALID_REMINDER_CUSTOM_UNITS = ['min', 'hr', 'day'] as const;
+
+export function normalizeTaskPriority(priority: number | null | undefined, fallback = 3): number {
+  if (priority === null || priority === undefined || !Number.isFinite(priority)) {
+    return fallback === 4 ? 3 : fallback;
+  }
+  const p = Math.trunc(priority);
+  if (p === 4) return 3;
+  if (p === 1 || p === 2 || p === 3) return p;
+  return 3;
+}
+
 export interface TaskRecord {
   readonly id: string;
   readonly recurrence_rule_id: string | null;
@@ -16,8 +40,12 @@ export interface TaskRecord {
   readonly estimated_sec: number | null;
   readonly initial_due_local_date: string | null;
   readonly due_local_date: string | null;
+  readonly due_time_local: string | null;
   readonly reschedule_count: number;
   readonly reminder_at_utc: number | null;
+  readonly reminder_preset: string;
+  readonly reminder_custom_value: number | null;
+  readonly reminder_custom_unit: string | null;
   readonly notes: string | null;
   readonly subtasks_json: string | null;
   readonly tags_json: string | null;
@@ -41,8 +69,12 @@ export interface UpsertTaskInput {
   readonly estimated_sec?: number | null | undefined;
   readonly initial_due_local_date?: string | null | undefined;
   readonly due_local_date?: string | null | undefined;
+  readonly due_time_local?: string | null | undefined;
   readonly reschedule_count?: number | undefined;
   readonly reminder_at_utc?: number | null | undefined;
+  readonly reminder_preset?: string | undefined;
+  readonly reminder_custom_value?: number | null | undefined;
+  readonly reminder_custom_unit?: string | null | undefined;
   readonly notes?: string | null | undefined;
   readonly subtasks_json?: string | null | undefined;
   readonly tags_json?: string | null | undefined;
@@ -60,13 +92,17 @@ function rowToTask(row: SqlRow): TaskRecord {
     id: asString(row.id),
     recurrence_rule_id: asNullableString(row.recurrence_rule_id),
     title: asString(row.title),
-    priority: asNumber(row.priority, 3),
+    priority: normalizeTaskPriority(asNumber(row.priority, 3)),
     status: asString(row.status, 'open'),
     estimated_sec: asNullableNumber(row.estimated_sec),
     initial_due_local_date: asNullableString(row.initial_due_local_date),
     due_local_date: asNullableString(row.due_local_date),
+    due_time_local: asNullableString(row.due_time_local),
     reschedule_count: asNumber(row.reschedule_count, 0),
     reminder_at_utc: asNullableNumber(row.reminder_at_utc),
+    reminder_preset: asString(row.reminder_preset, 'off'),
+    reminder_custom_value: asNullableNumber(row.reminder_custom_value),
+    reminder_custom_unit: asNullableString(row.reminder_custom_unit),
     notes: asNullableString(row.notes),
     subtasks_json: asNullableString(row.subtasks_json),
     tags_json: asNullableString(row.tags_json),
@@ -120,17 +156,39 @@ export class TasksRepo {
       existing?.first_started_at_utc ?? input.first_started_at_utc ?? null;
 
     const nextVersion = existing ? existing.version + 1 : 1;
+    const normalizedPriority = normalizeTaskPriority(
+      input.priority !== undefined ? input.priority : existing?.priority,
+      3,
+    );
+    const nextDueTimeLocal =
+      input.due_time_local !== undefined ? input.due_time_local : (existing?.due_time_local ?? null);
+    const nextReminderPreset =
+      input.reminder_preset !== undefined && input.reminder_preset !== null
+        ? String(input.reminder_preset) || 'off'
+        : (existing?.reminder_preset ?? 'off');
+    const nextReminderCustomValue =
+      input.reminder_custom_value !== undefined
+        ? input.reminder_custom_value === null
+          ? null
+          : Math.trunc(input.reminder_custom_value)
+        : (existing?.reminder_custom_value ?? null);
+    const nextReminderCustomUnit =
+      input.reminder_custom_unit !== undefined
+        ? input.reminder_custom_unit
+        : (existing?.reminder_custom_unit ?? null);
 
     this.database.db
       .prepare(
         `INSERT INTO tasks (
           id, recurrence_rule_id, title, priority, status, estimated_sec,
-          initial_due_local_date, due_local_date, reschedule_count, reminder_at_utc,
+          initial_due_local_date, due_local_date, due_time_local, reschedule_count,
+          reminder_at_utc, reminder_preset, reminder_custom_value, reminder_custom_unit,
           notes, subtasks_json, tags_json, created_at_utc, created_tz_iana,
           created_logical_date, first_started_at_utc, completed_at_utc,
           completed_logical_date, version, server_seq, deleted_at_utc
         ) VALUES (
           ?, ?, ?, ?, ?, ?,
+          ?, ?, ?, ?,
           ?, ?, ?, ?,
           ?, ?, ?, ?, ?,
           ?, ?, ?,
@@ -144,8 +202,12 @@ export class TasksRepo {
           estimated_sec = excluded.estimated_sec,
           initial_due_local_date = COALESCE(tasks.initial_due_local_date, excluded.initial_due_local_date),
           due_local_date = excluded.due_local_date,
+          due_time_local = excluded.due_time_local,
           reschedule_count = excluded.reschedule_count,
           reminder_at_utc = excluded.reminder_at_utc,
+          reminder_preset = excluded.reminder_preset,
+          reminder_custom_value = excluded.reminder_custom_value,
+          reminder_custom_unit = excluded.reminder_custom_unit,
           notes = excluded.notes,
           subtasks_json = excluded.subtasks_json,
           tags_json = excluded.tags_json,
@@ -162,15 +224,19 @@ export class TasksRepo {
           ? input.recurrence_rule_id
           : (existing?.recurrence_rule_id ?? null),
         input.title,
-        input.priority ?? existing?.priority ?? 3,
+        normalizedPriority,
         input.status ?? existing?.status ?? 'open',
         input.estimated_sec !== undefined ? input.estimated_sec : (existing?.estimated_sec ?? null),
         effectiveInitialDue,
         nextDue,
+        nextDueTimeLocal,
         rescheduleCount,
         input.reminder_at_utc !== undefined
           ? input.reminder_at_utc
           : (existing?.reminder_at_utc ?? null),
+        nextReminderPreset,
+        nextReminderCustomValue,
+        nextReminderCustomUnit,
         input.notes !== undefined ? input.notes : (existing?.notes ?? null),
         input.subtasks_json !== undefined ? input.subtasks_json : (existing?.subtasks_json ?? null),
         input.tags_json !== undefined ? input.tags_json : (existing?.tags_json ?? null),
@@ -211,6 +277,12 @@ export class TasksRepo {
     this.database.db
       .prepare('UPDATE tasks SET first_started_at_utc = ? WHERE id = ? AND first_started_at_utc IS NULL')
       .run(startedAtUtc, id);
+  }
+
+  public listAll(): TaskRecord[] {
+    return this.database
+      .getAll('SELECT * FROM tasks ORDER BY created_logical_date DESC, id DESC')
+      .map(rowToTask);
   }
 
   public listSinceFloor(floorDate: string): TaskRecord[] {

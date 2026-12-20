@@ -61,7 +61,7 @@ export function createApp(config: ServerConfig, deps?: AppDependencies): Express
     }),
   );
 
-  app.use(express.json({ limit: '1mb' }));
+  app.use(express.json({ limit: '5mb' }));
 
   // Minimal public liveness endpoint (only unauthenticated /api/* route).
   app.get('/api/health', (_req: Request, res: Response) => {

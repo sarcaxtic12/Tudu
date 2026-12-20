@@ -11,6 +11,7 @@ import com.hyder.tudu.data.local.MonthlyMetricRollupEntity
 import com.hyder.tudu.data.local.RawNotificationOutboxEntity
 import com.hyder.tudu.data.local.RoomSyncLocalStore
 import com.hyder.tudu.data.local.TUDU_MIGRATION_1_2
+import com.hyder.tudu.data.local.TUDU_MIGRATION_2_3
 import com.hyder.tudu.data.local.TaskEntity
 import com.hyder.tudu.data.local.TransactionEntity
 import com.hyder.tudu.data.local.TuduDatabase
@@ -1015,10 +1016,10 @@ class Phase4SpendViewModelTest {
             rawConn.close()
         }
 
-        // 2. Open with Room 3 using TUDU_MIGRATION_1_2
+        // 2. Open with Room 3 using TUDU_MIGRATION_1_2 + TUDU_MIGRATION_2_3
         val migratedDb = Room.databaseBuilder<TuduDatabase>(name = dbFile.absolutePath)
             .setDriver(IncrementalVacuumDriver(BundledSQLiteDriver()))
-            .addMigrations(TUDU_MIGRATION_1_2)
+            .addMigrations(TUDU_MIGRATION_1_2, TUDU_MIGRATION_2_3)
             .build()
         try {
             // Existing v1 data survives migration

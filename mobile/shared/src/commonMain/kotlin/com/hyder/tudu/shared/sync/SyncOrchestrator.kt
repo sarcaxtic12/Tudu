@@ -95,7 +95,8 @@ class SyncOrchestrator(
             store.applyBootstrapSnapshot(snapshot, nowUtc)
             return SyncRunSummary(
                 pushedCount = totalPushed,
-                pulledCount = snapshot.tasks.size + snapshot.focusSegments.size + snapshot.transactions.size,
+                pulledCount = snapshot.tasks.size + snapshot.focusSegments.size + snapshot.transactions.size +
+                    if (snapshot.userSettings != null) 1 else 0,
                 didBootstrap = true,
                 headSeq = snapshot.serverHeadSeq,
             )
@@ -121,7 +122,8 @@ class SyncOrchestrator(
             store.applyBootstrapSnapshot(snapshot, nowUtc)
             didBootstrap = true
             latestHeadSeq = snapshot.serverHeadSeq
-            totalPulled = snapshot.tasks.size + snapshot.focusSegments.size + snapshot.transactions.size
+            totalPulled = snapshot.tasks.size + snapshot.focusSegments.size + snapshot.transactions.size +
+                if (snapshot.userSettings != null) 1 else 0
         }
 
         return SyncRunSummary(

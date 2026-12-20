@@ -604,4 +604,324 @@ describe('Offline-first sync engine & keyset archive', () => {
       database.close();
     }
   });
+
+  it('syncs v2 task fields, normalizes priority 4 -> 3, pins user_settings, and rejects avatar > 160000 chars', async () => {
+    const { app, database, tasksRepo } = setup();
+    try {
+      const taskId = generateUuidV7();
+      const createdAtUtc = Date.parse('2026-12-14T14:00:00Z');
+
+      // 1. Oversized avatar_data_uri (> 160000 chars) must fail with 400
+      const oversizedRes = await request(app)
+        .post('/api/v1/sync/push')
+        .set('Authorization', `Bearer ${TEST_TOKEN}`)
+        .send({
+          client_id: 'pixel-9',
+          mutations: [
+            {
+              mutation_id: generateUuidV7(),
+              entity_type: 'user_settings',
+              entity_id: 'default',
+              op: 'upsert',
+              payload: {
+                avatar_data_uri: 'a'.repeat(160_001),
+              },
+            },
+          ],
+        });
+      expect(oversizedRes.status).toBe(400);
+
+      // 2. Push task with v2 fields + legacy priority=4 and user_settings with max-boundary 160000-char avatar
+      const exactBoundaryAvatar = 'data:image/png;base64,' + 'x'.repeat(160_000 - 'data:image/png;base64,'.length);
+      const pushRes = await request(app)
+        .post('/api/v1/sync/push')
+        .set('Authorization', `Bearer ${TEST_TOKEN}`)
+        .send({
+          client_id: 'pixel-9',
+          floor_date: '2026-09-15',
+          mutations: [
+            {
+              mutation_id: generateUuidV7(),
+              entity_type: 'task',
+              entity_id: taskId,
+              op: 'upsert',
+              occurred_at_utc: createdAtUtc,
+              logical_date: '2026-12-14',
+              payload: {
+                title: 'Submit assignment',
+                priority: 4, // legacy Low -> must normalize to 3
+                due_local_date: '2026-12-20',
+                due_time_local: '23:59',
+                reminder_preset: 'custom',
+                reminder_custom_value: 45,
+                reminder_custom_unit: 'min',
+                created_at_utc: createdAtUtc,
+                created_tz_iana: 'America/Toronto',
+                created_logical_date: '2026-12-14',
+              },
+            },
+            {
+              mutation_id: generateUuidV7(),
+              entity_type: 'user_settings',
+              entity_id: 'default',
+              op: 'upsert',
+              occurred_at_utc: createdAtUtc,
+              payload: {
+                profile_json: JSON.stringify({ display_name: 'Ali' }),
+                spend_settings_json: JSON.stringify({
+                  primary_currency: 'CAD',
+                  require_pending_approval: false,
+                  hold_auto_release_hours: 48,
+                }),
+                custom_tags_json: JSON.stringify(['SideProject']),
+                avatar_data_uri: exactBoundaryAvatar,
+                updated_at_utc: '2026-12-14T14:00:00.000Z',
+              },
+            },
+          ],
+        });
+      expect(pushRes.status).toBe(200);
+      expect(pushRes.body.results).toHaveLength(2);
+
+      const savedTask = tasksRepo.getById(taskId);
+      expect(savedTask?.priority).toBe(3);
+      expect(savedTask?.due_time_local).toBe('23:59');
+      expect(savedTask?.reminder_preset).toBe('custom');
+      expect(savedTask?.reminder_custom_value).toBe(45);
+      expect(savedTask?.reminder_custom_unit).toBe('min');
+
+      // 3. Pull with far-future floor_date MUST still return pinned user_settings
+      const pullRes = await request(app)
+        .get('/api/v1/sync/pull?cursor=0&floor_date=2099-01-01')
+        .set('Authorization', `Bearer ${TEST_TOKEN}`);
+      expect(pullRes.status).toBe(200);
+      const settingsChange = pullRes.body.changes.find(
+        (c: { entity_type: string }) => c.entity_type === 'user_settings',
+      );
+      expect(settingsChange).toBeDefined();
+      expect(settingsChange.is_pinned_entity).toBe(1);
+      expect(settingsChange.payload.avatar_data_uri).toHaveLength(160_000);
+
+      // 4. Bootstrap ALWAYS includes user_settings
+      const bootRes = await request(app)
+        .get('/api/v1/sync/bootstrap?client_id=pixel-9&floor_date=2026-09-15')
+        .set('Authorization', `Bearer ${TEST_TOKEN}`);
+      expect(bootRes.status).toBe(200);
+      expect(bootRes.body.user_settings).not.toBeNull();
+      expect(bootRes.body.user_settings.id).toBe('default');
+      expect(JSON.parse(bootRes.body.user_settings.profile_json)).toEqual({ display_name: 'Ali' });
+    } finally {
+      database.close();
+    }
+  });
+
+  it('round-trips full workspace export & import across databases and records sync_changelog entries', async () => {
+    const source = setup();
+    const target = setup();
+    try {
+      // Fail-closed 401 checks on workspace routes
+      expect((await request(source.app).get('/api/v1/workspace/export')).status).toBe(401);
+      expect((await request(source.app).post('/api/v1/workspace/import').send({})).status).toBe(401);
+
+      const taskId = generateUuidV7();
+      const segId = generateUuidV7();
+      const pauseId = generateUuidV7();
+      const envId = generateUuidV7();
+      const allocId = generateUuidV7();
+      const txId = generateUuidV7();
+      const t0 = Date.parse('2026-12-14T15:00:00Z');
+
+      await request(source.app)
+        .post('/api/v1/sync/push')
+        .set('Authorization', `Bearer ${TEST_TOKEN}`)
+        .send({
+          client_id: 'device-a',
+          mutations: [
+            {
+              mutation_id: generateUuidV7(),
+              entity_type: 'task',
+              entity_id: taskId,
+              op: 'upsert',
+              occurred_at_utc: t0,
+              logical_date: '2026-12-14',
+              payload: {
+                title: 'Prepare exam',
+                priority: 1,
+                due_local_date: '2026-12-18',
+                due_time_local: '17:30',
+                reminder_preset: '1h_before',
+                created_at_utc: t0,
+                created_tz_iana: 'America/Toronto',
+                created_logical_date: '2026-12-14',
+              },
+            },
+            {
+              mutation_id: generateUuidV7(),
+              entity_type: 'focus_segment',
+              entity_id: segId,
+              op: 'upsert',
+              occurred_at_utc: t0,
+              logical_date: '2026-12-14',
+              payload: {
+                task_id: taskId,
+                segment_kind: 'work',
+                planned_sec: 1500,
+                actual_active_sec: 1500,
+                started_at_utc: t0,
+                ended_at_utc: t0 + 1_500_000,
+                tz_iana: 'America/Toronto',
+                logical_date: '2026-12-14',
+              },
+            },
+            {
+              mutation_id: generateUuidV7(),
+              entity_type: 'focus_pause',
+              entity_id: pauseId,
+              op: 'upsert',
+              occurred_at_utc: t0 + 60_000,
+              payload: {
+                segment_id: segId,
+                paused_at_utc: t0 + 60_000,
+                resumed_at_utc: t0 + 120_000,
+                reason_tag: 'water',
+              },
+            },
+            {
+              mutation_id: generateUuidV7(),
+              entity_type: 'envelope',
+              entity_id: envId,
+              op: 'upsert',
+              payload: { name: 'Operating' },
+            },
+            {
+              mutation_id: generateUuidV7(),
+              entity_type: 'budget_allocation',
+              entity_id: allocId,
+              op: 'upsert',
+              logical_date: '2026-12-01',
+              payload: {
+                envelope_id: envId,
+                month_key: '2026-12',
+                start_date: '2026-12-01',
+                end_date: '2026-12-31',
+                initial_assigned_minor: 50000,
+                current_assigned_minor: 50000,
+              },
+            },
+            {
+              mutation_id: generateUuidV7(),
+              entity_type: 'transaction',
+              entity_id: txId,
+              op: 'upsert',
+              logical_date: '2026-12-14',
+              payload: {
+                envelope_id: envId,
+                amount_minor: 1000,
+                home_amount_minor: 1000,
+                status: 'POSTED',
+                occurred_at_utc: t0,
+                tz_iana: 'America/Toronto',
+                logical_date: '2026-12-14',
+              },
+            },
+            {
+              mutation_id: generateUuidV7(),
+              entity_type: 'user_settings',
+              entity_id: 'default',
+              op: 'upsert',
+              payload: {
+                profile_json: JSON.stringify({ display_name: 'Hyder' }),
+                spend_settings_json: JSON.stringify({ primary_currency: 'CAD', monthly_cap_minor: 50000 }),
+              },
+            },
+          ],
+        });
+
+      source.spendRepo.replaceTransactionSplits(txId, [
+        { id: generateUuidV7(), transaction_id: txId, category_id: 'COFFEE', amount_minor: 400 },
+        { id: generateUuidV7(), transaction_id: txId, category_id: 'DINING', amount_minor: 600 },
+      ]);
+      source.spendRepo.upsertUserMerchantRule({
+        id: generateUuidV7(),
+        normalized_merchant: 'local cafe',
+        instrument_id: null,
+        amount_bucket: null,
+        core_category: 'COFFEE',
+        subcategory: 'cafe',
+        updated_at_utc: t0,
+      });
+      source.spendRepo.upsertMonthlyMetricRollup({
+        month_key: '2026-12',
+        metric_key: 'operating_spend_minor',
+        value_minor: 1000,
+        value_json: null,
+        updated_at_utc: t0,
+      });
+
+      // Export from source
+      const exportRes = await request(source.app)
+        .get('/api/v1/workspace/export')
+        .set('Authorization', `Bearer ${TEST_TOKEN}`);
+      expect(exportRes.status).toBe(200);
+      expect(exportRes.body.schema_version).toBe(2);
+      expect(exportRes.body.exported_at_utc).toBeTruthy();
+      expect(exportRes.body.tasks).toHaveLength(1);
+      expect(exportRes.body.transaction_splits).toHaveLength(2);
+      expect(exportRes.body.user_settings.id).toBe('default');
+
+      // Reject malformed import payload with 400
+      const badImport = await request(target.app)
+        .post('/api/v1/workspace/import')
+        .set('Authorization', `Bearer ${TEST_TOKEN}`)
+        .send({ schema_version: 99 });
+      expect(badImport.status).toBe(400);
+
+      // Import into clean target DB
+      const importRes = await request(target.app)
+        .post('/api/v1/workspace/import')
+        .set('Authorization', `Bearer ${TEST_TOKEN}`)
+        .send(exportRes.body);
+      expect(importRes.status).toBe(200);
+      expect(importRes.body.ok).toBe(true);
+      expect(importRes.body.imported_counts).toEqual({
+        tasks: 1,
+        focus_segments: 1,
+        focus_pauses: 1,
+        envelopes: 1,
+        budget_allocations: 1,
+        transactions: 1,
+        transaction_splits: 2,
+        user_merchant_rules: 1,
+        monthly_metric_rollups: 1,
+        user_settings: 1,
+      });
+
+      // Another device pulling from target receives all restored synced entities via sync_changelog
+      const pullTarget = await request(target.app)
+        .get('/api/v1/sync/pull?cursor=0&floor_date=2026-09-15')
+        .set('Authorization', `Bearer ${TEST_TOKEN}`);
+      expect(pullTarget.status).toBe(200);
+      const pulledTypes = pullTarget.body.changes.map((c: { entity_type: string }) => c.entity_type);
+      expect(pulledTypes).toEqual(
+        expect.arrayContaining([
+          'task',
+          'focus_segment',
+          'focus_pause',
+          'envelope',
+          'budget_allocation',
+          'transaction',
+          'user_settings',
+        ]),
+      );
+
+      // Verify restored splits, rules, rollups, and v2 task fields
+      expect(target.tasksRepo.getById(taskId)?.due_time_local).toBe('17:30');
+      expect(target.spendRepo.listSplitsForTransaction(txId)).toHaveLength(2);
+      expect(target.spendRepo.listUserMerchantRules()).toHaveLength(1);
+      expect(target.spendRepo.listMonthlyMetricRollups()).toHaveLength(1);
+    } finally {
+      source.database.close();
+      target.database.close();
+    }
+  });
 });

@@ -231,6 +231,18 @@ export class FocusRepo {
     return saved;
   }
 
+  public listAllSegments(): FocusSegmentRecord[] {
+    return this.database
+      .getAll('SELECT * FROM focus_segments ORDER BY logical_date DESC, id DESC')
+      .map(rowToSegment);
+  }
+
+  public listAllPauses(): FocusPauseRecord[] {
+    return this.database
+      .getAll('SELECT * FROM focus_pauses ORDER BY paused_at_utc DESC, id DESC')
+      .map(rowToPause);
+  }
+
   public listSegmentsSinceFloor(floorDate: string): FocusSegmentRecord[] {
     return this.database
       .getAll(

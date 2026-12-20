@@ -104,4 +104,78 @@ class BudgetEngineTest {
         assertEquals(4_500L, stats.categoryBreakdown[1].totalMinor)
         assertEquals(6, stats.sixMonthComparison.size)
     }
+
+    @Test
+    fun enforcesRolloverCeilingOverspendResetVirtualRoundUpAndMultiCurrencyFormatting() {
+        // 1. Multi-currency integer formatting
+        assertEquals("$1,234.56", MoneyFormatter.format(123_456L, CurrencyCode.CAD))
+        assertEquals("$45.00 USD", MoneyFormatter.format(4_500L, CurrencyCode.USD, includeCode = true))
+        assertEquals("-€12.50", MoneyFormatter.format(-1_250L, CurrencyCode.EUR))
+        assertEquals("+£9.99", MoneyFormatter.format(999L, CurrencyCode.GBP, showPlusSign = true))
+
+        // 2. Virtual spare-change round-up: (100 - (abs(a) % 100)) % 100
+        assertEquals(
+            25L + 0L + 99L + 1L,
+            BudgetEngine.computeVirtualRoundUpMinor(listOf(475L, 500L, 1L, 199L)),
+        )
+        assertEquals(0L, BudgetEngine.computeVirtualRoundUpMinor(listOf(0L, 100L, 2500L)))
+
+        // 3. Rollover ceiling caps positive carry-over into next active day while preserving today's safe-to-spend
+        val ceilingRollover = BudgetEngine.computeMonthlyRollover(
+            config = MonthlyBudgetConfig(
+                monthKey = "2026-12",
+                initialAssignedMinor = 23_000L, // $10.00 / active day across 23 Mon-Fri days
+                currentAssignedMinor = 23_000L,
+                activeDaysMask = Temporal.ACTIVE_DAYS_MON_FRI,
+                rolloverCeilingMinor = 500L,
+            ),
+            transactions = listOf(
+                BudgetTransactionInput(id = "r1", logicalDate = "2026-12-01", homeAmountMinor = 200L), // $8 unspent -> capped to $5
+            ),
+        )
+        val dec1 = ceilingRollover.daily.first { it.date == "2026-12-01" }
+        val dec2 = ceilingRollover.daily.first { it.date == "2026-12-02" }
+        assertEquals(500L, dec1.endOfDayRolloverMinor)
+        assertEquals(1_500L, dec2.effectiveAllowanceMinor)
+        assertEquals(800L, BudgetEngine.computeTodaySafeToSpend(ceilingRollover, "2026-12-01").safeToSpendMinor)
+        assertEquals(500L, BudgetEngine.computeTodaySafeToSpend(ceilingRollover, "2026-12-02").rolledInFromPriorDayMinor)
+
+        // 4. OverspendHandling.RESET_AT_CUTOFF resets daily deficit at cutoff instead of deducting from tomorrow
+        val resetRollover = BudgetEngine.computeMonthlyRollover(
+            config = MonthlyBudgetConfig(
+                monthKey = "2026-12",
+                initialAssignedMinor = 23_000L,
+                currentAssignedMinor = 23_000L,
+                activeDaysMask = Temporal.ACTIVE_DAYS_MON_FRI,
+                overspendHandling = OverspendHandling.RESET_AT_CUTOFF,
+            ),
+            transactions = listOf(
+                BudgetTransactionInput(id = "o1", logicalDate = "2026-12-01", homeAmountMinor = 1_600L), // -$6 deficit
+            ),
+        )
+        val resetDec1 = resetRollover.daily.first { it.date == "2026-12-01" }
+        val resetDec2 = resetRollover.daily.first { it.date == "2026-12-02" }
+        assertEquals(0L, resetDec1.endOfDayRolloverMinor)
+        assertEquals(1_000L, resetDec2.effectiveAllowanceMinor)
+        assertEquals(-600L, BudgetEngine.computeTodaySafeToSpend(resetRollover, "2026-12-01").safeToSpendMinor)
+        assertEquals(0L, BudgetEngine.computeTodaySafeToSpend(resetRollover, "2026-12-02").rolledInFromPriorDayMinor)
+
+        // 5. Stats result carries exact virtualRoundUpMinor
+        val stats = BudgetEngine.computeMonthlyStats(
+            monthKey = "2026-12",
+            budget = MonthlyBudgetConfig(
+                monthKey = "2026-12",
+                initialAssignedMinor = 23_000L,
+                currentAssignedMinor = 23_000L,
+            ),
+            monthTransactions = listOf(
+                BudgetTransactionInput(id = "u1", logicalDate = "2026-12-01", homeAmountMinor = 475L),
+                BudgetTransactionInput(id = "u2", logicalDate = "2026-12-02", homeAmountMinor = 1230L),
+            ),
+            sixMonthBudgets = emptyMap(),
+            sixMonthTransactions = emptyList(),
+            includeExcluded = false,
+        )
+        assertEquals(95L, stats.virtualRoundUpMinor) // 25c + 70c
+    }
 }

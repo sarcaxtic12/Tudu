@@ -233,6 +233,25 @@ interface RawNotificationOutboxDao {
     suspend fun pruneSentBefore(beforeUtc: Long): Int
 }
 
+/** Pinned user_settings DAO (strictly excluded from EvictionDao 95-day cleanup). */
+@Dao
+interface UserSettingsDao {
+    @Upsert
+    suspend fun upsert(settings: UserSettingsEntity)
+
+    @Query("SELECT * FROM user_settings WHERE id = :id LIMIT 1")
+    suspend fun getById(id: String = "default"): UserSettingsEntity?
+
+    @Query("SELECT * FROM user_settings WHERE id = :id LIMIT 1")
+    fun observeById(id: String = "default"): Flow<UserSettingsEntity?>
+
+    @Query("UPDATE user_settings SET sync_state = 'synced', server_seq = :serverSeq WHERE id = :id")
+    suspend fun markSynced(id: String, serverSeq: Long)
+
+    @Query("SELECT COUNT(*) FROM user_settings")
+    suspend fun countAll(): Int
+}
+
 @Dao
 interface SyncOutboxDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)

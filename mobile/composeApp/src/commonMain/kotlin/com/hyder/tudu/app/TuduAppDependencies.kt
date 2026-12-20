@@ -3,17 +3,24 @@ package com.hyder.tudu.app
 import com.hyder.tudu.data.FocusRepository
 import com.hyder.tudu.data.SpendRepository
 import com.hyder.tudu.data.TaskRepository
+import com.hyder.tudu.data.UserSettingsRepository
 import com.hyder.tudu.shared.AppHaptics
 import com.hyder.tudu.shared.AppPreferencesStore
+import com.hyder.tudu.shared.AvatarPickerBridge
 import com.hyder.tudu.shared.CsvFilePickerBridge
 import com.hyder.tudu.shared.LiveTimerBridge
+import com.hyder.tudu.shared.NoOpAvatarPickerBridge
+import com.hyder.tudu.shared.NoOpSpendAlertsBridge
+import com.hyder.tudu.shared.NoOpWorkspaceSnapshotBridge
 import com.hyder.tudu.shared.PlatformPermissionsBridge
 import com.hyder.tudu.shared.SecureTokenStore
+import com.hyder.tudu.shared.SpendAlertsBridge
 import com.hyder.tudu.shared.SyncTrigger
 import com.hyder.tudu.shared.TaskReminderBridge
 import com.hyder.tudu.shared.Temporal
 import com.hyder.tudu.shared.TransactionIngestSource
 import com.hyder.tudu.shared.UserPreferencesSnapshot
+import com.hyder.tudu.shared.WorkspaceSnapshotBridge
 import com.hyder.tudu.shared.sync.ArchivePager
 import com.hyder.tudu.shared.sync.MutableServerEndpointProvider
 import com.hyder.tudu.shared.sync.TuduSyncApiClient
@@ -27,6 +34,7 @@ data class TuduAppDependencies(
     val taskRepository: TaskRepository,
     val focusRepository: FocusRepository,
     val spendRepository: SpendRepository,
+    val userSettingsRepository: UserSettingsRepository? = null,
     val haptics: AppHaptics? = null,
     val liveTimerBridge: LiveTimerBridge? = null,
     val reminderBridge: TaskReminderBridge? = null,
@@ -39,6 +47,9 @@ data class TuduAppDependencies(
     val transactionArchivePagerFactory: (() -> ArchivePager?)? = null,
     val ingestSource: TransactionIngestSource? = null,
     val csvFilePicker: CsvFilePickerBridge? = null,
+    val workspaceSnapshotBridge: WorkspaceSnapshotBridge = NoOpWorkspaceSnapshotBridge,
+    val avatarPickerBridge: AvatarPickerBridge = NoOpAvatarPickerBridge,
+    val spendAlertsBridge: SpendAlertsBridge = NoOpSpendAlertsBridge,
     val healthClientFactory: (() -> TuduSyncApiClient?) = { null },
     val clockUtcMs: () -> Long,
     val tzIanaProvider: () -> String = { Temporal.DEFAULT_TZ_IANA },

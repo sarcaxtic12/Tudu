@@ -573,5 +573,200 @@ describe('Canadian Transaction Pipeline', () => {
         db.close();
       }
     });
+
+    it('honors spend_settings_json for auto-approve, auto-tag toggle, card hold toggle, hold auto-release, and POST /api/v1/spend/reset', async () => {
+      const db = new TuduDatabase(':memory:');
+      const config = loadConfig({
+        NODE_ENV: 'test',
+        TUDU_API_TOKEN: TEST_TOKEN,
+        TUDU_DB_PATH: ':memory:',
+      });
+      const app = createApp(config, { database: db });
+      const spendRepo = new SpendRepo(db);
+
+      const setSpendSettings = async (settings: Record<string, unknown>) => {
+        const res = await request(app)
+          .post('/api/v1/sync/push')
+          .set('Authorization', `Bearer ${TEST_TOKEN}`)
+          .send({
+            client_id: 'pixel-9',
+            mutations: [
+              {
+                mutation_id: `mut-${Date.now()}-${Math.random()}`,
+                entity_type: 'user_settings',
+                entity_id: 'default',
+                op: 'upsert',
+                payload: {
+                  spend_settings_json: JSON.stringify(settings),
+                },
+              },
+            ],
+          });
+        expect(res.status).toBe(200);
+      };
+
+      try {
+        // 1. require_pending_approval=false auto-approves high-confidence non-excluded captures to POSTED
+        await setSpendSettings({
+          require_pending_approval: false,
+          auto_tag_by_merchant: true,
+          auto_detect_card_holds: true,
+          hold_auto_release_hours: 48,
+        });
+
+        const nowUtc = Date.now();
+        const highConfRes = await request(app)
+          .post('/api/v1/notifications/ingest')
+          .set('Authorization', `Bearer ${TEST_TOKEN}`)
+          .send({
+            package_name: 'com.google.android.apps.walletnfcrel',
+            title: 'Tim Hortons',
+            body: '$4.75 • Visa •••• 4321',
+            posted_at_utc: nowUtc - 60_000,
+            tz_iana: 'America/Toronto',
+          });
+        expect(highConfRes.status).toBe(201);
+        expect(highConfRes.body.status).toBe('posted');
+        expect(spendRepo.getTransactionById(highConfRes.body.transaction_id)?.status).toBe('POSTED');
+
+        // Low-confidence unknown merchant stays PENDING_INBOX even with require_pending_approval=false
+        const lowConfRes = await request(app)
+          .post('/api/v1/notifications/ingest')
+          .set('Authorization', `Bearer ${TEST_TOKEN}`)
+          .send({
+            package_name: 'com.google.android.apps.walletnfcrel',
+            title: 'Zyx Mystery Vendor',
+            body: '$12.00 • Visa •••• 4321',
+            posted_at_utc: nowUtc - 50_000,
+            tz_iana: 'America/Toronto',
+          });
+        expect(lowConfRes.status).toBe(201);
+        expect(lowConfRes.body.status).toBe('pending_inbox');
+        expect(spendRepo.getTransactionById(lowConfRes.body.transaction_id)?.status).toBe('PENDING_INBOX');
+
+        // Large excluded purchase ($200 >= $150) stays PENDING_INBOX even with high confidence
+        const largeRes = await request(app)
+          .post('/api/v1/notifications/ingest')
+          .set('Authorization', `Bearer ${TEST_TOKEN}`)
+          .send({
+            package_name: 'com.google.android.apps.walletnfcrel',
+            title: 'Loblaws',
+            body: '$200.00 • Visa •••• 4321',
+            posted_at_utc: nowUtc - 40_000,
+            tz_iana: 'America/Toronto',
+          });
+        expect(largeRes.status).toBe(201);
+        expect(largeRes.body.status).toBe('pending_inbox');
+        expect(spendRepo.getTransactionById(largeRes.body.transaction_id)?.is_excluded_large).toBe(1);
+
+        // 2. Stale unmatched hold older than 48h auto-releases on GET /api/v1/inbox while fresh hold stays
+        const staleHoldRes = await request(app)
+          .post('/api/v1/notifications/ingest')
+          .set('Authorization', `Bearer ${TEST_TOKEN}`)
+          .send({
+            package_name: 'com.google.android.apps.walletnfcrel',
+            title: 'Shell',
+            body: '$100.00 • Visa •••• 4321',
+            posted_at_utc: nowUtc - 50 * 3_600_000, // 50h old (> 48h window)
+            tz_iana: 'America/Toronto',
+          });
+        expect(staleHoldRes.status).toBe(201);
+        const staleHoldId = staleHoldRes.body.transaction_id as string;
+        expect(spendRepo.getTransactionById(staleHoldId)?.status).toBe('PROVISIONAL_HOLD');
+
+        const freshHoldRes = await request(app)
+          .post('/api/v1/notifications/ingest')
+          .set('Authorization', `Bearer ${TEST_TOKEN}`)
+          .send({
+            package_name: 'com.google.android.apps.walletnfcrel',
+            title: 'Esso',
+            body: '$100.00 • Visa •••• 4321',
+            posted_at_utc: nowUtc - 10 * 3_600_000, // 10h old (< 48h window)
+            tz_iana: 'America/Toronto',
+          });
+        expect(freshHoldRes.status).toBe(201);
+        const freshHoldId = freshHoldRes.body.transaction_id as string;
+
+        const inboxRes = await request(app)
+          .get('/api/v1/inbox')
+          .set('Authorization', `Bearer ${TEST_TOKEN}`);
+        expect(inboxRes.status).toBe(200);
+        expect(spendRepo.getTransactionById(staleHoldId)?.status).toBe('PREAUTH_RELEASE');
+        expect(spendRepo.getTransactionById(freshHoldId)?.status).toBe('PROVISIONAL_HOLD');
+        const inboxIds = inboxRes.body.items.map((i: { id: string }) => i.id);
+        expect(inboxIds).not.toContain(staleHoldId);
+        expect(inboxIds).toContain(freshHoldId);
+
+        // 3. auto_tag_by_merchant=false skips categorization & auto_detect_card_holds=false skips hold tagging
+        await setSpendSettings({
+          require_pending_approval: true,
+          auto_tag_by_merchant: false,
+          auto_detect_card_holds: false,
+          hold_auto_release_hours: 72,
+        });
+
+        const noTagHoldRes = await request(app)
+          .post('/api/v1/notifications/ingest')
+          .set('Authorization', `Bearer ${TEST_TOKEN}`)
+          .send({
+            package_name: 'com.google.android.apps.walletnfcrel',
+            title: 'Petro Canada',
+            body: '$100.00 • Visa •••• 4321',
+            posted_at_utc: nowUtc - 10_000,
+            tz_iana: 'America/Toronto',
+          });
+        expect(noTagHoldRes.status).toBe(201);
+        expect(noTagHoldRes.body.categorization.coreCategory).toBe('UNCATEGORIZED');
+        expect(noTagHoldRes.body.categorization.confidence).toBe(0);
+        expect(spendRepo.getTransactionById(noTagHoldRes.body.transaction_id)?.status).toBe('PENDING_INBOX');
+
+        // 4. POST /api/v1/spend/reset: requires auth + { confirm: true }, soft-deletes active txs & resets checkpoints
+        expect((await request(app).post('/api/v1/spend/reset').send({ confirm: true })).status).toBe(401);
+        expect(
+          (
+            await request(app)
+              .post('/api/v1/spend/reset')
+              .set('Authorization', `Bearer ${TEST_TOKEN}`)
+              .send({ confirm: false })
+          ).status,
+        ).toBe(400);
+
+        // Seed a balance checkpoint to verify reset clears it
+        const envId = 'env-reset-test';
+        spendRepo.upsertEnvelope({ id: envId, name: 'Operating' }, 1);
+        db.db
+          .prepare(
+            `INSERT INTO balance_checkpoints (client_id, envelope_id, as_of_date, opening_balance_minor, as_of_server_seq)
+             VALUES ('pixel-9', ?, '2026-10-01', 9900, 1)`,
+          )
+          .run(envId);
+
+        const seqBeforeReset = Number(
+          db.getRow('SELECT COALESCE(MAX(server_seq), 0) AS s FROM sync_changelog')?.s ?? 0,
+        );
+        const resetRes = await request(app)
+          .post('/api/v1/spend/reset')
+          .set('Authorization', `Bearer ${TEST_TOKEN}`)
+          .send({ confirm: true });
+        expect(resetRes.status).toBe(200);
+        expect(resetRes.body.ok).toBe(true);
+        expect(resetRes.body.cleared_transactions).toBe(6);
+
+        expect(spendRepo.listActiveTransactions()).toHaveLength(0);
+        expect(db.getAll('SELECT * FROM balance_checkpoints')).toHaveLength(0);
+
+        // Sync pull after reset receives delete changelog entries for all cleared transactions
+        const pullAfterReset = await request(app)
+          .get(`/api/v1/sync/pull?cursor=${seqBeforeReset}&floor_date=2020-01-01`)
+          .set('Authorization', `Bearer ${TEST_TOKEN}`);
+        expect(pullAfterReset.status).toBe(200);
+        const deleteEvents = pullAfterReset.body.changes.filter(
+          (c: { entity_type: string; op: string }) => c.entity_type === 'transaction' && c.op === 'delete',
+        );
+        expect(deleteEvents).toHaveLength(6);
+      } finally {
+        db.close();
+      }
+    });
   });
 });

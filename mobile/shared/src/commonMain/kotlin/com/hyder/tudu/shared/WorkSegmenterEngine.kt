@@ -78,6 +78,8 @@ data class SegmenterConfig(
     val smallTailMergeThresholdMinutes: Int = 10,
     val minWorkBlockMinutes: Int = 5,
     val perBreakOverrides: Map<Int, BreakOverride> = emptyMap(), // keyed by break slot index (0-based)
+    val breakDurationOverrides: Map<Int, Int> = emptyMap(), // keyed by break slot index (0 = skip, >0 = custom minutes)
+    val earlyFinishBankedMinutes: Int = 0,
 )
 
 data class FocusPauseEntry(
@@ -107,6 +109,8 @@ data class ScheduledBlock(
     val pauseCount: Int = 0,
     val terminationReason: TerminationReason? = null,
     val isCustomBreak: Boolean = false,
+    val isCustomOverride: Boolean = isCustomBreak,
+    val breakSlotIndex: Int? = null,
 ) {
     val plannedMinutes: Int get() = (plannedSec / 60L).toInt()
     val remainingSec: Long get() = (plannedSec - actualActiveSec).coerceAtLeast(0L)
@@ -140,6 +144,7 @@ data class SegmenterSessionState(
     val pauses: List<FocusPauseEntry> = emptyList(),
     val activePrompt: SegmenterPrompt? = null,
     val bankedBufferSec: Long = 0L,
+    val earlyFinishBankedMinutes: Int = (bankedBufferSec / 60L).toInt(),
     val deferredTaskIds: List<String> = emptyList(),
     val keepGoingStopwatch: Boolean = false,
 ) {
@@ -153,6 +158,21 @@ data class SegmenterSessionState(
 
     val projectedEndMinuteOfDay: Int
         get() = blocks.lastOrNull()?.endMinuteOfDay ?: config.window.startMinuteOfDay
+
+    /**
+     * Total remaining scheduled break minutes plus any banked early-finish minutes.
+     */
+    val breakBankMinutes: Int
+        get() {
+            val remainingBreakMin = blocks
+                .filter {
+                    it.kind == SegmentKind.BREAK &&
+                        (it.status == BlockStatus.UPCOMING || it.status == BlockStatus.ACTIVE || it.status == BlockStatus.PAUSED)
+                }
+                .sumOf { it.plannedMinutes }
+            val bankedMin = maxOf(earlyFinishBankedMinutes, (bankedBufferSec / 60L).toInt())
+            return remainingBreakMin + bankedMin
+        }
 }
 
 object WorkSegmenterEngine {
@@ -176,7 +196,13 @@ object WorkSegmenterEngine {
         tasks: List<SegmenterTaskInput>,
     ): SegmenterSessionState {
         if (tasks.isEmpty()) {
-            return SegmenterSessionState(config = config, blocks = emptyList())
+            val initialBankedMin = config.earlyFinishBankedMinutes.coerceAtLeast(0)
+            return SegmenterSessionState(
+                config = config,
+                blocks = emptyList(),
+                bankedBufferSec = initialBankedMin * 60L,
+                earlyFinishBankedMinutes = initialBankedMin,
+            )
         }
 
         val rawWorkSlices = when (config.mode) {
@@ -190,16 +216,20 @@ object WorkSegmenterEngine {
             startMinuteOfDay = config.window.startMinuteOfDay,
             defaultBreakMinutes = config.defaultBreakMinutes,
             perBreakOverrides = config.perBreakOverrides,
+            breakDurationOverrides = config.breakDurationOverrides,
         )
 
         val projectedEnd = scheduled.lastOrNull()?.endMinuteOfDay ?: config.window.startMinuteOfDay
         val overflowMin = projectedEnd - config.window.endMinuteOfDay
         val prompt = if (overflowMin > 0) SegmenterPrompt.Overflow(overflowMin) else null
+        val initialBankedMin = config.earlyFinishBankedMinutes.coerceAtLeast(0)
 
         return SegmenterSessionState(
             config = config,
             blocks = scheduled,
             activePrompt = prompt,
+            bankedBufferSec = initialBankedMin * 60L,
+            earlyFinishBankedMinutes = initialBankedMin,
         )
     }
 
@@ -599,8 +629,10 @@ object WorkSegmenterEngine {
                 state.copy(blocks = rippled, activePrompt = null)
             }
             EarlyCompletionResolution.BANK_BUFFER -> {
+                val nextBankedSec = state.bankedBufferSec + prompt.reclaimedSec
                 state.copy(
-                    bankedBufferSec = state.bankedBufferSec + prompt.reclaimedSec,
+                    bankedBufferSec = nextBankedSec,
+                    earlyFinishBankedMinutes = (nextBankedSec / 60L).toInt(),
                     activePrompt = null,
                 )
             }
@@ -648,13 +680,27 @@ object WorkSegmenterEngine {
         if (idx < 0) return state
         val clampedMin = max(1, newMinutes)
         val mutable = state.blocks.toMutableList()
-        mutable[idx] = mutable[idx].copy(plannedSec = clampedMin * 60L, isCustomBreak = mutable[idx].kind == SegmentKind.BREAK)
+        val isBreak = mutable[idx].kind == SegmentKind.BREAK
+        mutable[idx] = mutable[idx].copy(
+            plannedSec = clampedMin * 60L,
+            isCustomBreak = isBreak,
+            isCustomOverride = isBreak,
+        )
         val rippled = if (idx == 0) {
             rippleTimestamps(mutable, state.config.window.startMinuteOfDay)
         } else {
             rippleDownstreamFrom(mutable, idx - 1)
         }
-        return state.copy(blocks = rippled)
+        val slotIdx = mutable[idx].breakSlotIndex
+        val nextOverrides = if (isBreak && slotIdx != null) {
+            state.config.breakDurationOverrides + (slotIdx to clampedMin)
+        } else {
+            state.config.breakDurationOverrides
+        }
+        return state.copy(
+            config = state.config.copy(breakDurationOverrides = nextOverrides),
+            blocks = rippled,
+        )
     }
 
     /**
@@ -668,16 +714,22 @@ object WorkSegmenterEngine {
         val idx = state.blocks.indexOfFirst { it.id == breakBlockId && it.kind == SegmentKind.BREAK && it.status == BlockStatus.UPCOMING }
         if (idx < 0) return state
         val mutable = state.blocks.toMutableList()
+        val targetBlock = mutable[idx]
+        val slotIdx = targetBlock.breakSlotIndex
+        val nextOverrides = state.config.breakDurationOverrides.toMutableMap()
         when (override) {
             is BreakOverride.Minutes -> {
-                mutable[idx] = mutable[idx].copy(
+                mutable[idx] = targetBlock.copy(
                     plannedSec = override.minutes * 60L,
                     title = "${override.minutes}m Break · Custom",
                     isCustomBreak = true,
+                    isCustomOverride = true,
                 )
+                if (slotIdx != null) nextOverrides[slotIdx] = override.minutes
             }
             BreakOverride.Skip -> {
                 mutable.removeAt(idx)
+                if (slotIdx != null) nextOverrides[slotIdx] = 0
             }
         }
         val rippled = if (idx == 0) {
@@ -685,7 +737,55 @@ object WorkSegmenterEngine {
         } else {
             rippleDownstreamFrom(mutable, idx - 1)
         }
-        return state.copy(blocks = rippled)
+        return state.copy(
+            config = state.config.copy(breakDurationOverrides = nextOverrides),
+            blocks = rippled,
+        )
+    }
+
+    /**
+     * Overrides a break slot by its 0-based [breakSlotIndex] with [overrideMinutes] (`0` skips the break;
+     * `null` resets to default break duration), dynamically shifting all downstream block start/end times.
+     */
+    fun overrideBreakDuration(
+        state: SegmenterSessionState,
+        breakSlotIndex: Int,
+        overrideMinutes: Int?,
+    ): SegmenterSessionState {
+        val nextOverrides = state.config.breakDurationOverrides.toMutableMap()
+        if (overrideMinutes == null) {
+            nextOverrides.remove(breakSlotIndex)
+        } else {
+            nextOverrides[breakSlotIndex] = overrideMinutes.coerceIn(0, 60)
+        }
+        val breakIdx = state.blocks.indexOfFirst {
+            it.kind == SegmentKind.BREAK && it.breakSlotIndex == breakSlotIndex && it.status == BlockStatus.UPCOMING
+        }
+        if (breakIdx < 0) {
+            return state.copy(config = state.config.copy(breakDurationOverrides = nextOverrides))
+        }
+        val mutable = state.blocks.toMutableList()
+        val effectiveMin = overrideMinutes?.coerceIn(0, 60) ?: state.config.defaultBreakMinutes
+        if (effectiveMin <= 0) {
+            mutable.removeAt(breakIdx)
+        } else {
+            val isCustom = overrideMinutes != null
+            mutable[breakIdx] = mutable[breakIdx].copy(
+                plannedSec = effectiveMin * 60L,
+                title = if (isCustom) "${effectiveMin}m Break · Custom" else "${effectiveMin}m Break · Auto",
+                isCustomBreak = isCustom,
+                isCustomOverride = isCustom,
+            )
+        }
+        val rippled = if (breakIdx == 0) {
+            rippleTimestamps(mutable, state.config.window.startMinuteOfDay)
+        } else {
+            rippleDownstreamFrom(mutable, breakIdx - 1)
+        }
+        return state.copy(
+            config = state.config.copy(breakDurationOverrides = nextOverrides),
+            blocks = rippled,
+        )
     }
 
     // --- Internal Scheduling Helpers ---
@@ -750,6 +850,7 @@ object WorkSegmenterEngine {
         startMinuteOfDay: Int,
         defaultBreakMinutes: Int,
         perBreakOverrides: Map<Int, BreakOverride>,
+        breakDurationOverrides: Map<Int, Int> = emptyMap(),
     ): List<ScheduledBlock> {
         val out = mutableListOf<ScheduledBlock>()
         var cursorMin = startMinuteOfDay
@@ -771,14 +872,15 @@ object WorkSegmenterEngine {
             cursorMin = endMin
 
             if (i < workSlices.lastIndex) {
-                val override = perBreakOverrides[i]
-                val breakMin = when (override) {
-                    is BreakOverride.Minutes -> override.minutes
-                    BreakOverride.Skip -> 0
-                    null -> defaultBreakMinutes
+                val explicitOverride = perBreakOverrides[i]
+                val durationOverride = breakDurationOverrides[i]
+                val (breakMin, isCustom) = when {
+                    explicitOverride is BreakOverride.Minutes -> explicitOverride.minutes to true
+                    explicitOverride is BreakOverride.Skip -> 0 to true
+                    durationOverride != null -> durationOverride.coerceIn(0, 60) to true
+                    else -> defaultBreakMinutes to false
                 }
                 if (breakMin > 0) {
-                    val isCustom = override is BreakOverride.Minutes
                     val bEnd = cursorMin + breakMin
                     out.add(
                         ScheduledBlock(
@@ -790,6 +892,8 @@ object WorkSegmenterEngine {
                             startMinuteOfDay = cursorMin,
                             endMinuteOfDay = bEnd,
                             isCustomBreak = isCustom,
+                            isCustomOverride = isCustom,
+                            breakSlotIndex = i,
                         ),
                     )
                     cursorMin = bEnd

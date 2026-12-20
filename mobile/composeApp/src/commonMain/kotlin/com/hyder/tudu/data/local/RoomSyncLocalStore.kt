@@ -2,7 +2,10 @@ package com.hyder.tudu.data.local
 
 import androidx.room3.immediateTransaction
 import androidx.room3.useWriterConnection
+import com.hyder.tudu.shared.ReminderPreset
+import com.hyder.tudu.shared.TaskPriority
 import com.hyder.tudu.shared.Temporal
+import com.hyder.tudu.shared.UserSettingsDocument
 import com.hyder.tudu.shared.UuidV7
 import com.hyder.tudu.shared.sync.AppliedMutationResultDto
 import com.hyder.tudu.shared.sync.ChangelogRowDto
@@ -18,6 +21,8 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.longOrNull
+import kotlin.time.ExperimentalTime
+import kotlin.time.Instant
 
 data class EvictionSummary(
     val cutoffDate: String,
@@ -227,8 +232,12 @@ class RoomSyncLocalStore(
             put("estimated_sec", task.estimatedSec?.let { JsonPrimitive(it) } ?: JsonNull)
             task.initialDueLocalDate?.let { put("initial_due_local_date", JsonPrimitive(it)) }
             put("due_local_date", task.dueLocalDate?.let { JsonPrimitive(it) } ?: JsonNull)
+            put("due_time_local", task.dueTimeLocal?.let { JsonPrimitive(it) } ?: JsonNull)
             put("reschedule_count", JsonPrimitive(task.rescheduleCount))
             put("reminder_at_utc", task.reminderAtUtc?.let { JsonPrimitive(it) } ?: JsonNull)
+            put("reminder_preset", JsonPrimitive(task.reminderPreset))
+            put("reminder_custom_value", task.reminderCustomValue?.let { JsonPrimitive(it) } ?: JsonNull)
+            put("reminder_custom_unit", task.reminderCustomUnit?.let { JsonPrimitive(it) } ?: JsonNull)
             put("notes", task.notes?.let { JsonPrimitive(it) } ?: JsonNull)
             put("subtasks_json", task.subtasksJson?.let { JsonPrimitive(it) } ?: JsonNull)
             put("tags_json", task.tagsJson?.let { JsonPrimitive(it) } ?: JsonNull)
@@ -241,6 +250,58 @@ class RoomSyncLocalStore(
             put("deleted_at_utc", task.deletedAtUtc?.let { JsonPrimitive(it) } ?: JsonNull)
         },
     )
+
+    /**
+     * Atomically commits the pinned `user_settings` singleton AND enqueues its UUIDv7 mutation to `sync_outbox`.
+     */
+    suspend fun commitUserSettingsWithOutbox(
+        settings: UserSettingsEntity,
+        nowUtc: Long,
+        op: String = "upsert",
+        mutationId: ByteArray = UuidV7.generateBytes(nowUtc),
+    ): UserSettingsEntity {
+        return db.useWriterConnection { transactor ->
+            transactor.immediateTransaction {
+                val existing = db.userSettingsDao().getById(settings.id)
+                val nextVersion = if (existing != null) existing.version + 1 else settings.version.coerceAtLeast(1)
+                val persisted = settings.copy(
+                    version = nextVersion,
+                    updatedAtUtc = nowUtc,
+                    syncState = "pending",
+                )
+                val payload = JsonObject(
+                    buildMap {
+                        put("id", JsonPrimitive(persisted.id))
+                        put("profile_json", JsonPrimitive(persisted.profileJson))
+                        put("preferences_json", JsonPrimitive(persisted.preferencesJson))
+                        put("spend_settings_json", JsonPrimitive(persisted.spendSettingsJson))
+                        put("app_settings_json", JsonPrimitive(persisted.appSettingsJson))
+                        put("base_tags_json", JsonPrimitive(persisted.baseTagsJson))
+                        put("custom_tags_json", JsonPrimitive(persisted.customTagsJson))
+                        put("avatar_data_uri", persisted.avatarDataUri?.let { JsonPrimitive(it) } ?: JsonNull)
+                        put("version", JsonPrimitive(persisted.version))
+                        put("updated_at_utc", JsonPrimitive(persisted.updatedAtUtc))
+                        put("deleted_at_utc", persisted.deletedAtUtc?.let { JsonPrimitive(it) } ?: JsonNull)
+                    },
+                )
+                db.userSettingsDao().upsert(persisted)
+                db.syncOutboxDao().enqueue(
+                    SyncOutboxEntity(
+                        mutationId = mutationId,
+                        entityType = ENTITY_TYPE_USER_SETTINGS,
+                        entityId = persisted.id.encodeToByteArray(),
+                        op = op,
+                        occurredAtUtc = nowUtc,
+                        logicalDate = null,
+                        payloadJson = payload.toString(),
+                        status = "pending",
+                        createdAtUtc = nowUtc,
+                    ),
+                )
+                persisted
+            }
+        }.also { db.invalidationTracker.refreshAsync() }
+    }
 
     /**
      * Atomically commits a local Transaction upsert/delete AND appends its UUIDv7 mutation to sync_outbox,
@@ -415,10 +476,15 @@ class RoomSyncLocalStore(
 
     override suspend fun getPendingOutboxBatch(limit: Int): List<PendingOutboxMutation> =
         db.syncOutboxDao().getPendingBatch(limit).map { row ->
+            val entityIdStr = if (row.entityType == ENTITY_TYPE_USER_SETTINGS || row.entityId.size != 16) {
+                row.entityId.decodeToString()
+            } else {
+                UuidV7.formatBytes(row.entityId)
+            }
             PendingOutboxMutation(
                 mutationId = UuidV7.formatBytes(row.mutationId),
                 entityType = row.entityType,
-                entityId = UuidV7.formatBytes(row.entityId),
+                entityId = entityIdStr,
                 op = row.op,
                 occurredAtUtc = row.occurredAtUtc,
                 logicalDate = row.logicalDate,
@@ -431,6 +497,12 @@ class RoomSyncLocalStore(
             transactor.immediateTransaction {
                 for (r in results) {
                     db.syncOutboxDao().markAcked(UuidV7.parseToBytes(r.mutationId))
+                    if (r.entityType == ENTITY_TYPE_USER_SETTINGS) {
+                        val keyBytes = r.entityId.encodeToByteArray()
+                        if (db.syncOutboxDao().countUnackedForEntity(keyBytes) > 0) continue
+                        db.userSettingsDao().markSynced(r.entityId, r.serverSeq)
+                        continue
+                    }
                     val entityBytes = UuidV7.parseToBytes(r.entityId)
                     // Guard: do NOT mark synced if a newer local mutation for this entity is still pending
                     if (db.syncOutboxDao().countUnackedForEntity(entityBytes) > 0) continue
@@ -482,6 +554,29 @@ class RoomSyncLocalStore(
                 snapshot.envelopes.forEach { applySingleEntity("envelope", it, snapshot.serverHeadSeq) }
                 snapshot.budgetAllocations.forEach { applySingleEntity("budget_allocation", it, snapshot.serverHeadSeq) }
                 snapshot.transactions.forEach { applySingleEntity("transaction", it, snapshot.serverHeadSeq) }
+
+                snapshot.userSettings?.let { us ->
+                    val keyBytes = us.id.encodeToByteArray()
+                    if (db.syncOutboxDao().countUnackedForEntity(keyBytes) == 0) {
+                        db.userSettingsDao().upsert(
+                            UserSettingsEntity(
+                                id = us.id,
+                                profileJson = us.profileJson,
+                                preferencesJson = us.preferencesJson,
+                                spendSettingsJson = us.spendSettingsJson,
+                                appSettingsJson = us.appSettingsJson,
+                                baseTagsJson = us.baseTagsJson,
+                                customTagsJson = us.customTagsJson,
+                                avatarDataUri = us.avatarDataUri,
+                                version = us.version,
+                                serverSeq = if (us.serverSeq > 0L) us.serverSeq else snapshot.serverHeadSeq,
+                                updatedAtUtc = us.updatedAtUtc,
+                                deletedAtUtc = us.deletedAtUtc,
+                                syncState = "synced",
+                            ),
+                        )
+                    }
+                }
 
                 db.pinnedSyncDao().upsertMerchantRules(
                     snapshot.userMerchantRules.map { r ->
@@ -569,6 +664,31 @@ class RoomSyncLocalStore(
     }
 
     private suspend fun applySingleEntity(entityType: String, obj: JsonObject, fallbackSeq: Long) {
+        if (entityType == ENTITY_TYPE_USER_SETTINGS) {
+            val settingsId = obj.str("id")?.takeIf { it.isNotBlank() } ?: UserSettingsDocument.DEFAULT_ID
+            val keyBytes = settingsId.encodeToByteArray()
+            if (db.syncOutboxDao().countUnackedForEntity(keyBytes) > 0) return
+            val seq = obj.lng("server_seq") ?: fallbackSeq
+            db.userSettingsDao().upsert(
+                UserSettingsEntity(
+                    id = settingsId,
+                    profileJson = obj.str("profile_json") ?: "{}",
+                    preferencesJson = obj.str("preferences_json") ?: "{}",
+                    spendSettingsJson = obj.str("spend_settings_json") ?: "{}",
+                    appSettingsJson = obj.str("app_settings_json") ?: "{}",
+                    baseTagsJson = obj.str("base_tags_json") ?: "[]",
+                    customTagsJson = obj.str("custom_tags_json") ?: "[]",
+                    avatarDataUri = obj.str("avatar_data_uri"),
+                    version = obj.int("version") ?: 1,
+                    serverSeq = seq,
+                    updatedAtUtc = obj.epochMs("updated_at_utc") ?: 0L,
+                    deletedAtUtc = obj.epochMs("deleted_at_utc"),
+                    syncState = "synced",
+                ),
+            )
+            return
+        }
+
         val idStr = obj.str("id") ?: return
         if (!UuidV7.isValid(idStr)) return
         val idBytes = UuidV7.parseToBytes(idStr)
@@ -582,13 +702,17 @@ class RoomSyncLocalStore(
                     id = idBytes,
                     recurrenceRuleId = obj.str("recurrence_rule_id"),
                     title = obj.str("title") ?: "Untitled",
-                    priority = obj.int("priority") ?: 3,
+                    priority = TaskPriority.fromWire(obj.int("priority") ?: 3).value,
                     status = obj.str("status") ?: "open",
                     estimatedSec = obj.int("estimated_sec"),
                     initialDueLocalDate = obj.str("initial_due_local_date"),
                     dueLocalDate = obj.str("due_local_date"),
+                    dueTimeLocal = obj.str("due_time_local"),
                     rescheduleCount = obj.int("reschedule_count") ?: 0,
                     reminderAtUtc = obj.lng("reminder_at_utc"),
+                    reminderPreset = ReminderPreset.fromWire(obj.str("reminder_preset")).wireValue,
+                    reminderCustomValue = obj.int("reminder_custom_value"),
+                    reminderCustomUnit = obj.str("reminder_custom_unit"),
                     notes = obj.str("notes"),
                     subtasksJson = obj.str("subtasks_json"),
                     tagsJson = obj.str("tags_json"),
@@ -713,4 +837,18 @@ class RoomSyncLocalStore(
     private fun JsonObject.str(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull
     private fun JsonObject.int(key: String): Int? = (this[key] as? JsonPrimitive)?.intOrNull
     private fun JsonObject.lng(key: String): Long? = (this[key] as? JsonPrimitive)?.longOrNull
+
+    @OptIn(ExperimentalTime::class)
+    private fun JsonObject.epochMs(key: String): Long? {
+        val prim = this[key] as? JsonPrimitive ?: return null
+        prim.longOrNull?.let { return it }
+        val raw = prim.contentOrNull?.trim().orEmpty()
+        if (raw.isEmpty()) return null
+        raw.toLongOrNull()?.let { return it }
+        return runCatching { Instant.parse(raw).toEpochMilliseconds() }.getOrNull()
+    }
+
+    companion object {
+        const val ENTITY_TYPE_USER_SETTINGS = "user_settings"
+    }
 }

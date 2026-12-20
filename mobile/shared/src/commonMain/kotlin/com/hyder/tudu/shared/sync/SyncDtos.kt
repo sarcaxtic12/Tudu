@@ -7,10 +7,76 @@ import com.hyder.tudu.shared.SixMonthColumnItem
 import com.hyder.tudu.shared.SpendStatsHero
 import com.hyder.tudu.shared.SpendStatsResult
 import com.hyder.tudu.shared.Temporal
+import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.descriptors.PrimitiveKind
+import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
+import kotlinx.serialization.descriptors.SerialDescriptor
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
+import kotlinx.serialization.json.JsonDecoder
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNames
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.longOrNull
+import kotlin.time.ExperimentalTime
+import kotlin.time.Instant
+
+@OptIn(ExperimentalTime::class)
+object FlexibleEpochMillisSerializer : KSerializer<Long> {
+    override val descriptor: SerialDescriptor = PrimitiveSerialDescriptor("FlexibleEpochMillis", PrimitiveKind.STRING)
+
+    override fun serialize(encoder: Encoder, value: Long) {
+        encoder.encodeLong(value)
+    }
+
+    override fun deserialize(decoder: Decoder): Long {
+        if (decoder is JsonDecoder) {
+            val elem = decoder.decodeJsonElement()
+            if (elem is JsonPrimitive) {
+                elem.longOrNull?.let { return it }
+                val raw = elem.contentOrNull?.trim().orEmpty()
+                if (raw.isNotEmpty()) {
+                    raw.toLongOrNull()?.let { return it }
+                    runCatching { Instant.parse(raw).toEpochMilliseconds() }.getOrNull()?.let { return it }
+                }
+            }
+            return 0L
+        }
+        return decoder.decodeLong()
+    }
+}
+
+@OptIn(ExperimentalTime::class)
+object NullableFlexibleEpochMillisSerializer : KSerializer<Long?> {
+    override val descriptor: SerialDescriptor = PrimitiveSerialDescriptor("NullableFlexibleEpochMillis", PrimitiveKind.STRING)
+
+    @OptIn(ExperimentalSerializationApi::class)
+    override fun serialize(encoder: Encoder, value: Long?) {
+        if (value == null) encoder.encodeNull() else encoder.encodeLong(value)
+    }
+
+    override fun deserialize(decoder: Decoder): Long? {
+        if (decoder is JsonDecoder) {
+            val elem = decoder.decodeJsonElement()
+            if (elem is JsonNull) return null
+            if (elem is JsonPrimitive) {
+                elem.longOrNull?.let { return it }
+                val raw = elem.contentOrNull?.trim().orEmpty()
+                if (raw.isEmpty()) return null
+                raw.toLongOrNull()?.let { return it }
+                return runCatching { Instant.parse(raw).toEpochMilliseconds() }.getOrNull()
+            }
+            return null
+        }
+        return decoder.decodeLong()
+    }
+}
 
 @Serializable
 data class SyncMutationDto(
@@ -95,6 +161,54 @@ data class UserMerchantRuleDto(
 )
 
 @Serializable
+data class TaskSyncDto(
+    @SerialName("id") val id: String,
+    @SerialName("recurrence_rule_id") val recurrenceRuleId: String? = null,
+    @SerialName("title") val title: String,
+    @SerialName("priority") val priority: Int = 3,
+    @SerialName("status") val status: String = "open",
+    @SerialName("estimated_sec") val estimatedSec: Int? = null,
+    @SerialName("initial_due_local_date") val initialDueLocalDate: String? = null,
+    @SerialName("due_local_date") val dueLocalDate: String? = null,
+    @SerialName("due_time_local") val dueTimeLocal: String? = null,
+    @SerialName("reschedule_count") val rescheduleCount: Int = 0,
+    @SerialName("reminder_at_utc") val reminderAtUtc: Long? = null,
+    @SerialName("reminder_preset") val reminderPreset: String = "off",
+    @SerialName("reminder_custom_value") val reminderCustomValue: Int? = null,
+    @SerialName("reminder_custom_unit") val reminderCustomUnit: String? = null,
+    @SerialName("notes") val notes: String? = null,
+    @SerialName("subtasks_json") val subtasksJson: String? = null,
+    @SerialName("tags_json") val tagsJson: String? = null,
+    @SerialName("created_at_utc") val createdAtUtc: Long,
+    @SerialName("created_tz_iana") val createdTzIana: String = Temporal.DEFAULT_TZ_IANA,
+    @SerialName("created_logical_date") val createdLogicalDate: String,
+    @SerialName("first_started_at_utc") val firstStartedAtUtc: Long? = null,
+    @SerialName("completed_at_utc") val completedAtUtc: Long? = null,
+    @SerialName("completed_logical_date") val completedLogicalDate: String? = null,
+    @SerialName("version") val version: Int = 1,
+    @SerialName("server_seq") val serverSeq: Long = 0L,
+    @SerialName("deleted_at_utc") val deletedAtUtc: Long? = null,
+)
+
+@Serializable
+data class UserSettingsSyncDto(
+    @SerialName("id") val id: String = "default",
+    @SerialName("profile_json") val profileJson: String = "{}",
+    @SerialName("preferences_json") val preferencesJson: String = "{}",
+    @SerialName("spend_settings_json") val spendSettingsJson: String = "{}",
+    @SerialName("app_settings_json") val appSettingsJson: String = "{}",
+    @SerialName("base_tags_json") val baseTagsJson: String = "[]",
+    @SerialName("custom_tags_json") val customTagsJson: String = "[]",
+    @SerialName("avatar_data_uri") val avatarDataUri: String? = null,
+    @SerialName("version") val version: Int = 1,
+    @SerialName("server_seq") val serverSeq: Long = 0L,
+    @Serializable(with = FlexibleEpochMillisSerializer::class)
+    @SerialName("updated_at_utc") val updatedAtUtc: Long = 0L,
+    @Serializable(with = NullableFlexibleEpochMillisSerializer::class)
+    @SerialName("deleted_at_utc") val deletedAtUtc: Long? = null,
+)
+
+@Serializable
 data class SyncBootstrapResponseDto(
     @SerialName("server_head_seq") val serverHeadSeq: Long,
     @SerialName("floor_date") val floorDate: String,
@@ -107,6 +221,39 @@ data class SyncBootstrapResponseDto(
     @SerialName("user_merchant_rules") val userMerchantRules: List<UserMerchantRuleDto> = emptyList(),
     @SerialName("monthly_metric_rollups") val monthlyMetricRollups: List<MonthlyMetricRollupDto> = emptyList(),
     @SerialName("balance_checkpoints") val balanceCheckpoints: List<BalanceCheckpointDto> = emptyList(),
+    @SerialName("user_settings") val userSettings: UserSettingsSyncDto? = null,
+)
+
+typealias SyncBootstrapResponse = SyncBootstrapResponseDto
+
+@Serializable
+data class ServerBackupResult(
+    @SerialName("ok") val ok: Boolean = true,
+    @SerialName("backup_path") val backupPath: String? = null,
+    @SerialName("retained") val retained: Int = 0,
+    @SerialName("pruned_count") val prunedCount: Int = 0,
+)
+
+@Serializable
+data class WorkspaceImportResult(
+    @SerialName("ok") val ok: Boolean = true,
+    @SerialName("imported_counts") val importedCounts: Map<String, Int> = emptyMap(),
+    @SerialName("server_head_seq") val serverHeadSeq: Long = 0L,
+)
+
+@Serializable
+data class SpendResetRequestDto(
+    @SerialName("confirm") val confirm: Boolean = true,
+)
+
+@Serializable
+data class SpendResetResult(
+    @SerialName("ok") val ok: Boolean = true,
+    @SerialName("cleared_transactions") val clearedTransactions: Int = 0,
+    @SerialName("deleted_transactions") val deletedTransactions: Int = 0,
+    @SerialName("deleted_splits") val deletedSplits: Int = 0,
+    @SerialName("deleted_allocations") val deletedAllocations: Int = 0,
+    @SerialName("server_head_seq") val serverHeadSeq: Long = 0L,
 )
 
 @Serializable
@@ -374,6 +521,7 @@ data class SixMonthColumnItemDto(
     val displayedSpendMinor: Long,
 )
 
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class SpendStatsResponseDto(
     val monthKey: String,
@@ -383,6 +531,9 @@ data class SpendStatsResponseDto(
     val categoryBreakdown: List<CategoryBreakdownItemDto> = emptyList(),
     val topMerchants: List<MerchantLeaderboardItemDto> = emptyList(),
     val sixMonthComparison: List<SixMonthColumnItemDto> = emptyList(),
+    @SerialName("virtual_round_up_minor")
+    @JsonNames("virtualRoundUpMinor")
+    val virtualRoundUpMinor: Long = 0L,
 ) {
     fun toDomain(): SpendStatsResult = SpendStatsResult(
         monthKey = monthKey,
@@ -439,5 +590,6 @@ data class SpendStatsResponseDto(
                 displayedSpendMinor = item.displayedSpendMinor,
             )
         },
+        virtualRoundUpMinor = virtualRoundUpMinor,
     )
 }

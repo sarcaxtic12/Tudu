@@ -4,6 +4,8 @@ import com.hyder.tudu.data.local.RoomSyncLocalStore
 import com.hyder.tudu.data.local.TaskEntity
 import com.hyder.tudu.data.local.TuduDatabase
 import com.hyder.tudu.shared.RecurrenceRule
+import com.hyder.tudu.shared.ReminderOffsetUnit
+import com.hyder.tudu.shared.ReminderPreset
 import com.hyder.tudu.shared.SyncTrigger
 import com.hyder.tudu.shared.TaskLifecycleEngine
 import com.hyder.tudu.shared.TaskPriority
@@ -11,6 +13,7 @@ import com.hyder.tudu.shared.TaskReminderBridge
 import com.hyder.tudu.shared.TaskSubtask
 import com.hyder.tudu.shared.Temporal
 import com.hyder.tudu.shared.UuidV7
+import com.hyder.tudu.shared.computeReminderAtUtcMillis
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.serialization.builtins.ListSerializer
@@ -31,8 +34,12 @@ data class TaskItem(
     val hasFocusSessions: Boolean = false,
     val initialDueLocalDate: String?,
     val dueLocalDate: String?,
+    val dueTimeLocal: String? = null,
     val rescheduleCount: Int,
     val reminderAtUtc: Long?,
+    val reminderPreset: ReminderPreset = ReminderPreset.OFF,
+    val reminderCustomValue: Int? = null,
+    val reminderCustomUnit: ReminderOffsetUnit? = null,
     val notes: String?,
     val subtasks: List<TaskSubtask>,
     val tags: List<String>,
@@ -54,14 +61,18 @@ data class TaskItem(
 data class TaskDraft(
     val id: String? = null,
     val title: String = "",
-    val priority: TaskPriority = TaskPriority.NORMAL,
+    val priority: TaskPriority = TaskPriority.NONE,
     val dueLocalDate: String? = null,
+    val dueTimeLocal: String? = null,
     val estimatedMinutes: Int? = null,
     val notes: String = "",
     val subtasks: List<TaskSubtask> = emptyList(),
     val tags: List<String> = emptyList(),
     val recurrence: RecurrenceRule? = null,
     val reminderAtUtc: Long? = null,
+    val reminderPreset: ReminderPreset = ReminderPreset.OFF,
+    val reminderCustomValue: Int? = null,
+    val reminderCustomUnit: ReminderOffsetUnit? = null,
     val scheduleIntoFocus: Boolean = false,
 )
 
@@ -120,6 +131,15 @@ class TaskRepository(
         val cleanTags = draft.tags.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
         val cleanSubtasks = draft.subtasks.filter { it.title.trim().isNotEmpty() }
 
+        val resolvedReminderAtUtc = draft.reminderAtUtc ?: computeReminderAtUtcMillis(
+            dueDate = draft.dueLocalDate,
+            dueTime = draft.dueTimeLocal,
+            timeZoneId = tzIana,
+            preset = draft.reminderPreset,
+            customValue = draft.reminderCustomValue,
+            customUnit = draft.reminderCustomUnit,
+        )
+
         val entity = TaskEntity(
             id = idBytes,
             recurrenceRuleId = draft.recurrence?.toWireString(),
@@ -129,8 +149,12 @@ class TaskRepository(
             estimatedSec = draft.estimatedMinutes?.takeIf { it > 0 }?.times(60),
             initialDueLocalDate = existing?.initialDueLocalDate ?: draft.dueLocalDate,
             dueLocalDate = draft.dueLocalDate,
+            dueTimeLocal = draft.dueTimeLocal?.trim()?.takeIf { it.isNotEmpty() },
             rescheduleCount = existing?.rescheduleCount ?: 0,
-            reminderAtUtc = draft.reminderAtUtc,
+            reminderAtUtc = resolvedReminderAtUtc,
+            reminderPreset = draft.reminderPreset.wireValue,
+            reminderCustomValue = draft.reminderCustomValue,
+            reminderCustomUnit = draft.reminderCustomUnit?.wireValue,
             notes = draft.notes.trim().takeIf { it.isNotEmpty() },
             subtasksJson = if (cleanSubtasks.isEmpty()) null else json.encodeToString(ListSerializer(TaskSubtask.serializer()), cleanSubtasks),
             tagsJson = if (cleanTags.isEmpty()) null else json.encodeToString(ListSerializer(String.serializer()), cleanTags),
@@ -204,17 +228,32 @@ class TaskRepository(
         if (markDone) {
             reminderBridge?.cancelReminder(taskId)
             val rule = RecurrenceRule.parse(existing.recurrenceRuleId)
-            if (rule != null) {
-                val nextDue = TaskLifecycleEngine.computeNextRecurrenceDueDate(
-                    rule = rule,
+            val nextDue = rule?.let {
+                TaskLifecycleEngine.computeNextRecurrenceDate(
+                    rule = it,
                     currentDueLocalDate = existing.dueLocalDate,
                     todayLogicalDate = todayLogicalDate,
                 )
+            }
+            if (rule != null && nextDue != null) {
                 val resetSubtasks = parseSubtasks(existing.subtasksJson)
                     .map { it.copy(completed = false) }
-                val nextReminder = existing.reminderAtUtc?.let { prevReminder ->
-                    val deltaDays = daysBetween(existing.dueLocalDate ?: todayLogicalDate, nextDue).coerceAtLeast(1)
-                    prevReminder + deltaDays * 86_400_000L
+                val existingPreset = ReminderPreset.fromWire(existing.reminderPreset)
+                val existingCustomUnit = ReminderOffsetUnit.fromWire(existing.reminderCustomUnit)
+                val nextReminder = if (existingPreset != ReminderPreset.OFF) {
+                    computeReminderAtUtcMillis(
+                        dueDate = nextDue,
+                        dueTime = existing.dueTimeLocal,
+                        timeZoneId = tzIana,
+                        preset = existingPreset,
+                        customValue = existing.reminderCustomValue,
+                        customUnit = existingCustomUnit,
+                    )
+                } else {
+                    existing.reminderAtUtc?.let { prevReminder ->
+                        val deltaDays = daysBetween(existing.dueLocalDate ?: todayLogicalDate, nextDue).coerceAtLeast(1)
+                        prevReminder + deltaDays * 86_400_000L
+                    }
                 }
                 val nextId = UuidV7.generateBytes(nowUtc + 1L)
                 val nextEntity = TaskEntity(
@@ -226,8 +265,12 @@ class TaskRepository(
                     estimatedSec = existing.estimatedSec,
                     initialDueLocalDate = nextDue,
                     dueLocalDate = nextDue,
+                    dueTimeLocal = existing.dueTimeLocal,
                     rescheduleCount = 0,
                     reminderAtUtc = nextReminder,
+                    reminderPreset = existing.reminderPreset,
+                    reminderCustomValue = existing.reminderCustomValue,
+                    reminderCustomUnit = existing.reminderCustomUnit,
                     notes = existing.notes,
                     subtasksJson = if (resetSubtasks.isEmpty()) null else json.encodeToString(ListSerializer(TaskSubtask.serializer()), resetSubtasks),
                     tagsJson = existing.tagsJson,
@@ -286,7 +329,7 @@ class TaskRepository(
         if (!UuidV7.isValid(taskId)) return null
         val existing = db.taskDao().getById(UuidV7.parseToBytes(taskId)) ?: return null
         val nextPriority = if (existing.priority == TaskPriority.HIGH.value) {
-            TaskPriority.NORMAL.value
+            TaskPriority.NONE.value
         } else {
             TaskPriority.HIGH.value
         }
@@ -390,8 +433,12 @@ class TaskRepository(
         hasFocusSessions = hasFocusSessions,
         initialDueLocalDate = initialDueLocalDate,
         dueLocalDate = dueLocalDate,
+        dueTimeLocal = dueTimeLocal,
         rescheduleCount = rescheduleCount,
         reminderAtUtc = reminderAtUtc,
+        reminderPreset = ReminderPreset.fromWire(reminderPreset),
+        reminderCustomValue = reminderCustomValue,
+        reminderCustomUnit = ReminderOffsetUnit.fromWire(reminderCustomUnit),
         notes = notes,
         subtasks = parseSubtasks(subtasksJson),
         tags = parseTags(tagsJson),
@@ -422,7 +469,7 @@ class TaskRepository(
     private fun daysBetween(fromIso: String, toIso: String): Int {
         var cursor = fromIso
         var days = 0
-        while (cursor < toIso && days < 31) {
+        while (cursor < toIso && days < 400) {
             cursor = Temporal.addDays(cursor, 1)
             days += 1
         }
