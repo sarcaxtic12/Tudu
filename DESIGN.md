@@ -7,7 +7,7 @@
 
 ## 1. Visual Philosophy & Non-Negotiables
 - **Calm, Institutional, Zero-Neon:** Matte 2D content cards with `20dp` rounded corners and crisp `1dp` hairline borders (`rgba(255,255,255,0.06)` dark / `#C7C6CB` at 40% light). No heavy drop shadows on content cards; elevation comes from surface stepping and hairline rims.
-- **Zero Material 3 Visual Chrome:** `:core:designsystem` and all feature UI modules depend strictly on `compose.runtime`, `compose.ui`, `compose.foundation`, and `compose.animation`. Zero `androidx.compose.material3` or `material-icons-extended`.
+- **Material 3 Boundary:** Material 3 is allowed strictly internally (`implementation` only, never `api`) inside `:core:designsystem` to power vetted interaction mechanics. `composeApp` and all feature UI modules remain 100% Material-3-free, and `material-icons-extended` is forbidden everywhere (use custom Canvas `TuduIcons`). See [docs/UI_UX_GUIDELINES.md](docs/UI_UX_GUIDELINES.md) for the universal primitive contract.
 - **Typography (`Inter` + Tabular Numerals):** Bundle `Inter` (`400, 500, 600, 700`) via Compose Resources. Every countdown timer, overtime stopwatch, CAD currency figure, date count, and chart axis MUST enforce `fontFeatureSettings = "tnum"`.
 - **Theme Polarity:** Ship **Dark Charcoal** + **Light Porcelain** + **System** toggle (plus high-contrast accessibility option).
 - **Zero Pie/Donut Charts:** Spend Stats strictly uses Cleveland–McGill-ranked linear bullet bars, cumulative pace lines, 100% horizontal pill strips, and aligned horizontal/vertical bars with CVD-safe hues and 45° diagonal hatching.
@@ -26,7 +26,7 @@
 | `bgSurface2` | `#292A2D` | `surface-container-high` (frosted pills, chips, icon circles) |
 | `bgSurface3` | `#343538` | `surface-container-highest` (active tab lens, progress tracks) |
 | `borderHairline` | `rgba(255,255,255,0.06)` | `.matte-card` 1dp border (`outline-variant` `#444749` at 15–30%) |
-| `borderGlassRim` | `rgba(255,255,255,0.14)` | Liquid Glass top specular inset rim (`0.16` on active pills) |
+| `borderGlassRim` | `rgba(255,255,255,0.14)` | Crisp `1dp` lighter outer outline on translucent pills (`0.16` on active pills) |
 | `textPrimary` | `#E3E2E6` | `on-surface` (body/headings; `#FFFFFF` reserved for hero timer/inverted CTA) |
 | `textSecondary` | `#C4C7C9` | `on-surface-variant` (subtitles, timestamps, metadata) |
 | `textMuted` | `#9E9FA2` | Calm neutral silver (lifted from `#8E9193` for WCAG 2.2 AA `>=4.5:1` across `bgSurface1..3` & APCA `>=49`) |
@@ -64,16 +64,19 @@
 
 ---
 
-## 3. Liquid Glass & Concentric Dock Geometry
-- **Surface Recipe:**
-  - Dark Dock: `#1F1F23` at `72%–78%` alpha, `20–24dp` backdrop blur (where supported; graceful frosted fallback on older Android), `1dp` top specular rim `rgba(255,255,255,0.14)`.
-  - Active Tab Lens: `rgba(255,255,255,0.12)` dark / `rgba(220,226,243,0.80)` light with `inset 0 1px 0 rgba(255,255,255,0.20)` top highlight.
-  - Light Porcelain Glass: `bgSurface2` at `70%` alpha with `20dp` blur + `180%` saturation.
-- **Concentric Corner Rule:** `R_outer = R_inner + P` (uniform padding `P`).
-  - Bottom-anchored unified concentric pill-in-a-pill dock (no detached hovering gaps, no neon rims).
-  - Lower Nav Pill: `60dp` tall, `6dp` padding around 3 equal-width `48dp`-tall tab capsules (`R_inner = 24dp`, `R_outer = 30dp`), strictly clearing Android's `48×48dp` touch target.
-  - Contextual Top Tray (Tasks / Focus / Spend Ledger): `44dp` visual height (`48dp` touch apron), centered grab handle (`32dp × 3.5dp`), hosting `+ Add task...` / `+ Log CAD expense...` or the live Focus mini-bar (`2dp` top progress hairline + block title + tabular `MM:SS` + Pause + trailing `+` satellite pill separated by `8dp` gap).
-  - Bottom Sheet / Dock Top Corners: `28dp` (`rounded-t-[28px]`).
+## 3. Liquid Glass & Floating Navigation Chrome
+- **Surface Recipe (No Top Specular Highlight Line):**
+  - Every pill and dock surface uses a **pure translucent tinted backdrop** paired with a **crisp `1dp` lighter outer outline** (`borderGlassRim`). Do **not** draw top-of-pill specular highlight lines.
+  - Dark Dock & Pills: `#1F1F23` at `72%–78%` alpha, `20–24dp` backdrop blur (graceful frosted fallback on older Android), `1dp` lighter outer outline `rgba(255,255,255,0.14)`.
+  - Active Tab Lens: `rgba(255,255,255,0.12)` dark / `rgba(220,226,243,0.80)` light with subtle `1dp` outer outline (`rgba(255,255,255,0.16)` dark).
+  - Light Porcelain Glass: `bgSurface2` at `70%` alpha with `20dp` blur + `180%` saturation and a crisp `1dp` lighter outer outline.
+- **Floating Left-Shifted Pill Navbar & Primary Action:**
+  - Bottom-anchored **floating left-shifted pill navbar** with **active-only labels** (inactive tabs display icon only; active tab expands smoothly to reveal its label).
+  - Paired on **Tasks** and **Spend** with a separate **`56dp` circular `+` pill** (`CircleShape`, `width == height`) separated by a clean gap on the trailing side.
+  - Lower Nav Pill: `60dp` tall, `6dp` padding around `48dp`-tall tab capsules (`R_inner = 24dp`, `R_outer = 30dp`), strictly clearing Android's `48×48dp` touch target.
+- **Compact Floating Active Timer Mini-Bar:**
+  - When a Focus session is active off-tab, float a compact mini-bar above the nav pill showing the block title, tabular `MM:SS` countdown (`tnum`), and direct Pause/Resume control, using the same translucent tinted backdrop + `1dp` lighter outer outline.
+- **Bottom Sheet Corners:** `28dp` (`rounded-t-[28px]`).
 
 ---
 

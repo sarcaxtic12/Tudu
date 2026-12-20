@@ -7,11 +7,12 @@ Live code, passing tests, and `mobile/gradle/libs.versions.toml` / `package.json
 - [ARCHITECTURE.md](ARCHITECTURE.md) — Monorepo codemap, Tier 2 monolith & offline-first KMP boundaries, port/Funnel invariants, 3-tier storage & 90-day sync contract.
 - [SPEC.md](SPEC.md) — Falsifiable functional & technical specification for Phases 1–4 (Tasks, Focus, Spend, API routes, SQLite DDL, Canadian dedup/categorization).
 - [DESIGN.md](DESIGN.md) & [tokens/tudu.tokens.json](tokens/tudu.tokens.json) — Distilled Stitch Liquid Glass tokens (Dark Charcoal + Light Porcelain), concentric dock geometry, `AppMotionScheme` springs.
+- [docs/UI_UX_GUIDELINES.md](docs/UI_UX_GUIDELINES.md) — Universal `:core:designsystem` primitive contract, control signifiers, pill geometry, and plain-language copywriting rules.
 - [AI_PROJECT_HANDBOOK.md](AI_PROJECT_HANDBOOK.md) — Living phase roadmap (Phases 0–4), ops runbook, and **Future v2: January 1 Year Wrapped** spec (do NOT build v2 in v1).
 - `Design html baseline/` — **Read-only** visual reference. Never delete, move, or overwrite files inside it.
 
 ## 3. Hard Guardrails (Mechanical & Architectural)
-- **Zero Material 3 in Shared UI:** Never import `androidx.compose.material3` or `material-icons-extended` in `mobile/core/designsystem` or any shared/feature Compose module. Use `AppTheme` and custom primitives on `compose.runtime`, `compose.ui`, `compose.foundation`, and `compose.animation`.
+- **Material 3 Boundary:** Material 3 is allowed strictly internally (`implementation` only, never `api`) inside `mobile/core/designsystem`. It is strictly forbidden in `mobile/composeApp` and all feature modules, and `material-icons-extended` is forbidden everywhere (use custom Canvas `TuduIcons`). Consumer modules use `AppTheme` and `:core:designsystem` primitives.
 - **Android Launch & Predictive Back Contract:** Keep `androidx.activity:activity-compose >= 1.12` (currently `1.13.1`) in `mobile/gradle/libs.versions.toml` so `ComponentActivity`/`MainActivity` implements `androidx.navigationevent.NavigationEventDispatcherOwner` before the first Compose frame invokes `NavigationBackHandler`, and keep `android:theme="@android:style/Theme.DeviceDefault.NoActionBar"` in `AndroidManifest.xml` (zero Material 3).
 - **Fail-Closed Server Auth:** Every `/api/*` route except `GET /api/health` (`{ ok, version }`) MUST enforce `Authorization: Bearer <TUDU_API_TOKEN>` via constant-time HMAC-SHA256 (`crypto.timingSafeEqual`).
 - **Centralized Config:** Never read `process.env` outside `server/src/config.ts` and `server/src/index.ts`.
