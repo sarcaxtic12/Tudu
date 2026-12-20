@@ -1027,6 +1027,8 @@ class SpendRepository(
             if (!UuidV7.isValid(dto.id)) continue
             val idBytes = UuidV7.parseToBytes(dto.id)
             if (db.syncOutboxDao().countUnackedForEntity(idBytes) > 0) continue
+            val existing = db.spendDao().getTransactionById(idBytes)
+            if (existing != null && existing.version > dto.version) continue
             db.spendDao().upsertTransaction(dto.toEntity(syncState = "synced"))
         }
     }

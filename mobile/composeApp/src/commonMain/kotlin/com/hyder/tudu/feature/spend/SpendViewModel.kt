@@ -28,6 +28,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -234,6 +236,7 @@ class SpendViewModel(
 
     private var activeArchivePager: ArchivePager? = null
     private var statsJob: Job? = null
+    private val inboxMutex = Mutex()
 
     private val initialToday: String = currentTodayLogicalDate()
     private val initialMonth: String = initialToday.take(7)
@@ -470,21 +473,23 @@ class SpendViewModel(
 
     fun unmergeTransaction(txIdOrPairId: String) {
         scope.launch {
-            repository.unmergeTransaction(txIdOrPairId)
-                .onSuccess {
-                    _uiState.update {
-                        it.copy(
-                            selectedTransaction = null,
-                            statusBanner = "Unmerged back into Pending Inbox",
-                        )
+            inboxMutex.withLock {
+                repository.unmergeTransaction(txIdOrPairId)
+                    .onSuccess {
+                        _uiState.update {
+                            it.copy(
+                                selectedTransaction = null,
+                                statusBanner = "Unmerged back into Pending Inbox",
+                            )
+                        }
+                        refreshInboxLocked()
                     }
-                    refreshInbox()
-                }
-                .onFailure { err ->
-                    _uiState.update {
-                        it.copy(statusBanner = err.message ?: "Unmerge requires server connection")
+                    .onFailure { err ->
+                        _uiState.update {
+                            it.copy(statusBanner = err.message ?: "Unmerge requires server connection")
+                        }
                     }
-                }
+            }
         }
     }
 
@@ -503,27 +508,35 @@ class SpendViewModel(
 
     fun refreshInbox() {
         scope.launch {
-            repository.refreshInbox().onSuccess { resp ->
-                _inputs.update { it.copy(reviewPairs = resp.reviewPairs) }
-                recomputeState()
+            inboxMutex.withLock {
+                refreshInboxLocked()
             }
+        }
+    }
+
+    private suspend fun refreshInboxLocked() {
+        repository.refreshInbox().onSuccess { resp ->
+            _inputs.update { it.copy(reviewPairs = resp.reviewPairs) }
+            recomputeState()
         }
     }
 
     fun approveAllPending() {
         scope.launch {
-            repository.approveAll()
-                .onSuccess { count ->
-                    _uiState.update {
-                        it.copy(
-                            statusBanner = if (count > 0) "Approved $count pending transactions" else "No pending transactions",
-                        )
+            inboxMutex.withLock {
+                repository.approveAll()
+                    .onSuccess { count ->
+                        _uiState.update {
+                            it.copy(
+                                statusBanner = if (count > 0) "Approved $count pending transactions" else "No pending transactions",
+                            )
+                        }
+                        refreshInboxLocked()
                     }
-                    refreshInbox()
-                }
-                .onFailure { err ->
-                    _uiState.update { it.copy(statusBanner = err.message ?: "Could not approve all") }
-                }
+                    .onFailure { err ->
+                        _uiState.update { it.copy(statusBanner = err.message ?: "Could not approve all") }
+                    }
+            }
         }
     }
 
@@ -534,38 +547,42 @@ class SpendViewModel(
         saveMerchantRule: Boolean,
     ) {
         scope.launch {
-            repository.approveTransaction(
-                txIdBytes = txIdBytes,
-                category = category,
-                isExcludedLarge = isExcludedLarge,
-                saveMerchantRule = saveMerchantRule,
-            ).onSuccess {
-                _uiState.update {
-                    it.copy(
-                        statusBanner = if (isExcludedLarge == true) {
-                            "Approved & excluded from operating budget"
-                        } else {
-                            "Transaction approved"
-                        },
-                    )
+            inboxMutex.withLock {
+                repository.approveTransaction(
+                    txIdBytes = txIdBytes,
+                    category = category,
+                    isExcludedLarge = isExcludedLarge,
+                    saveMerchantRule = saveMerchantRule,
+                ).onSuccess {
+                    _uiState.update {
+                        it.copy(
+                            statusBanner = if (isExcludedLarge == true) {
+                                "Approved & excluded from operating budget"
+                            } else {
+                                "Transaction approved"
+                            },
+                        )
+                    }
+                    refreshInboxLocked()
+                }.onFailure { err ->
+                    _uiState.update { it.copy(statusBanner = err.message ?: "Approval failed") }
                 }
-                refreshInbox()
-            }.onFailure { err ->
-                _uiState.update { it.copy(statusBanner = err.message ?: "Approval failed") }
             }
         }
     }
 
     fun dismissPendingItem(txIdBytes: ByteArray) {
         scope.launch {
-            repository.dismissTransaction(txIdBytes)
-                .onSuccess {
-                    _uiState.update { it.copy(statusBanner = "Capture dismissed") }
-                    refreshInbox()
-                }
-                .onFailure { err ->
-                    _uiState.update { it.copy(statusBanner = err.message ?: "Dismiss failed") }
-                }
+            inboxMutex.withLock {
+                repository.dismissTransaction(txIdBytes)
+                    .onSuccess {
+                        _uiState.update { it.copy(statusBanner = "Capture dismissed") }
+                        refreshInboxLocked()
+                    }
+                    .onFailure { err ->
+                        _uiState.update { it.copy(statusBanner = err.message ?: "Dismiss failed") }
+                    }
+            }
         }
     }
 
@@ -583,18 +600,20 @@ class SpendViewModel(
 
     private fun resolveReviewPairInternal(pairId: String, action: String, successMsg: String) {
         scope.launch {
-            repository.resolvePair(pairId, action)
-                .onSuccess {
-                    _inputs.update { inputs ->
-                        inputs.copy(reviewPairs = inputs.reviewPairs.filterNot { it.id == pairId })
+            inboxMutex.withLock {
+                repository.resolvePair(pairId, action)
+                    .onSuccess {
+                        _inputs.update { inputs ->
+                            inputs.copy(reviewPairs = inputs.reviewPairs.filterNot { it.id == pairId })
+                        }
+                        recomputeState()
+                        _uiState.update { it.copy(statusBanner = successMsg) }
+                        refreshInboxLocked()
                     }
-                    recomputeState()
-                    _uiState.update { it.copy(statusBanner = successMsg) }
-                    refreshInbox()
-                }
-                .onFailure { err ->
-                    _uiState.update { it.copy(statusBanner = err.message ?: "Pair resolution requires server connection") }
-                }
+                    .onFailure { err ->
+                        _uiState.update { it.copy(statusBanner = err.message ?: "Pair resolution requires server connection") }
+                    }
+            }
         }
     }
 
