@@ -6,11 +6,14 @@ import com.hyder.tudu.app.InMemoryPreferencesStore
 import com.hyder.tudu.data.FocusRepository
 import com.hyder.tudu.data.TaskDraft
 import com.hyder.tudu.data.TaskRepository
+import com.hyder.tudu.data.UserSettingsRepository
 import com.hyder.tudu.data.local.IncrementalVacuumDriver
 import com.hyder.tudu.data.local.RoomSyncLocalStore
 import com.hyder.tudu.data.local.TuduDatabase
 import com.hyder.tudu.feature.focus.FocusViewModel
 import com.hyder.tudu.feature.settings.SettingsViewModel
+import com.hyder.tudu.feature.tasks.FocusDurationUnit
+import com.hyder.tudu.feature.tasks.TaskTapOutcome
 import com.hyder.tudu.feature.tasks.TasksViewModel
 import com.hyder.tudu.shared.BlockEndAction
 import com.hyder.tudu.shared.BlockStatus
@@ -25,6 +28,9 @@ import com.hyder.tudu.shared.LongPauseResolution
 import com.hyder.tudu.shared.OverflowResolution
 import com.hyder.tudu.shared.RecurrenceFrequency
 import com.hyder.tudu.shared.RecurrenceRule
+import com.hyder.tudu.shared.ReminderOffsetUnit
+import com.hyder.tudu.shared.ReminderPreset
+import com.hyder.tudu.shared.ScheduledBlock
 import com.hyder.tudu.shared.SecureTokenStore
 import com.hyder.tudu.shared.SegmentKind
 import com.hyder.tudu.shared.SegmenterPrompt
@@ -34,6 +40,7 @@ import com.hyder.tudu.shared.TaskReminderAction
 import com.hyder.tudu.shared.TaskReminderBridge
 import com.hyder.tudu.shared.TaskSubtask
 import com.hyder.tudu.shared.Temporal
+import com.hyder.tudu.shared.computeReminderAtUtcMillis
 import com.hyder.tudu.shared.sync.MutableServerEndpointProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -488,6 +495,209 @@ class Phase3TasksAndFocusViewModelTest {
             assertEquals(10, focusVm.uiState.value.session.config.lateStartSilentThresholdMinutes)
             assertEquals("https://tudu.example.ts.net:10000", creds.getBaseUrl())
             assertTrue(settingsVm.uiState.value.hasStoredToken)
+        } finally {
+            vmScope.cancel()
+            db.close()
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun phase3TwoTapSubtasksComposerTransitionsCustomTagRemindersYesterdayArchiveAndPrioritySort() = runBlocking {
+        val (db, dir) = openTempDatabase()
+        val vmScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val localStore = RoomSyncLocalStore(db, defaultClientId = "jvm-test")
+            val reminders = FakeTaskReminderBridge()
+            val prefs = InMemoryPreferencesStore()
+            val taskRepo = TaskRepository(db, localStore, reminderBridge = reminders)
+            val focusRepo = FocusRepository(db, localStore)
+            val settingsRepo = UserSettingsRepository(db, localStore, preferencesStore = prefs)
+
+            // 2026-12-20 15:00 EST = 2026-12-20T20:00:00Z
+            var nowUtc = 1797796800000L
+            val vm = TasksViewModel(
+                repository = taskRepo,
+                userSettingsRepository = settingsRepo,
+                preferencesStore = prefs,
+                reminderBridge = reminders,
+                scope = vmScope,
+                clockUtcMs = { nowUtc },
+                tzIanaProvider = { Temporal.DEFAULT_TZ_IANA },
+                initialCutoffHour = 4,
+            )
+
+            // 1. D1 -> D1+ -> D2 composer state transitions + inline + Tag persisting to UserSettingsRepository
+            vm.openNewTaskComposer()
+            assertFalse(vm.uiState.value.composerState.isAdvancedMode)
+            assertFalse(vm.uiState.value.composerState.isDueDateReminderExpanded)
+            assertFalse(vm.uiState.value.composerState.isFullHeight)
+
+            vm.toggleDueDateReminderExpanded()
+            assertTrue(vm.uiState.value.composerState.isDueDateReminderExpanded)
+            assertEquals("2026-12-20", vm.uiState.value.composerState.dueDateLocal)
+            assertEquals("17:30", vm.uiState.value.composerState.dueTimeLocal)
+
+            vm.toggleComposerAdvancedMode()
+            assertTrue(vm.uiState.value.composerState.isAdvancedMode)
+            assertTrue(vm.uiState.value.composerState.isFullHeight)
+            assertFalse(vm.uiState.value.composerState.isDueDateReminderExpanded)
+
+            vm.setAddingTag(true)
+            vm.updateNewTagDraft("COMP 2804")
+            vm.addCustomTag("COMP 2804")
+            assertTrue("COMP 2804" in vm.uiState.value.composerState.selectedTags)
+            assertFalse(vm.uiState.value.composerState.isAddingTag)
+            awaitCondition(description = "custom tag persisted to UserSettingsRepository") {
+                "COMP 2804" in settingsRepo.getSettings().customTags
+            }
+
+            // 2. Test all 9 ReminderPreset values schedule/cancel via TaskReminderBridge
+            val dueDate = "2026-12-20"
+            val dueTime = "17:30"
+            for (preset in ReminderPreset.entries) {
+                vm.openNewTaskComposer()
+                vm.updateComposerState {
+                    it.copy(
+                        title = "Preset ${preset.wireValue}",
+                        dueDateLocal = dueDate,
+                        dueTimeLocal = dueTime,
+                        reminderPreset = preset,
+                        reminderCustomValue = 45,
+                        reminderCustomUnit = ReminderOffsetUnit.MIN,
+                    )
+                }
+                vm.saveComposerDraft()
+                awaitCondition(description = "task saved for preset ${preset.wireValue}") {
+                    vm.uiState.value.allOpenTasks.any { t -> t.title == "Preset ${preset.wireValue}" }
+                }
+                val saved = vm.uiState.value.allOpenTasks.first { it.title == "Preset ${preset.wireValue}" }
+                val expectedTrigger = computeReminderAtUtcMillis(
+                    dueDate = dueDate,
+                    dueTime = dueTime,
+                    timeZoneId = Temporal.DEFAULT_TZ_IANA,
+                    preset = preset,
+                    customValue = if (preset == ReminderPreset.CUSTOM) 45 else null,
+                    customUnit = if (preset == ReminderPreset.CUSTOM) ReminderOffsetUnit.MIN else null,
+                )
+                if (preset == ReminderPreset.OFF) {
+                    assertNull(saved.reminderAtUtc)
+                    assertTrue(reminders.cancelled.contains(saved.id))
+                } else {
+                    assertNotNull(expectedTrigger)
+                    assertEquals(expectedTrigger, saved.reminderAtUtc)
+                    assertEquals(expectedTrigger, reminders.scheduled[saved.id])
+                }
+            }
+
+            // 3. Two-tap subtask expansion: 0 subtasks -> OPEN_EDIT; >0 subtasks -> 1st tap expands, 2nd tap opens edit
+            val noSubTask = taskRepo.saveTask(
+                TaskDraft(title = "No Subtasks", priority = TaskPriority.NONE, dueLocalDate = "2026-12-20"),
+                nowUtc = nowUtc + 10L,
+                tzIana = Temporal.DEFAULT_TZ_IANA,
+                cutoffHour = 4,
+            )
+            val withSubTask = taskRepo.saveTask(
+                TaskDraft(
+                    title = "With Subtasks",
+                    priority = TaskPriority.HIGH,
+                    dueLocalDate = "2026-12-20",
+                    subtasks = listOf(TaskSubtask("s1", "Step 1", false)),
+                ),
+                nowUtc = nowUtc + 20L,
+                tzIana = Temporal.DEFAULT_TZ_IANA,
+                cutoffHour = 4,
+            )
+            awaitCondition(description = "subtask test items visible") {
+                vm.uiState.value.displayTodayTasks.any { it.id == withSubTask.id }
+            }
+
+            assertEquals(TaskTapOutcome.OPEN_EDIT, vm.onTaskTapped(noSubTask))
+            assertEquals(noSubTask.id, vm.uiState.value.composerState.editingTaskId)
+            assertNull(vm.uiState.value.expandedTaskId)
+
+            assertEquals(TaskTapOutcome.EXPANDED_SUBTASKS, vm.onTaskTapped(withSubTask))
+            assertEquals(withSubTask.id, vm.uiState.value.expandedTaskId)
+
+            assertEquals(TaskTapOutcome.OPEN_EDIT, vm.onTaskTapped(withSubTask))
+            assertEquals(withSubTask.id, vm.uiState.value.composerState.editingTaskId)
+            assertTrue(vm.uiState.value.composerState.isFullHeight)
+
+            // 4. Focus duration custom conversion (2 hr -> 120 min)
+            vm.updateFocusDurationCustom("2", FocusDurationUnit.HR)
+            assertEquals(120, vm.uiState.value.composerState.estimatedMinutes)
+
+            // 5. autoOrderByPriority sorting: ON (High -> Med -> None) vs OFF (manual order preserved)
+            val medTask = taskRepo.saveTask(
+                TaskDraft(title = "Med Task", priority = TaskPriority.MEDIUM, dueLocalDate = "2026-12-20"),
+                nowUtc = nowUtc + 30L,
+                tzIana = Temporal.DEFAULT_TZ_IANA,
+                cutoffHour = 4,
+            )
+            awaitCondition(description = "med task loaded") {
+                vm.uiState.value.displayTodayTasks.any { it.id == medTask.id }
+            }
+            val autoOrdered = vm.uiState.value.displayTodayTasks
+            val highIdx = autoOrdered.indexOfFirst { it.id == withSubTask.id }
+            val medIdx = autoOrdered.indexOfFirst { it.id == medTask.id }
+            val noneIdx = autoOrdered.indexOfFirst { it.id == noSubTask.id }
+            assertTrue(highIdx < medIdx && medIdx < noneIdx, "Expected High < Med < None when autoOrderByPriority=true")
+
+            // Turn OFF autoOrderByPriority and move medTask ahead of withSubTask
+            settingsRepo.updatePreferences(nowUtc = nowUtc + 40L) { it.copy(autoOrderByPriority = false) }
+            awaitCondition(description = "autoOrderByPriority=false observed") {
+                !vm.uiState.value.autoOrderByPriority
+            }
+            val currentIds = vm.uiState.value.displayTodayTasks.map { it.id }
+            val medPos = currentIds.indexOf(medTask.id)
+            vm.moveTaskWithinSection(currentIds, medTask.id, -medPos)
+            assertEquals(medTask.id, vm.uiState.value.displayTodayTasks.first().id)
+
+            // 6. Yesterday Archive Est-vs-Act computation (with Focus run vs No Focus run)
+            val yesterdayUtc = nowUtc - 24L * 3600L * 1000L
+            val yestFocused = taskRepo.saveTask(
+                TaskDraft(title = "SYSC 3303 Lab", estimatedMinutes = 120, dueLocalDate = "2026-12-19"),
+                nowUtc = yesterdayUtc,
+                tzIana = Temporal.DEFAULT_TZ_IANA,
+                cutoffHour = 4,
+            )
+            val yestUnfocused = taskRepo.saveTask(
+                TaskDraft(title = "Pick up groceries", dueLocalDate = "2026-12-19"),
+                nowUtc = yesterdayUtc + 1000L,
+                tzIana = Temporal.DEFAULT_TZ_IANA,
+                cutoffHour = 4,
+            )
+            // Persist a 95m (5700s) work segment for yestFocused
+            focusRepo.persistBlock(
+                block = ScheduledBlock(
+                    id = "blk-yest-1",
+                    kind = SegmentKind.WORK,
+                    title = yestFocused.title,
+                    taskId = yestFocused.id,
+                    plannedSec = 7200L,
+                    startMinuteOfDay = 9 * 60,
+                    endMinuteOfDay = 11 * 60,
+                    actualActiveSec = 5700L,
+                ),
+                pausesForBlock = emptyList(),
+                startedAtUtc = yesterdayUtc + 2000L,
+                endedAtUtc = yesterdayUtc + 5702_000L,
+                tzIana = Temporal.DEFAULT_TZ_IANA,
+                cutoffHour = 4,
+            )
+            taskRepo.toggleCompleted(yestFocused.id, nowUtc = yesterdayUtc + 6000_000L, tzIana = Temporal.DEFAULT_TZ_IANA, cutoffHour = 4)
+            taskRepo.toggleCompleted(yestUnfocused.id, nowUtc = yesterdayUtc + 6001_000L, tzIana = Temporal.DEFAULT_TZ_IANA, cutoffHour = 4)
+            vm.refreshLogicalDay()
+
+            awaitCondition(description = "yesterday archive items computed with Est-vs-Act") {
+                vm.uiState.value.yesterdayArchivedTasks.size == 2
+            }
+            val focusedArchive = vm.uiState.value.yesterdayArchivedTasks.first { it.task.id == yestFocused.id }
+            val unfocusedArchive = vm.uiState.value.yesterdayArchivedTasks.first { it.task.id == yestUnfocused.id }
+            assertTrue(focusedArchive.hasFocusRun)
+            assertEquals(7200L, focusedArchive.estimatedSec)
+            assertEquals(5700L, focusedArchive.actualFocusSec)
+            assertFalse(unfocusedArchive.hasFocusRun)
         } finally {
             vmScope.cancel()
             db.close()

@@ -28,6 +28,7 @@ class TuduAppController(
 
     val tasksViewModel: TasksViewModel = TasksViewModel(
         repository = dependencies.taskRepository,
+        userSettingsRepository = dependencies.userSettingsRepository,
         preferencesStore = dependencies.preferencesStore,
         reminderBridge = dependencies.reminderBridge,
         archivePagerProvider = dependencies.taskArchivePagerFactory,

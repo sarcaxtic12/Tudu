@@ -80,6 +80,8 @@ import com.hyder.tudu.feature.spend.TransactionArchiveSheet
 import com.hyder.tudu.feature.spend.TransactionDetailSheet
 import com.hyder.tudu.feature.tasks.TaskArchiveSheet
 import com.hyder.tudu.feature.tasks.TaskComposerCard
+import com.hyder.tudu.feature.tasks.TaskComposerDueDateFooterButton
+import com.hyder.tudu.feature.tasks.TaskTapOutcome
 import com.hyder.tudu.feature.tasks.TasksScreen
 import com.hyder.tudu.shared.AppHaptics
 import com.hyder.tudu.shared.BlockEndAction
@@ -146,15 +148,6 @@ fun TuduApp(
 
     fun openNewTaskComposer() {
         tasksViewModel.openNewTaskComposer()
-        val shared = controller.sharedDropdownState.value
-        if (shared.priority != null || shared.durationMinutes != null) {
-            tasksViewModel.updateComposerDraft { draft ->
-                draft.copy(
-                    priority = shared.priority ?: draft.priority,
-                    estimatedMinutes = shared.durationMinutes ?: draft.estimatedMinutes,
-                )
-            }
-        }
         activeComposer = ActiveComposer.TASK
     }
 
@@ -166,7 +159,7 @@ fun TuduApp(
     fun submitActiveComposer() {
         when (activeComposer) {
             ActiveComposer.TASK -> {
-                if (tasksState.composerDraft.title.isBlank()) return
+                if (!tasksState.composerState.canSubmit) return
                 haptics?.perform(HapticCue.CONFIRM)
                 tasksViewModel.saveComposerDraft { savedTask, scheduleIntoFocus ->
                     if (scheduleIntoFocus) {
@@ -272,45 +265,25 @@ fun TuduApp(
             when (selectedTab) {
                 TuduTab.TASKS -> TasksScreen(
                     state = tasksState,
+                    activeFocusTaskId = focusState.activeBlock?.taskId,
                     haptics = haptics,
-                    onOpenSettings = {
-                        haptics?.perform(HapticCue.CONFIRM)
-                        showSettingsSheet = true
-                    },
-                    onToggleFilterDrawer = { tasksViewModel.toggleFilterDrawer() },
+                    onToggleFilterMenu = { tasksViewModel.toggleFilterMenu() },
+                    onCloseFilterMenu = { tasksViewModel.closeFilterMenu() },
                     onSelectPriorityFilter = { tasksViewModel.setPriorityFilter(it) },
                     onSelectTagFilter = { tasksViewModel.setTagFilter(it) },
-                    onToggleOverdueFilter = { tasksViewModel.toggleOverdueFilter() },
-                    onToggleShowCompletedToday = { tasksViewModel.toggleShowCompletedToday() },
+                    onToggleShowCompleted = { tasksViewModel.toggleShowCompleted() },
                     onClearFilters = { tasksViewModel.clearFilters() },
-                    onToggleShowAllPinned = { tasksViewModel.toggleShowAllPinned() },
-                    onToggleExpandTask = { tasksViewModel.toggleTaskExpanded(it) },
+                    onTaskRowClick = { task ->
+                        val outcome = tasksViewModel.onTaskTapped(task)
+                        if (outcome == TaskTapOutcome.OPEN_EDIT) {
+                            activeComposer = ActiveComposer.TASK
+                        }
+                    },
                     onToggleCompleteTask = { tasksViewModel.toggleTaskCompleted(it) },
                     onToggleSubtask = { taskId, subId -> tasksViewModel.toggleSubtask(taskId, subId) },
-                    onTogglePinTask = { tasksViewModel.togglePin(it) },
-                    onMoveTask = { ids, id, delta -> tasksViewModel.moveTaskWithinSection(ids, id, delta) },
-                    onEditTask = { task ->
-                        tasksViewModel.openEditTaskComposer(task)
-                        controller.setSharedPriority(task.priority)
-                        controller.setSharedDurationMinutes(
-                            task.estimatedSec?.let { sec -> (sec / 60).coerceAtLeast(1) },
-                        )
-                        controller.setComposerMode(ComposerMode.ADVANCED)
-                        activeComposer = ActiveComposer.TASK
-                    },
-                    onDeleteTask = { tasksViewModel.deleteTask(it) },
-                    onStartFocusNow = { task ->
-                        focusViewModel.startFocusOnTask(task)
-                        activeComposer = ActiveComposer.NONE
-                        selectedTab = TuduTab.FOCUS
-                    },
-                    onQueueInFocus = { task ->
-                        focusViewModel.queueTask(task)
-                    },
-                    onOpenArchive = { tasksViewModel.openArchiveSheet() },
-                    onQuickAddClick = {
-                        openNewTaskComposer()
-                    },
+                    onToggleYesterdayArchive = { tasksViewModel.toggleYesterdayArchiveExpanded() },
+                    onOpenFullArchive = { tasksViewModel.openArchiveSheet() },
+                    onQuickAddClick = { openNewTaskComposer() },
                 )
 
                 TuduTab.FOCUS -> FocusScreen(
@@ -561,14 +534,31 @@ fun TuduApp(
 
             // Floating Bottom Navigation Bar, Contextual +/X Pill, Active Timer Mini-Bar & Composer Card
             val canSubmitComposer = when (activeComposer) {
-                ActiveComposer.TASK -> tasksState.composerDraft.title.isNotBlank()
+                ActiveComposer.TASK -> false // TaskComposerCard renders Add/Save in its top-right header
                 ActiveComposer.SPEND -> spendDraft.canSubmit
                 ActiveComposer.NONE -> false
             }
             val submitLabel = when (activeComposer) {
-                ActiveComposer.TASK -> if (tasksState.composerDraft.id != null) "Save" else "Add"
+                ActiveComposer.TASK -> if (tasksState.composerState.isEditing) "Save" else "Add"
                 ActiveComposer.SPEND -> "Add"
                 ActiveComposer.NONE -> "Add"
+            }
+            val composerIsFullHeight = when (activeComposer) {
+                ActiveComposer.TASK -> tasksState.composerState.isFullHeight
+                ActiveComposer.SPEND -> sharedDropdownState.composerMode == ComposerMode.ADVANCED
+                ActiveComposer.NONE -> false
+            }
+            val composerFooterAction: (@Composable () -> Unit)? = if (
+                activeComposer == ActiveComposer.TASK && !tasksState.composerState.isFullHeight
+            ) {
+                {
+                    TaskComposerDueDateFooterButton(
+                        expanded = tasksState.composerState.isDueDateReminderExpanded,
+                        onClick = { tasksViewModel.toggleDueDateReminderExpanded() },
+                    )
+                }
+            } else {
+                null
             }
 
             FloatingBottomNavBar(
@@ -583,6 +573,8 @@ fun TuduApp(
                 showPrimaryAddAction = selectedTab == TuduTab.TASKS || selectedTab == TuduTab.SPEND,
                 canSubmitComposer = canSubmitComposer,
                 submitLabel = submitLabel,
+                composerIsFullHeight = composerIsFullHeight,
+                composerFooterAction = composerFooterAction,
                 onPrimaryActionClick = {
                     when (selectedTab) {
                         TuduTab.TASKS -> openNewTaskComposer()
@@ -608,17 +600,25 @@ fun TuduApp(
                     ActiveComposer.TASK -> {
                         {
                             TaskComposerCard(
-                                draft = tasksState.composerDraft,
-                                composerMode = sharedDropdownState.composerMode,
-                                selectedPriority = sharedDropdownState.priority,
-                                selectedDurationMinutes = sharedDropdownState.durationMinutes,
-                                todayLogicalDate = tasksState.todayLogicalDate,
-                                nowUtcProvider = dependencies.clockUtcMs,
-                                onSelectPriority = { controller.setSharedPriority(it) },
-                                onSelectDurationMinutes = { controller.setSharedDurationMinutes(it) },
-                                onToggleComposerMode = { controller.toggleComposerMode() },
-                                onDraftChange = { tasksViewModel.updateComposerDraft(it) },
+                                state = tasksState.composerState,
+                                availableTags = tasksState.availableTags,
+                                onUpdateState = { tasksViewModel.updateComposerState(it) },
+                                onToggleAdvancedMode = { tasksViewModel.toggleComposerAdvancedMode() },
+                                onSelectFocusDurationPreset = { tasksViewModel.selectFocusDurationPreset(it) },
+                                onUpdateFocusDurationCustom = { v, u -> tasksViewModel.updateFocusDurationCustom(v, u) },
+                                onAddSubtask = { tasksViewModel.addSubtaskToComposer() },
+                                onUpdateSubtask = { id, text -> tasksViewModel.updateSubtaskInComposer(id, text) },
+                                onRemoveSubtask = { id -> tasksViewModel.removeSubtaskFromComposer(id) },
+                                onToggleTag = { tag -> tasksViewModel.toggleTagOnComposer(tag) },
+                                onSetAddingTag = { adding -> tasksViewModel.setAddingTag(adding) },
+                                onUpdateNewTagDraft = { draft -> tasksViewModel.updateNewTagDraft(draft) },
+                                onConfirmCustomTag = { name -> tasksViewModel.addCustomTag(name) },
                                 onSubmit = ::submitActiveComposer,
+                                onDeleteTask = {
+                                    haptics?.perform(HapticCue.REJECT)
+                                    tasksViewModel.deleteEditingTask()
+                                    activeComposer = ActiveComposer.NONE
+                                },
                             )
                         }
                     }

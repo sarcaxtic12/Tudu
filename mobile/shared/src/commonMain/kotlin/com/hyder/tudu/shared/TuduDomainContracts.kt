@@ -305,6 +305,8 @@ data class TaskFocusPreferences(
     @SerialName("work_window_start_minute") val workWindowStartMinute: Int = 9 * 60,
     @SerialName("work_window_end_minute") val workWindowEndMinute: Int = 17 * 60 + 30,
     @SerialName("default_reminder_preset") val defaultReminderPreset: String = ReminderPreset.OFF.wireValue,
+    @SerialName("auto_order_by_priority") val autoOrderByPriority: Boolean = true,
+    @SerialName("archive_yesterday_at_midnight") val archiveYesterdayAtMidnight: Boolean = true,
     @SerialName("default_schedule_mode") val defaultScheduleMode: String = ScheduleMode.ROUND_ROBIN.name,
     @SerialName("default_budget_mode") val defaultBudgetModeWire: String = "MONTHLY",
     @SerialName("large_purchase_threshold_minor") val largePurchaseThresholdMinor: Long = 15_000L,

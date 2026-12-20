@@ -131,14 +131,18 @@ class TaskRepository(
         val cleanTags = draft.tags.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
         val cleanSubtasks = draft.subtasks.filter { it.title.trim().isNotEmpty() }
 
-        val resolvedReminderAtUtc = draft.reminderAtUtc ?: computeReminderAtUtcMillis(
-            dueDate = draft.dueLocalDate,
-            dueTime = draft.dueTimeLocal,
-            timeZoneId = tzIana,
-            preset = draft.reminderPreset,
-            customValue = draft.reminderCustomValue,
-            customUnit = draft.reminderCustomUnit,
-        )
+        val resolvedReminderAtUtc = if (draft.reminderPreset != ReminderPreset.OFF) {
+            computeReminderAtUtcMillis(
+                dueDate = draft.dueLocalDate,
+                dueTime = draft.dueTimeLocal,
+                timeZoneId = tzIana,
+                preset = draft.reminderPreset,
+                customValue = draft.reminderCustomValue,
+                customUnit = draft.reminderCustomUnit,
+            ) ?: draft.reminderAtUtc
+        } else {
+            draft.reminderAtUtc
+        }
 
         val entity = TaskEntity(
             id = idBytes,
@@ -402,7 +406,9 @@ class TaskRepository(
     suspend fun runLogicalDayMaintenance(
         todayLogicalDate: String,
         nowUtc: Long,
+        archiveYesterdayAtMidnight: Boolean = true,
     ): Int {
+        if (!archiveYesterdayAtMidnight) return 0
         val all = db.taskDao().listAllNonDeleted()
         var archivedCount = 0
         for ((index, task) in all.withIndex()) {
