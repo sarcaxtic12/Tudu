@@ -1,6 +1,19 @@
 {
-  "latest": "0.2.1",
+  "latest": "0.3.0",
   "releases": [
+    {
+      "version": "0.3.0",
+      "tag": "v0.3.0",
+      "date": "2026-12-20",
+      "highlights": [
+        "feat(mobile): unify top bar icons, replace pill clusters, and flatten Settings accordions",
+        "feat(mobile): add floating bottom navbar, contextual composer cards, and fix theme bar switching",
+        "feat(designsystem): add universal pill, dropdown, magnetic toggle, slider and motion presets",
+        "chore(designsystem): allow internal Material 3 boundary and add UI/UX guidelines",
+        "chore: remove obsolete HTML design baseline exports",
+        "ci(deploy): allow workflow_dispatch to run deploy-labserver"
+      ]
+    },
     {
       "version": "0.2.1",
       "tag": "v0.2.1",
