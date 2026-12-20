@@ -1,98 +1,154 @@
 # DESIGN.md — Tudu Liquid Glass Design System Contract
 
-> **Visual Reference:** Grounded directly in the read-only HTML baseline at `Design html baseline/stitch_tudu_calm_productivity_app/` and the Pill-First UI/UX & Motion Architecture.
+> **Visual Reference:** Grounded directly in the read-only HTML baseline at `Design html baseline/` and the Obsidian Charcoal & Full-Stack UI/UX Upgrade (Phases 1–6).
 > **Machine-Readable Tokens:** [tokens/tudu.tokens.json](tokens/tudu.tokens.json) (W3C DTCG 2025.10).
 
 ---
 
 ## 1. Visual Philosophy & Non-Negotiables
-- **Calm, Institutional, Zero-Neon:** Matte 2D content cards with `20dp` rounded corners and crisp `1dp` hairline borders (`rgba(255,255,255,0.06)` dark / `#C7C6CB` at 40% light). No heavy drop shadows on content cards; elevation comes from surface stepping and hairline rims.
-- **Material 3 Boundary:** Material 3 is allowed strictly internally (`implementation` only, never `api`) inside `:core:designsystem` to power vetted interaction mechanics. `composeApp` and all feature UI modules remain 100% Material-3-free, and `material-icons-extended` is forbidden everywhere (use custom Canvas `TuduIcons`). See [docs/UI_UX_GUIDELINES.md](docs/UI_UX_GUIDELINES.md) for the universal primitive contract.
-- **Typography (`Inter` + Tabular Numerals):** Bundle `Inter` (`400, 500, 600, 700`) via Compose Resources. Every countdown timer, overtime stopwatch, CAD currency figure, date count, and chart axis MUST enforce `fontFeatureSettings = "tnum"`.
-- **Theme Polarity:** Ship **Dark Charcoal** + **Light Porcelain** + **System** toggle (plus high-contrast accessibility option).
+- **Calm, Institutional, Zero-Neon:** Matte 2D content cards with `20dp` rounded corners and crisp `1dp` hairline borders (`#2C2E35` dark / `#E6E4EC` light). **Zero drop shadows** on content cards; elevation comes strictly from surface stepping and hairline rims.
+- **Material 3 Boundary:** Material 3 is allowed strictly internally (`implementation` only, never `api`) inside `mobile/core/designsystem` to power vetted interaction mechanics (`TuduSlider`). `mobile/composeApp` and all feature UI modules remain 100% Material-3-free, and `material-icons-extended` is forbidden everywhere (use custom Canvas `TuduIcons`). See [docs/UI_UX_GUIDELINES.md](docs/UI_UX_GUIDELINES.md) for the universal primitive contract.
+- **Typography (`Inter` + Tabular Numerals + `monoSm`):** Bundle `Inter` (`400, 500, 600, 700`) via Compose Resources. Every countdown timer, overtime stopwatch, CAD currency figure, date count, badge count, and chart axis MUST enforce `fontFeatureSettings = "tnum"`. `monoSm` (`FontFamily.Monospace`, `12sp`, `FontWeight.Medium`, `tnum`) is used for structured readouts and IDs/metrics.
+- **Theme Polarity & Accessibility:** Ship **Obsidian Charcoal (Dark)**, **Light Porcelain (Light)**, and **System** polarity modes, plus **High-Contrast** variants (`DarkHighContrastColors`, `LightHighContrastColors`).
 - **Zero Pie/Donut Charts:** Spend Stats strictly uses Cleveland–McGill-ranked linear bullet bars, cumulative pace lines, 100% horizontal pill strips, and aligned horizontal/vertical bars with CVD-safe hues and 45° diagonal hatching.
 
 ---
 
-## 2. Authoritative Color Tokens (Extracted from Stitch Baseline + CVD-Safe Finance)
+## 2. Authoritative Color Tokens (`tokens/tudu.tokens.json` & `AppTheme.kt`)
 
-### Dark Charcoal (Primary)
-| Token | Hex / Value | Stitch HTML Source Role |
+### Obsidian Charcoal (Dark — Primary)
+| Token | Hex / Value | Role |
 |---|---|---|
-| `bgOuter` | `#0D0E11` | `surface-container-lowest` (outermost frame / scrim base) |
-| `bgCanvas` | `#121316` | `surface` / `background` (root viewport canvas; non-pure-black) |
-| `bgSurfaceLow` | `#1B1B1F` | `surface-container-low` (HTML `.matte-card` fill) |
-| `bgSurface1` | `#1F1F23` | `surface-container` (PRD card surface, active timeline card, glass dock base) |
-| `bgSurface2` | `#292A2D` | `surface-container-high` (frosted pills, chips, icon circles) |
-| `bgSurface3` | `#343538` | `surface-container-highest` (active tab lens, progress tracks) |
-| `borderHairline` | `rgba(255,255,255,0.06)` | `.matte-card` 1dp border (`outline-variant` `#444749` at 15–30%) |
-| `borderGlassRim` | `rgba(255,255,255,0.14)` | Crisp `1dp` lighter outer outline on translucent pills (`0.16` on active pills) |
-| `textPrimary` | `#E3E2E6` | `on-surface` (body/headings; `#FFFFFF` reserved for hero timer/inverted CTA) |
-| `textSecondary` | `#C4C7C9` | `on-surface-variant` (subtitles, timestamps, metadata) |
-| `textMuted` | `#9E9FA2` | Calm neutral silver (lifted from `#8E9193` for WCAG 2.2 AA `>=4.5:1` across `bgSurface1..3` & APCA `>=49`) |
-| `accentPrimary` | `#C0C7D5` | `secondary` (calm slate-silver focus/pace accent) |
-| `priorityPin` | `#F2BE71` | `tertiary-fixed-dim` (muted amber pin, `+02:14` overtime, `N Pending` dot) |
-| `priorityUrgent` | `#FFB4AB` | `error` (muted rose overdue pill w/ `#93000A` at 35% bg) |
-| `timerActive` | `#D4DAE6` | Calm frosted slate-white active focus block progress & highlight (replaces neon violet) |
-| `financeSafe` | `#A3D1C4` | Desaturated sage-teal under-budget / safe-to-spend (CVD-safe lightness separation; replaces neon cyan) |
-| `financeWarn` | `#F2BE71` | Overtime stopwatch & pace caution (muted amber) |
-| `financeOver` | `#D48682` | Desaturated terracotta-rose over-budget deficit & 45°-hatched overrun tail (anchored to Stitch `#C97A7E`, lifted for AA; hatch `rgba(201,122,126,0.25)`) |
-| `financeBanked` | `#85A5CC` | Desaturated steel-blue banked annual savings / rollover surplus (replaces bright ice-cyan) |
+| `bgOuter` / `bgCanvas` | `#0B0B0D` | Root viewport canvas & outer frame |
+| `bgSurfaceLow` | `#121316` | Subtle recessed surface container |
+| `bgSurface1` | `#18191C` | Primary matte card surface, pill base, sheet base |
+| `bgSurface2` | `#232429` | Nested strips, inner pills, chips, active tab lens |
+| `bgSurface3` | `#2C2E35` | Progress tracks, elevated pressed fills |
+| `borderHairline` | `#2C2E35` | `1dp` matte card & divider hairline |
+| `borderOutline` / `borderOutlineVariant` / `borderGlassRim` | `#5C5D65` | Crisp `1dp` outer outline on translucent pills & rims (`2dp` on `D1`/`D2` composer housing) |
+| `textPrimary` | `#F4F5F7` | Body/headings (`textHero` `#FFFFFF` for hero timer) |
+| `textSecondary` | `#C4C7CE` | Subtitles, timestamps, metadata |
+| `textMuted` | `#9B9EA6` | Muted labels, inactive dock icons |
+| `primaryAction` | `#ECEEF2` | Monochrome inverted primary CTA fill (`onPrimaryAction` `#0B0B0D`) |
+| `accentPrimary` / `priorityAccent` / `priorityPin` / `financeWarn` | `#C4D0E0` | Cool steel-silver priority & pace accent (`priorityContainer` `#20252E`) |
+| `sagePositive` / `financeSafe` | `#74B490` | Institutional sage under-budget / safe / completed (`sageContainer` `#16261E`) |
+| `alertAccent` / `priorityUrgent` / `financeOver` | `#C2A6BC` | Desaturated mauve-ash overdue, destructive & overrun (`alertContainer` / `priorityUrgentContainer` `#261F25`, `financeOverHatch` `#C2A6BC40`) |
+| `slateFocus` / `timerActive` / `financeBanked` | `#849EC4` | Institutional slate-blue active focus ring, selected tags & banked savings (`slateContainer` `#19212C`) |
+| `glassDockBase` | `#18191CF2` | Floating dock translucent base (`95%` alpha) |
+| `glassActiveLens` | `#232429` | Active gliding capsule inside floating dock |
 
-### Light Porcelain
-| Token | Hex / Value | Stitch HTML Source Role |
+### Dark High Contrast (`DarkHighContrastColors` overrides)
+| Token | Hex / Value |
+|---|---|
+| `borderHairline` | `#474A54` |
+| `borderOutline` / `borderOutlineVariant` / `borderGlassRim` | `#838590` |
+| `textPrimary` | `#FFFFFF` |
+| `textSecondary` | `#DCE0E8` |
+| `textMuted` | `#B8BBC4` |
+| `glassDockBase` | `#18191CFA` |
+| `glassActiveLens` | `#2C2E35` |
+
+### Light Porcelain (Light)
+| Token | Hex / Value | Role |
 |---|---|---|
-| `bgCanvas` | `#F9F9FF` | `surface` / `background` (Porcelain canvas) |
-| `bgSurface1` | `#FFFFFF` | `surface-container-lowest` (matte cards) |
-| `bgSurfaceLow` | `#F0F3FF` | `surface-container-low` (readout strip, Banked YTD pill) |
-| `bgSurface2` | `#E7EEFE` | `surface-container` (bottom nav dock glass base) |
-| `bgSurface3` | `#DCE2F3` | `surface-container-highest` (active tab lens, tracks) |
-| `borderHairline` | `rgba(199,198,203,0.40)` | `outline-variant` (`#C7C6CB` at 40%) |
-| `textPrimary` | `#151C27` | `on-surface` (deep slate ink; `#000000` for primary CTA) |
-| `textSecondary` | `#46464A` | `on-surface-variant` |
-| `textMuted` | `#5B5D62` | Calm slate outline (darkened from `#76777B` to pass WCAG 2.2 AA `>=5.0:1` across all porcelain surfaces) |
-| `accentPrimary` | `#354F73` | Calm institutional slate-navy focus anchor |
-| `priorityPin` | `#945B00` | Pinned high-priority golden-ochre (CVD-separated from over-budget crimson) |
-| `priorityUrgent` | `#9E1420` | Overdue & critical alerts (deep institutional burgundy) |
-| `timerActive` | `#2D3748` | Monochrome charcoal-slate active focus block accent |
-| `financeSafe` | `#3A665E` | Under-budget / safe-to-spend (Stitch sage-teal) |
-| `financeWarn` | `#945B00` | Overtime & pace caution (golden-ochre) |
-| `financeOver` | `#9E1420` | Over-budget & 45°-hatched tail (`rgba(186,26,26,0.14)`) |
-| `financeBanked` | `#304962` | Banked annual savings (`on-tertiary-fixed-variant` + `#AFC9E8`) |
+| `bgOuter` | `#F1F0F5` | Outer frame tint |
+| `bgCanvas` | `#F9F9FF` | Porcelain root viewport canvas |
+| `bgSurfaceLow` | `#F4F4FA` | Subtle recessed container |
+| `bgSurface1` | `#FFFFFF` | Primary matte card surface, pill base |
+| `bgSurface2` | `#F1F0F5` | Nested strips, inner pills, active tab lens |
+| `bgSurface3` | `#E6E4EC` | Tracks, pressed fills |
+| `borderHairline` | `#E6E4EC` | `1dp` matte card & divider hairline |
+| `borderOutline` / `borderOutlineVariant` / `borderGlassRim` | `#D5D3DA` | Crisp `1dp` outer outline on translucent pills & rims |
+| `textPrimary` | `#1B1B1F` | Deep ink body/headings (`textHero` `#000000`) |
+| `textSecondary` | `#444348` | Subtitles, metadata |
+| `textMuted` | `#5F5E62` | Muted labels, inactive dock icons |
+| `primaryAction` | `#1B1B1F` | Inverted primary CTA fill (`onPrimaryAction` `#FFFFFF`) |
+| `accentPrimary` / `priorityAccent` / `priorityPin` / `financeWarn` | `#566370` | Slate-grey priority & pace (`priorityContainer` `#EAEEF2`) |
+| `sagePositive` / `financeSafe` | `#1F6B4C` | Deep institutional sage (`sageContainer` `#E3F2EC`) |
+| `alertAccent` / `priorityUrgent` / `financeOver` | `#6C2847` | Deep institutional plum-burgundy (`alertContainer` / `priorityUrgentContainer` `#F6E9EF`, `financeOverHatch` `#6C284733`) |
+| `slateFocus` / `timerActive` / `financeBanked` | `#1F4D8F` | Deep institutional slate-blue (`slateContainer` `#E5EEFA`) |
+| `glassDockBase` | `#FFFFFFF2` | Floating dock translucent base |
+| `glassActiveLens` | `#F1F0F5` | Active gliding capsule inside floating dock |
 
-> **Baseline Reconciliation Note:** Stitch's `tudu_spend_stats_dark/code.html` rendered cards at `12px` (`rounded-xl`) and `tudu_spend_ledger` at `16px` (`rounded-2xl`); Tudu v1 standardizes all primary content cards to **`20dp`** per the PRD and Tasks/Focus/Light Stats screens.
+### Light High Contrast (`LightHighContrastColors` overrides)
+| Token | Hex / Value |
+|---|---|
+| `borderHairline` | `#A8A6B0` |
+| `borderOutline` / `borderOutlineVariant` / `borderGlassRim` | `#6E6D74` |
+| `textPrimary` | `#0B0B0D` |
+| `textSecondary` | `#2B2B30` |
+| `textMuted` | `#47464B` |
+| `glassDockBase` | `#FFFFFFFA` |
+| `glassActiveLens` | `#E6E4EC` |
 
 ---
 
-## 3. Liquid Glass & Floating Navigation Chrome
-- **Surface Recipe (No Top Specular Highlight Line):**
-  - Every pill and dock surface uses a **pure translucent tinted backdrop** paired with a **crisp `1dp` lighter outer outline** (`borderGlassRim`). Do **not** draw top-of-pill specular highlight lines.
-  - Dark Dock & Pills: `#1F1F23` at `72%–78%` alpha, `20–24dp` backdrop blur (graceful frosted fallback on older Android), `1dp` lighter outer outline `rgba(255,255,255,0.14)`.
-  - Active Tab Lens: `rgba(255,255,255,0.12)` dark / `rgba(220,226,243,0.80)` light with subtle `1dp` outer outline (`rgba(255,255,255,0.16)` dark).
-  - Light Porcelain Glass: `bgSurface2` at `70%` alpha with `20dp` blur + `180%` saturation and a crisp `1dp` lighter outer outline.
-- **Floating Left-Shifted Pill Navbar & Primary Action:**
-  - Bottom-anchored **floating left-shifted pill navbar** with **active-only labels** (inactive tabs display icon only; active tab expands smoothly to reveal its label).
-  - Paired on **Tasks** and **Spend** with a separate **`56dp` circular `+` pill** (`CircleShape`, `width == height`) separated by a clean gap on the trailing side.
-  - Lower Nav Pill: `60dp` tall, `6dp` padding around `48dp`-tall tab capsules (`R_inner = 24dp`, `R_outer = 30dp`), strictly clearing Android's `48×48dp` touch target.
-- **Compact Floating Active Timer Mini-Bar:**
-  - When a Focus session is active off-tab, float a compact mini-bar above the nav pill showing the block title, tabular `MM:SS` countdown (`tnum`), and direct Pause/Resume control, using the same translucent tinted backdrop + `1dp` lighter outer outline.
-- **Bottom Sheet Corners:** `28dp` (`rounded-t-[28px]`).
+## 3. Concentric Geometry, Radii & Typography Scale
+
+### Concentric Corner Radii (`AppShapes` & `tokens/tudu.tokens.json`)
+| Token | Value | Usage |
+|---|---|---|
+| `sheetOuter` | `36dp` | Frosted `D1`/`D2` composer housing wrapping content + embedded nav footer |
+| `dockOuter` | `30dp` | Token outer dock radius |
+| `sheetTop` | `28dp` | Top corners of bottom sheets |
+| `nestedStrip` | `24dp` | Nested strips inside composer/cards (`dockInnerTab` also `24dp`) |
+| `card` | `20dp` | Primary matte content cards (`TuduMatteCard`, `TuduGroupedCard`) |
+| `popover` | `16dp` | Dropdown & help popovers |
+| `subRow` | `14dp` | Compact settings/list rows (`COMPACT_LIST`) |
+| `subCard` | `12dp` | Nested sub-cards, rectangular segmented switchers, text fields |
+| `segment` | `8dp` | Inner lens of compact rectangular segmented switchers |
+| `checkbox` | `6dp` | Square checkbox rounding |
+| `pill` | `9999dp` / `CircleShape` | Task rows, subtask connector rows, interactive pills, dock capsule, circular FAB |
+
+### Typography Scale (`AppTypography`, `Inter` bundled + `tnum` on numerics)
+- `timerHero`: `44sp / 48sp`, SemiBold, `-0.8sp`, `tnum`
+- `displayLg`: `32sp / 38sp`, SemiBold, `-0.6sp`, `tnum`
+- `headlineLg`: `24sp / 30sp`, SemiBold, `-0.35sp`
+- `headlineMd`: `20sp / 26sp`, SemiBold, `-0.2sp`
+- `headlineSm`: `18sp / 24sp`, Medium, `-0.15sp`
+- `titleLg`: `16sp / 22sp`, SemiBold
+- `titleMd`: `15sp / 20sp`, Medium
+- `bodyLg`: `16sp / 24sp`, Normal
+- `bodyMd`: `14sp / 20sp`, Normal
+- `bodySm`: `13sp / 18sp`, Normal
+- `labelLg`: `13sp / 18sp`, Medium, `0.1sp`, `tnum`
+- `labelMd`: `12sp / 16sp`, Medium, `0.2sp`, `tnum`
+- `labelSm`: `11sp / 14sp`, Medium, `0.25sp`, `tnum`
+- `monoSm`: `12sp / 16sp`, `FontFamily.Monospace`, Medium, `tnum`
 
 ---
 
-## 4. `AppMotionScheme` — Verified Unit-Mass Spring Physics (`m = 1.0`)
+## 4. Liquid Glass, 4-Tab Concentric Dock & Component Patterns
+- **Surface Recipe (Zero Top Specular Line, Zero Drop Shadows):**
+  - Every pill and dock surface uses a **pure translucent tinted backdrop** paired with a **crisp `1dp` outer outline** (`borderOutline` / `borderGlassRim`). Do **not** draw top-of-pill specular highlight lines.
+  - Glass blur tokens: `darkBlurRadius = 22dp`, `lightBlurRadius = 20dp`, `sheetBlurRadius = 40dp`, `hairlineWidth = 1dp` (honoring `LocalReducedTransparency` / `LocalSupportsGlassBlur`).
+- **4-Tab Concentric Floating Dock (`Tasks | Focus | Spend | Menu`):**
+  - `TuduTab` defines 4 tabs: `TASKS`, `FOCUS`, `SPEND`, `MENU`.
+  - **Resting state:** Floating translucent `56dp` 4-tab navbar pill (`4dp` internal padding, `48dp` tab capsules clearing the `48×48dp` minimum touch target; active tab reveals icon + label while inactive tabs stay icon-only, with optional tabular badge counts). Token constants in `AppSpacing` reserve `dockNavHeight = 60dp`, `dockInternalPadding = 6dp`.
+  - **Centered vs. Contextual FAB:** On **Focus** and **Menu**, the 4-tab nav pill rests centered alone. On **Tasks** (`ADD_GEOMETRIC`) and **Spend** (`ADD_CARD`), it pairs with a separate circular contextual FAB (`TuduPillSize.FAB` `56dp` diameter in `ConcentricLiquidGlassDock.kt`; design baseline `60dp`).
+- **Frosted `D1`/`D2` Concentric Composer Sheets (`36dp` `sheetOuter`):**
+  - When `isComposerOpen && composerContent != null`, a single concentric `36dp` frosted housing (`bgSurface1` at `86%` alpha, `2dp` `borderOutline` rim) wraps BOTH the composer content (up to `92%` height with scroll when `composerIsFullHeight`) AND an embedded footer row containing: compressed icon-only 4-tab nav pill, optional contextual `composerFooterAction` pill, animated primary submit pill, and circular `×` close pill.
+  - Predictive back via `NavigationBackHandler` cleanly closes the open composer.
+- **Active Focus Timer Mini-Bar:**
+  - Floating full-width pill above the resting dock when a Focus block is active off-tab, featuring the block title, tabular `MM:SS` readout, and a **`36dp` circular Canvas progress ring** (`2.5dp` stroke in `slateFocus`, shifting to `alertAccent` on overtime) wrapping the inline Pause/Play button inside a `48dp` hit target.
+- **Pill-Shaped Task Rows & Two-Tap Subtask Expansion:**
+  - Task rows render as rounded full pills (`CircleShape` / `9999dp`) keeping hierarchy clean; tasks with subtasks support two-tap expansion revealing indented `TuduSubtaskConnectorRow` pill rows with `↳` (`SUBDIRECTORY_ARROW`) connectors.
 
-Defined directly in `mobile/core/designsystem` using `androidx.compose.animation.core.spring(dampingRatio, stiffness)` (zero Material 3 dependency). Wrap with `LocalReducedMotion` so all spatial springs degrade to instant snaps when Android `ANIMATOR_DURATION_SCALE == 0f` or iOS Reduce Motion is active.
+---
+
+## 5. `AppMotionScheme` — Verified Unit-Mass Spring Physics (`m = 1.0`)
+
+Defined directly in `mobile/core/designsystem` using `androidx.compose.animation.core.spring(dampingRatio, stiffness)` (zero Material 3 dependency). Wraps with `LocalReducedMotion` so all spatial and effects springs degrade to instant `snap()` when Android `ANIMATOR_DURATION_SCALE == 0f` or iOS Reduce Motion is active.
 
 | Token | Category | Damping (`ζ`) | Stiffness (`k`) | Settle (1%) | Primary Choreography |
 |---|---|---:|---:|---:|---|
-| `spatialFast` | Expressive | `0.6` | `800f` | `221 ms` | Active nav capsule glide, priority pin snap, `PillPressIndication` (`0.97f`) |
-| `spatialDefault` | Expressive | `0.8` | `380f` | `326 ms` | Dock expand (`D0 → D1/D2`), Block-End Decision Sheet rise, card expand |
+| `spatialFast` | Expressive | `0.6` | `800f` | `221 ms` | Active nav capsule glide, priority pin snap, `PillPressIndication`, `TuduSwitch` stretch |
+| `spatialDefault` | Expressive | `0.8` | `380f` | `326 ms` | Dock morph (`D0 → D1/D2`), Block-End Decision Sheet rise, card expand |
 | `spatialSlow` | Expressive | `0.8` | `200f` | `449 ms` | Ledger ↔ Stats viewport transition, midnight archive reveal |
-| `standardFast` | Standard | `0.9` | `1400f` | `137 ms` | Checkbox ring fill, chip toggles, quick-extend pill tap |
+| `standardFast` | Standard | `0.9` | `1400f` | `137 ms` | Checkbox ring fill, chip toggles, chevron rotation |
 | `standardDefault` | Standard | `0.9` | `700f` | `194 ms` | Dock collapse (`D2/D1 → D0`), list re-sort, inbox swipe-merge |
 | `effectsFast` | Critical | `1.0` | `3800f` | `108 ms` | Nav pill fade-out on drag/IME open, 8% press ink-wash |
-| `effectsDefault` | Critical | `1.0` | `1600f` | `166 ms` | Modal scrim opacity, overtime amber rim glow, theme crossfade |
+| `effectsDefault` | Critical | `1.0` | `1600f` | `166 ms` | Modal scrim opacity, overtime rim glow, theme crossfade |
 | `effectsSlow` | Critical | `1.0` | `800f` | `234 ms` | Chart highlight dim-out, empty-state reveal |
 
 - **Hyperbolic Overdrag Resistance:** `y(Δ) = 48 * (1 - 1 / (0.55 * Δ / 48 + 1))` dp (`d_max = 48dp`).

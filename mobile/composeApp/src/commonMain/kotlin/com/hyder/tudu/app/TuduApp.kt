@@ -51,22 +51,22 @@ import com.hyder.tudu.core.designsystem.TuduButton
 import com.hyder.tudu.core.designsystem.TuduButtonStyle
 import com.hyder.tudu.core.designsystem.TuduChip
 import com.hyder.tudu.core.designsystem.TuduChipStyle
-import com.hyder.tudu.core.designsystem.TuduGroupedCard
 import com.hyder.tudu.core.designsystem.TuduHapticFeedback
-import com.hyder.tudu.core.designsystem.TuduIcon
-import com.hyder.tudu.core.designsystem.TuduIconGlyph
-import com.hyder.tudu.core.designsystem.TuduSettingsRow
 import com.hyder.tudu.core.designsystem.TuduTab
 import com.hyder.tudu.core.designsystem.TuduTheme
-import com.hyder.tudu.core.designsystem.TuduTopUtilityBar
 import com.hyder.tudu.core.designsystem.liquidGlassSurface
 import com.hyder.tudu.core.designsystem.rememberDockScrollCollapseState
 import com.hyder.tudu.core.designsystem.resolveIsDarkTheme
 import com.hyder.tudu.data.CORE_SPEND_CATEGORIES
 import com.hyder.tudu.feature.focus.BlockEndDecisionSheet
 import com.hyder.tudu.feature.focus.FocusScreen
+import com.hyder.tudu.feature.menu.MenuAccountScreen
+import com.hyder.tudu.feature.menu.MenuPreferencesScreen
+import com.hyder.tudu.feature.menu.MenuProfileScreen
+import com.hyder.tudu.feature.menu.MenuRoute
+import com.hyder.tudu.feature.menu.MenuScreen
+import com.hyder.tudu.feature.menu.MenuSettingsScreen
 import com.hyder.tudu.feature.settings.RawNotificationLogSheet
-import com.hyder.tudu.feature.settings.SettingsSheet
 import com.hyder.tudu.feature.spend.BudgetCustomizationSheet
 import com.hyder.tudu.feature.spend.MonthEndSettlementSheet
 import com.hyder.tudu.feature.spend.PendingInboxSheet
@@ -108,25 +108,23 @@ fun TuduApp(
     val tasksViewModel = controller.tasksViewModel
     val focusViewModel = controller.focusViewModel
     val spendViewModel = controller.spendViewModel
-    val settingsViewModel = controller.settingsViewModel
-    val dependencies = controller.dependencies
+    val menuViewModel = controller.menuViewModel
 
     val tasksState by tasksViewModel.uiState.collectAsState()
     val focusState by focusViewModel.uiState.collectAsState()
     val spendState by spendViewModel.uiState.collectAsState()
-    val settingsState by settingsViewModel.uiState.collectAsState()
+    val menuState by menuViewModel.uiState.collectAsState()
     val sharedDropdownState by controller.sharedDropdownState.collectAsState()
 
     var selectedTab by remember { mutableStateOf(TuduTab.TASKS) }
     var activeComposer by remember { mutableStateOf(ActiveComposer.NONE) }
     var spendDraft by remember { mutableStateOf(SpendComposerDraft()) }
-    var showSettingsSheet by remember { mutableStateOf(false) }
 
     val scrollCollapse = rememberDockScrollCollapseState()
 
     val systemDark = isSystemInDarkTheme()
     val resolvedDark = resolveIsDarkTheme(
-        polarity = settingsState.polarity,
+        polarity = menuState.polarity,
         systemDark = systemDark,
     )
     var lastReportedDark by remember { mutableStateOf<Boolean?>(null) }
@@ -137,14 +135,16 @@ fun TuduApp(
         }
     }
 
-    val tuduHaptics = remember(haptics) {
+    val effectiveHaptics = if (menuState.hapticsAndChimes) haptics else null
+
+    val tuduHaptics = remember(effectiveHaptics) {
         object : TuduHapticFeedback {
             override fun lightTick() {
-                haptics?.perform(HapticCue.SEGMENT_TICK)
+                effectiveHaptics?.perform(HapticCue.SEGMENT_TICK)
             }
 
             override fun crispClick() {
-                haptics?.perform(HapticCue.CONFIRM)
+                effectiveHaptics?.perform(HapticCue.CONFIRM)
             }
         }
     }
@@ -163,7 +163,7 @@ fun TuduApp(
         when (activeComposer) {
             ActiveComposer.TASK -> {
                 if (!tasksState.composerState.canSubmit) return
-                haptics?.perform(HapticCue.CONFIRM)
+                effectiveHaptics?.perform(HapticCue.CONFIRM)
                 tasksViewModel.saveComposerDraft { savedTask, scheduleIntoFocus ->
                     if (scheduleIntoFocus) {
                         focusViewModel.queueTask(savedTask)
@@ -178,7 +178,7 @@ fun TuduApp(
                 if (minor <= 0L) return
                 val category = sharedDropdownState.spendCategory ?: "Other"
                 val merchant = spendDraft.merchantInput.trim().ifEmpty { category }
-                val selectedCardLast4 = settingsState.paymentInstruments
+                val selectedCardLast4 = menuState.paymentInstruments
                     .firstOrNull { it.id == spendDraft.paymentInstrumentId }
                     ?.last4
                 val resolvedSource = when (spendDraft.accountLabel.trim().uppercase()) {
@@ -187,7 +187,7 @@ fun TuduApp(
                     "CASH" -> "CASH"
                     else -> spendDraft.accountLabel.trim().ifEmpty { "MANUAL" }
                 }
-                haptics?.perform(HapticCue.CONFIRM)
+                effectiveHaptics?.perform(HapticCue.CONFIRM)
                 spendViewModel.logQuickExpense(
                     merchantName = merchant,
                     amountMinor = minor,
@@ -207,22 +207,26 @@ fun TuduApp(
         }
     }
 
-    // Auto-dismiss quiet status banners cleanly across all 3 tabs
-    val activeBanner = tasksState.statusBanner ?: focusState.infoBanner ?: spendState.statusBanner
+    // Auto-dismiss quiet status banners cleanly across all 4 tabs
+    val activeBanner = tasksState.statusBanner
+        ?: focusState.infoBanner
+        ?: spendState.statusBanner
+        ?: menuState.statusBanner
     LaunchedEffect(activeBanner) {
         if (activeBanner != null) {
             delay(2800L)
             tasksViewModel.dismissStatusBanner()
             focusViewModel.dismissInfoBanner()
             spendViewModel.dismissStatusBanner()
+            menuViewModel.dismissStatusBanner()
         }
     }
 
     TuduTheme(
-        polarity = settingsState.polarity,
-        highContrast = settingsState.highContrast,
-        reducedMotion = settingsState.reducedMotion,
-        reducedTransparency = settingsState.reducedTransparency,
+        polarity = menuState.polarity,
+        highContrast = menuState.highContrast,
+        reducedMotion = menuState.reducedMotion,
+        reducedTransparency = menuState.reducedTransparency,
         supportsGlassBlur = supportsGlassBlur,
     ) {
         CompositionLocalProvider(LocalTuduHaptics provides tuduHaptics) {
@@ -230,7 +234,6 @@ fun TuduApp(
             val motion = AppTheme.motion
             val isComposerOpen = activeComposer != ActiveComposer.NONE
             val hasBlockingOverlay = isComposerOpen ||
-                showSettingsSheet ||
                 tasksState.showArchiveSheet ||
                 spendState.showInboxSheet ||
                 spendState.selectedTransaction != null ||
@@ -238,11 +241,11 @@ fun TuduApp(
                 spendState.showSettlementSheet ||
                 spendState.showArchiveSheet ||
                 spendState.selectedStatsMerchantForRuleEdit != null ||
-                settingsState.showRawLogSheet ||
+                menuState.showRawLogSheet ||
                 focusState.showBlockEndSheet
 
             val backdropBlurRadius by animateDpAsState(
-                targetValue = if (hasBlockingOverlay && supportsGlassBlur && !settingsState.reducedTransparency) {
+                targetValue = if (hasBlockingOverlay && supportsGlassBlur && !menuState.reducedTransparency) {
                     14.dp
                 } else {
                     0.dp
@@ -277,7 +280,7 @@ fun TuduApp(
                 TuduTab.TASKS -> TasksScreen(
                     state = tasksState,
                     activeFocusTaskId = focusState.activeBlock?.taskId,
-                    haptics = haptics,
+                    haptics = effectiveHaptics,
                     onToggleFilterMenu = { tasksViewModel.toggleFilterMenu() },
                     onCloseFilterMenu = { tasksViewModel.closeFilterMenu() },
                     onSelectPriorityFilter = { tasksViewModel.setPriorityFilter(it) },
@@ -300,12 +303,13 @@ fun TuduApp(
                 TuduTab.FOCUS -> FocusScreen(
                     state = focusState,
                     openTasksFromTab1 = tasksState.allOpenTasks,
-                    haptics = haptics,
+                    haptics = effectiveHaptics,
                     sharedDropdownState = sharedDropdownState,
                     onSelectSharedDuration = { controller.setSharedDurationMinutes(it) },
                     onOpenSettings = {
-                        haptics?.perform(HapticCue.CONFIRM)
-                        showSettingsSheet = true
+                        effectiveHaptics?.perform(HapticCue.CONFIRM)
+                        selectedTab = TuduTab.MENU
+                        menuViewModel.openRoute(MenuRoute.PREFERENCES)
                     },
                     onToggleMode = { focusViewModel.toggleScheduleMode() },
                     onOpenWindowEditor = { focusViewModel.setShowWindowEditor(true) },
@@ -441,44 +445,70 @@ fun TuduApp(
                     }
                 }
 
-                TuduTab.MENU -> Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(colors.bgCanvas),
-                ) {
-                    TuduTopUtilityBar(
-                        title = "Menu",
-                        subtitle = "Workspace & Settings",
-                        onSettingsClick = {
-                            haptics?.perform(HapticCue.CONFIRM)
-                            showSettingsSheet = true
-                        },
+                TuduTab.MENU -> when (menuState.currentRoute) {
+                    MenuRoute.ROOT -> MenuScreen(
+                        state = menuState,
+                        onOpenRoute = { menuViewModel.openRoute(it) },
+                        onTriggerServerBackup = { menuViewModel.triggerServerBackup() },
                     )
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 16.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
-                    ) {
-                        TuduGroupedCard(sectionTitle = "Menu") {
-                            TuduSettingsRow(
-                                title = "Settings",
-                                subtitle = "Theme, server sync, focus & spend defaults",
-                                leadingGlyph = TuduIconGlyph.SETTINGS,
-                                onClick = {
-                                    haptics?.perform(HapticCue.CONFIRM)
-                                    showSettingsSheet = true
-                                },
-                                trailing = {
-                                    TuduIcon(
-                                        glyph = TuduIconGlyph.CHEVRON_RIGHT,
-                                        tint = colors.textMuted,
-                                        size = 18.dp,
-                                    )
-                                },
-                            )
-                        }
-                    }
+                    MenuRoute.PROFILE -> MenuProfileScreen(
+                        state = menuState,
+                        onSaveProfile = { name, handle, role ->
+                            menuViewModel.saveProfile(name, handle, role)
+                        },
+                        onPickAvatar = { menuViewModel.pickAvatar() },
+                        onBack = { menuViewModel.navigateBack() },
+                    )
+                    MenuRoute.ACCOUNT -> MenuAccountScreen(
+                        state = menuState,
+                        onServerUrlChange = { menuViewModel.onServerBaseUrlInput(it) },
+                        onApiTokenChange = { menuViewModel.onApiTokenInput(it) },
+                        onSaveCredentials = { menuViewModel.saveServerCredentials() },
+                        onClearToken = { menuViewModel.clearStoredToken() },
+                        onTestConnection = { menuViewModel.testConnectionHealth() },
+                        onSyncNow = { menuViewModel.syncNow() },
+                        onForceBootstrapResync = { menuViewModel.forceBootstrapResync() },
+                        onTriggerServerBackup = { menuViewModel.triggerServerBackup() },
+                        onExportWorkspaceJson = { menuViewModel.exportWorkspaceSnapshotJson() },
+                        onImportWorkspaceJson = { menuViewModel.importWorkspaceSnapshotJson() },
+                        onClearCompletedAndArchive = { syncTombstones ->
+                            menuViewModel.clearCompletedAndArchive(syncTombstones)
+                        },
+                        onResetLocalWorkspace = { menuViewModel.resetLocalWorkspaceAndProfile() },
+                        onRefreshDbSize = { menuViewModel.refreshLocalDbSize() },
+                        onBack = { menuViewModel.navigateBack() },
+                    )
+                    MenuRoute.PREFERENCES -> MenuPreferencesScreen(
+                        state = menuState,
+                        onSelectReminderPreset = { menuViewModel.setDefaultReminderPreset(it) },
+                        onToggleAutoOrderByPriority = { menuViewModel.setAutoOrderByPriority(it) },
+                        onToggleArchiveYesterday = { menuViewModel.setArchiveYesterdayAtMidnight(it) },
+                        onSelectCutoffHour = { menuViewModel.setLogicalDayCutoffHour(it) },
+                        onAddBaseTag = { menuViewModel.addBaseTag(it) },
+                        onRemoveBaseTag = { menuViewModel.removeBaseTag(it) },
+                        onSelectScheduleMode = { menuViewModel.setDefaultSegmentationMode(it) },
+                        onSelectWorkBlockMinutes = { menuViewModel.setDefaultWorkBlockMinutes(it) },
+                        onSelectBreakIntervalMinutes = { menuViewModel.setDefaultBreakIntervalMinutes(it) },
+                        onSelectLateStartGraceMinutes = { menuViewModel.setLateStartThreshold(it) },
+                        onSelectLateStartDefaultAction = { menuViewModel.setLateStartDefaultAction(it) },
+                        onBack = { menuViewModel.navigateBack() },
+                    )
+                    MenuRoute.SETTINGS -> MenuSettingsScreen(
+                        state = menuState,
+                        onSelectMenuStyle = { menuViewModel.setMenuStyle(it) },
+                        onSelectPolarity = { menuViewModel.setPolarity(it) },
+                        onToggleHighContrast = { menuViewModel.setHighContrast(it) },
+                        onToggleReducedMotion = { menuViewModel.setReducedMotion(it) },
+                        onToggleReducedTransparency = { menuViewModel.setReducedTransparency(it) },
+                        onToggleHapticsAndChimes = { menuViewModel.setHapticsAndChimes(it) },
+                        onToggleDockBadgeCounts = { menuViewModel.setDockBadgeCounts(it) },
+                        onRefreshPermissions = { menuViewModel.refreshPermissions() },
+                        onOpenNotificationAccess = { menuViewModel.openNotificationAccessSettings() },
+                        onOpenExactAlarms = { menuViewModel.openExactAlarmSettings() },
+                        onRequestNotifications = { menuViewModel.requestNotificationsPermission() },
+                        onOpenBatteryOptimization = { menuViewModel.openBatteryOptimizationSettings() },
+                        onBack = { menuViewModel.navigateBack() },
+                    )
                 }
             }
             }
@@ -611,6 +641,19 @@ fun TuduApp(
                 else -> null
             }
 
+            val dockBadgeCountsMap = if (menuState.dockBadgeCounts) {
+                val urgentTasksCount = tasksState.allOpenTasks.count { task ->
+                    task.priority == TaskPriority.HIGH ||
+                        (task.dueLocalDate != null && task.dueLocalDate < tasksState.todayLogicalDate)
+                }
+                buildMap {
+                    if (urgentTasksCount > 0) put(TuduTab.TASKS, urgentTasksCount)
+                    if (spendState.pendingCount > 0) put(TuduTab.SPEND, spendState.pendingCount)
+                }
+            } else {
+                emptyMap()
+            }
+
             FloatingBottomNavBar(
                 selectedTab = selectedTab,
                 onSelectTab = { tab ->
@@ -621,6 +664,7 @@ fun TuduApp(
                 modifier = Modifier.align(Alignment.BottomCenter),
                 isComposerOpen = isComposerOpen,
                 showPrimaryAddAction = selectedTab == TuduTab.TASKS || selectedTab == TuduTab.SPEND,
+                badgeCounts = dockBadgeCountsMap,
                 canSubmitComposer = canSubmitComposer,
                 submitLabel = submitLabel,
                 composerIsFullHeight = composerIsFullHeight,
@@ -678,7 +722,7 @@ fun TuduApp(
                             SpendComposerCard(
                                 draft = spendDraft,
                                 selectedCategory = sharedDropdownState.spendCategory,
-                                paymentInstruments = settingsState.paymentInstruments,
+                                paymentInstruments = menuState.paymentInstruments,
                                 onSelectCategory = { controller.setSharedSpendCategory(it) },
                                 onDraftChange = { transform -> spendDraft = transform(spendDraft) },
                                 onSubmit = ::submitActiveComposer,
@@ -796,31 +840,31 @@ fun TuduApp(
                     config = spendState.spendSettings,
                     currentMonthlyBudgetMinor = spendState.monthlyBudgetMinor,
                     merchantRules = spendState.merchantRules,
-                    paymentInstruments = settingsState.paymentInstruments,
-                    ignoreKeywords = settingsState.ignoreKeywords,
-                    csvImportInProgress = settingsState.csvImportInProgress,
-                    csvImportStatus = settingsState.csvImportStatus,
+                    paymentInstruments = menuState.paymentInstruments,
+                    ignoreKeywords = menuState.ignoreKeywords,
+                    csvImportInProgress = menuState.csvImportInProgress,
+                    csvImportStatus = menuState.csvImportStatus,
                     onSave = { updated ->
-                        haptics?.perform(HapticCue.CONFIRM)
+                        effectiveHaptics?.perform(HapticCue.CONFIRM)
                         spendViewModel.saveSpendSettings(updated)
                     },
                     onOpenBudgetCustomization = { spendViewModel.openBudgetSheet() },
-                    onImportCibcCsv = { settingsViewModel.importCibcCsv() },
-                    onOpenRawNotificationLog = { settingsViewModel.openRawNotificationLog() },
+                    onImportCibcCsv = { menuViewModel.importCibcCsv() },
+                    onOpenRawNotificationLog = { menuViewModel.openRawNotificationLog() },
                     onAddMerchantRule = { merchant, category ->
-                        haptics?.perform(HapticCue.CONFIRM)
+                        effectiveHaptics?.perform(HapticCue.CONFIRM)
                         spendViewModel.addOrUpdateMerchantRule(merchant, category)
                     },
                     onDeleteMerchantRule = { idBytes ->
-                        haptics?.perform(HapticCue.SEGMENT_TICK)
+                        effectiveHaptics?.perform(HapticCue.SEGMENT_TICK)
                         spendViewModel.deleteMerchantRule(idBytes)
                     },
                     onAddPaymentInstrument = { label, last4, kind ->
-                        settingsViewModel.addPaymentInstrument(label, last4, kind)
+                        menuViewModel.addPaymentInstrument(label, last4, kind)
                     },
-                    onRemovePaymentInstrument = { settingsViewModel.removePaymentInstrument(it) },
-                    onAddIgnoreKeyword = { settingsViewModel.addIgnoreKeyword(it) },
-                    onRemoveIgnoreKeyword = { settingsViewModel.removeIgnoreKeyword(it) },
+                    onRemovePaymentInstrument = { menuViewModel.removePaymentInstrument(it) },
+                    onAddIgnoreKeyword = { menuViewModel.addIgnoreKeyword(it) },
+                    onRemoveIgnoreKeyword = { menuViewModel.removeIgnoreKeyword(it) },
                     onExportCsv = {
                         haptics?.perform(HapticCue.CONFIRM)
                         spendViewModel.exportLedgerCsv()
@@ -917,55 +961,14 @@ fun TuduApp(
                 )
             }
 
-            // Shared Settings Sheet
-            if (showSettingsSheet) {
-                SettingsSheet(
-                    state = settingsState,
-                    onRefreshPermissions = { settingsViewModel.refreshPermissions() },
-                    onSelectPolarity = { settingsViewModel.setPolarity(it) },
-                    onToggleHighContrast = { settingsViewModel.setHighContrast(it) },
-                    onToggleReducedMotion = { settingsViewModel.setReducedMotion(it) },
-                    onToggleReducedTransparency = { settingsViewModel.setReducedTransparency(it) },
-                    onSelectCutoffHour = { settingsViewModel.setLogicalDayCutoffHour(it) },
-                    onSelectLateStartThreshold = { settingsViewModel.setLateStartThreshold(it) },
-                    onSelectLateStartDefaultAction = { settingsViewModel.setLateStartDefaultAction(it) },
-                    onSelectDefaultBreak = { settingsViewModel.setDefaultBreakMinutes(it) },
-                    onSelectDefaultBudgetMode = { settingsViewModel.setDefaultBudgetMode(it) },
-                    onToggleDefaultActiveDay = { settingsViewModel.toggleDefaultActiveDay(it) },
-                    onLargePurchaseThresholdInputChange = { settingsViewModel.onLargePurchaseThresholdInput(it) },
-                    onSaveLargePurchaseThreshold = { settingsViewModel.setLargePurchaseThreshold(it) },
-                    onAddIgnoreKeyword = { settingsViewModel.addIgnoreKeyword(it) },
-                    onRemoveIgnoreKeyword = { settingsViewModel.removeIgnoreKeyword(it) },
-                    onAddPaymentInstrument = { label, last4, kind ->
-                        settingsViewModel.addPaymentInstrument(label, last4, kind)
-                    },
-                    onRemovePaymentInstrument = { settingsViewModel.removePaymentInstrument(it) },
-                    onImportCibcCsv = { settingsViewModel.importCibcCsv() },
-                    onOpenRawNotificationLog = { settingsViewModel.openRawNotificationLog() },
-                    onServerUrlChange = { settingsViewModel.onServerBaseUrlInput(it) },
-                    onApiTokenChange = { settingsViewModel.onApiTokenInput(it) },
-                    onSaveCredentials = { settingsViewModel.saveServerCredentials() },
-                    onClearToken = { settingsViewModel.clearStoredToken() },
-                    onTestHealth = { settingsViewModel.testServerHealth() },
-                    onSyncNow = { settingsViewModel.triggerManualSync() },
-                    onOpenAppInfoSettings = { settingsViewModel.openAppInfoSettings() },
-                    onRequestNotifications = { settingsViewModel.requestNotificationsPermission() },
-                    onOpenExactAlarms = { settingsViewModel.openExactAlarmSettings() },
-                    onOpenBatteryOptimization = { settingsViewModel.openBatteryOptimizationSettings() },
-                    onOpenNotificationAccess = { settingsViewModel.openNotificationAccessSettings() },
-                    onResetRedactedCount = { settingsViewModel.resetRedactedNotificationCount() },
-                    onClose = { showSettingsSheet = false },
-                )
-            }
-
-            // Raw Notification Capture Log Sheet (layers cleanly above SettingsSheet)
-            if (settingsState.showRawLogSheet) {
+            // Raw Notification Capture Log Sheet
+            if (menuState.showRawLogSheet) {
                 RawNotificationLogSheet(
-                    entries = settingsState.rawLogEntries,
-                    isLoading = settingsState.rawLogLoading,
-                    onRefresh = { settingsViewModel.refreshRawNotificationLog() },
-                    onFlushOutbox = { settingsViewModel.flushNotificationOutbox() },
-                    onClose = { settingsViewModel.closeRawNotificationLog() },
+                    entries = menuState.rawLogEntries,
+                    isLoading = menuState.rawLogLoading,
+                    onRefresh = { menuViewModel.refreshRawNotificationLog() },
+                    onFlushOutbox = { menuViewModel.flushNotificationOutbox() },
+                    onClose = { menuViewModel.closeRawNotificationLog() },
                 )
             }
             }

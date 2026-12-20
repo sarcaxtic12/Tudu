@@ -29,6 +29,15 @@ interface TaskDao {
 
     @Query("UPDATE tasks SET sync_state = 'synced', server_seq = :serverSeq WHERE id = :id")
     suspend fun markSynced(id: ByteArray, serverSeq: Long)
+
+    @Query("SELECT * FROM tasks WHERE deleted_at_utc IS NULL AND status IN ('completed', 'archived')")
+    suspend fun listCompletedAndArchivedNonDeleted(): List<TaskEntity>
+
+    @Query("DELETE FROM tasks WHERE status IN ('completed', 'archived')")
+    suspend fun clearCompletedAndArchivedLocal(): Int
+
+    @Query("DELETE FROM tasks")
+    suspend fun clearAllLocal()
 }
 
 @Dao
@@ -71,6 +80,18 @@ interface FocusDao {
 
     @Query("UPDATE focus_pauses SET sync_state = 'synced', server_seq = :serverSeq WHERE id = :id")
     suspend fun markPauseSynced(id: ByteArray, serverSeq: Long)
+
+    @Query("SELECT * FROM focus_segments WHERE deleted_at_utc IS NULL ORDER BY started_at_utc ASC")
+    suspend fun listAllSegmentsNonDeleted(): List<FocusSegmentEntity>
+
+    @Query("SELECT * FROM focus_pauses WHERE deleted_at_utc IS NULL ORDER BY paused_at_utc ASC")
+    suspend fun listAllPausesNonDeleted(): List<FocusPauseEntity>
+
+    @Query("DELETE FROM focus_pauses")
+    suspend fun clearAllPausesLocal()
+
+    @Query("DELETE FROM focus_segments")
+    suspend fun clearAllSegmentsLocal()
 }
 
 @Dao
@@ -173,6 +194,18 @@ interface SpendDao {
 
     @Query("UPDATE budget_allocations SET sync_state = 'synced', server_seq = :serverSeq WHERE id = :id")
     suspend fun markBudgetAllocationSynced(id: ByteArray, serverSeq: Long)
+
+    @Query("SELECT * FROM envelopes WHERE deleted_at_utc IS NULL")
+    suspend fun listAllEnvelopesNonDeleted(): List<EnvelopeEntity>
+
+    @Query("SELECT * FROM budget_allocations WHERE deleted_at_utc IS NULL")
+    suspend fun listAllBudgetAllocationsNonDeleted(): List<BudgetAllocationEntity>
+
+    @Query("DELETE FROM budget_allocations")
+    suspend fun clearAllBudgetAllocationsLocal()
+
+    @Query("DELETE FROM envelopes")
+    suspend fun clearAllEnvelopesLocal()
 }
 
 @Dao
@@ -221,6 +254,15 @@ interface PinnedSyncDao {
 
     @Upsert
     suspend fun upsertSyncState(state: SyncStateEntity)
+
+    @Query("DELETE FROM user_merchant_rules")
+    suspend fun clearAllMerchantRulesLocal()
+
+    @Query("DELETE FROM monthly_metric_rollups")
+    suspend fun clearAllMonthlyMetricRollupsLocal()
+
+    @Query("DELETE FROM sync_state")
+    suspend fun clearSyncStateLocal()
 }
 
 @Dao
@@ -249,6 +291,9 @@ interface RawNotificationOutboxDao {
 
     @Query("DELETE FROM raw_notification_outbox WHERE status = 'sent' AND created_at_utc < :beforeUtc")
     suspend fun pruneSentBefore(beforeUtc: Long): Int
+
+    @Query("DELETE FROM raw_notification_outbox")
+    suspend fun clearAllLocal()
 }
 
 /** Pinned user_settings DAO (strictly excluded from EvictionDao 95-day cleanup). */
@@ -268,6 +313,9 @@ interface UserSettingsDao {
 
     @Query("SELECT COUNT(*) FROM user_settings")
     suspend fun countAll(): Int
+
+    @Query("DELETE FROM user_settings")
+    suspend fun clearAllLocal()
 }
 
 @Dao
@@ -281,8 +329,14 @@ interface SyncOutboxDao {
     @Query("SELECT COUNT(*) FROM sync_outbox WHERE status = 'pending'")
     suspend fun countPending(): Int
 
+    @Query("SELECT COUNT(*) FROM sync_outbox WHERE status = 'pending'")
+    fun observePendingCount(): Flow<Int>
+
     @Query("SELECT COUNT(*) FROM sync_outbox")
     suspend fun countAll(): Int
+
+    @Query("DELETE FROM sync_outbox")
+    suspend fun clearAllLocal()
 
     @Query("SELECT COUNT(*) FROM sync_outbox WHERE entity_id = :entityId AND status != 'acked'")
     suspend fun countUnackedForEntity(entityId: ByteArray): Int

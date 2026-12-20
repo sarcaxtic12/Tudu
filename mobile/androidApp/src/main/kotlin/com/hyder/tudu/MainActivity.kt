@@ -24,10 +24,11 @@ class MainActivity : ComponentActivity() {
     private var pendingCsvResultCallback: ((Result<String>?) -> Unit)? = null
     private var pendingCreateDocCallback: ((Uri?) -> Unit)? = null
     private var pendingOpenSnapshotCallback: ((Uri?) -> Unit)? = null
+    private var pendingPickAvatarCallback: ((Uri?) -> Unit)? = null
 
     private val notificationPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ ->
-            (application as TuduApplication).appController.settingsViewModel.refreshPermissions()
+            (application as TuduApplication).appController.menuViewModel.refreshPermissions()
         }
 
     private val openCsvDocumentLauncher =
@@ -59,6 +60,13 @@ class MainActivity : ComponentActivity() {
             callback?.invoke(uri)
         }
 
+    private val pickAvatarLauncher =
+        registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+            val callback = pendingPickAvatarCallback
+            pendingPickAvatarCallback = null
+            callback?.invoke(uri)
+        }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -67,7 +75,7 @@ class MainActivity : ComponentActivity() {
         val systemDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
             Configuration.UI_MODE_NIGHT_YES
         val initialDark = resolveIsDarkTheme(
-            polarity = controller.settingsViewModel.uiState.value.polarity,
+            polarity = controller.menuViewModel.uiState.value.polarity,
             systemDark = systemDark,
         )
         applySystemBarStyle(initialDark)
@@ -96,6 +104,11 @@ class MainActivity : ComponentActivity() {
                 openSnapshotDocumentLauncher.launch(mimeTypes)
             },
         )
+
+        app.avatarPickerBridge.attach(owner = this) { onResult ->
+            pendingPickAvatarCallback = onResult
+            pickAvatarLauncher.launch("image/*")
+        }
 
         val supportsGlassBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
         val haptics = AndroidPlatformHaptics { window?.decorView }
@@ -141,9 +154,11 @@ class MainActivity : ComponentActivity() {
         pendingCsvResultCallback = null
         pendingCreateDocCallback = null
         pendingOpenSnapshotCallback = null
+        pendingPickAvatarCallback = null
         val app = application as TuduApplication
         app.csvFilePickerBridge.detach(owner = this)
         app.workspaceSnapshotBridge.detach(owner = this)
+        app.avatarPickerBridge.detach(owner = this)
         super.onDestroy()
     }
 }

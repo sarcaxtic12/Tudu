@@ -9,7 +9,17 @@ import androidx.sqlite.driver.bundled.BundledSQLiteDriver
  * share one Room InvalidationTracker and reactive Flow updates propagate reliably.
  */
 object AndroidDatabaseFactory {
-    private const val DB_NAME = "tudu_local.db"
+    const val DB_NAME = "tudu_local.db"
+
+    fun getDatabaseSizeBytes(context: Context): Long {
+        val appContext = context.applicationContext
+        val mainFile = appContext.getDatabasePath(DB_NAME)
+        val walFile = java.io.File("${mainFile.absolutePath}-wal")
+        val shmFile = java.io.File("${mainFile.absolutePath}-shm")
+        return listOf(mainFile, walFile, shmFile)
+            .filter { it.exists() && it.isFile }
+            .sumOf { it.length() }
+    }
 
     @Volatile
     private var instance: TuduDatabase? = null

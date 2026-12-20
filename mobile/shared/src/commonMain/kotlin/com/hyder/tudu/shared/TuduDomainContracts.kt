@@ -270,6 +270,8 @@ enum class MenuStyleWire(val wireValue: String, val label: String) {
 @Serializable
 data class UserProfileSettings(
     @SerialName("display_name") val displayName: String = "",
+    @SerialName("workspace_handle") val workspaceHandle: String = "",
+    @SerialName("focus_role") val focusRole: String = "",
     @SerialName("subtitle") val subtitle: String = "",
     @SerialName("email") val email: String? = null,
     @SerialName("tz_iana") val tzIana: String = Temporal.DEFAULT_TZ_IANA,
@@ -322,6 +324,8 @@ data class AppUiSettings(
     @SerialName("reduced_transparency") val reducedTransparency: Boolean = false,
     @SerialName("menu_style") val menuStyle: String = MenuStyleWire.SHEET.wireValue,
     @SerialName("haptics_enabled") val hapticsEnabled: Boolean = true,
+    @SerialName("dock_badge_counts") val dockBadgeCounts: Boolean = true,
+    @SerialName("last_backup_at_utc") val lastBackupAtUtc: Long? = null,
 ) {
     val resolvedMenuStyle: MenuStyleWire get() = MenuStyleWire.fromWire(menuStyle)
 }
@@ -366,6 +370,7 @@ object NoOpWorkspaceSnapshotBridge : WorkspaceSnapshotBridge
 
 interface AvatarPickerBridge {
     suspend fun pickAvatarDataUri(): Result<String>? = null
+    suspend fun pickCompressedAvatarDataUri(): Result<String>? = pickAvatarDataUri()
 }
 
 object NoOpAvatarPickerBridge : AvatarPickerBridge

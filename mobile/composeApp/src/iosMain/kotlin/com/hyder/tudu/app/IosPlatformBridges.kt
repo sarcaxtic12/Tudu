@@ -8,6 +8,7 @@ import com.hyder.tudu.data.UserSettingsRepository
 import com.hyder.tudu.data.local.IosDatabaseFactory
 import com.hyder.tudu.data.local.RoomSyncLocalStore
 import com.hyder.tudu.shared.AppHaptics
+import com.hyder.tudu.shared.AvatarPickerBridge
 import com.hyder.tudu.shared.CsvFilePickerBridge
 import com.hyder.tudu.shared.HapticCue
 import com.hyder.tudu.shared.LiveTimerBridge
@@ -64,6 +65,7 @@ fun MainViewController(): UIViewController {
         ingestSource = IosTransactionIngestSourceStub(),
         csvFilePicker = IosCsvFilePickerBridgeStub(),
         workspaceSnapshotBridge = IosWorkspaceSnapshotBridgeStub(),
+        avatarPickerBridge = IosAvatarPickerBridgeStub(),
         spendAlertsBridge = IosSpendAlertsBridgeStub(),
         clockUtcMs = clockUtcMs,
     )
@@ -117,6 +119,10 @@ class IosWorkspaceSnapshotBridgeStub : WorkspaceSnapshotBridge {
     override suspend fun saveSnapshotJson(suggestedFileName: String, snapshotJson: String): Result<String>? = null
     override suspend fun pickSnapshotJson(): Result<String>? = null
     override suspend fun exportFile(suggestedFileName: String, mimeType: String, content: String): Result<String>? = null
+}
+
+class IosAvatarPickerBridgeStub : AvatarPickerBridge {
+    override suspend fun pickAvatarDataUri(): Result<String>? = null
 }
 
 class IosSpendAlertsBridgeStub : SpendAlertsBridge {

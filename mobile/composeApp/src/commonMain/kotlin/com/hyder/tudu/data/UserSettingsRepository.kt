@@ -44,6 +44,37 @@ class UserSettingsRepository(
             entity?.toDocument() ?: defaultDocumentFromPreferences()
         }
 
+    fun observePendingSyncCount(): Flow<Int> =
+        db.syncOutboxDao().observePendingCount()
+
+    suspend fun clearCompletedAndArchive(
+        syncTombstonesToServer: Boolean,
+        nowUtc: Long,
+    ): Int {
+        val count = localStore.clearCompletedAndArchive(
+            syncTombstonesToServer = syncTombstonesToServer,
+            nowUtc = nowUtc,
+        )
+        if (syncTombstonesToServer && count > 0) {
+            syncTrigger?.requestImmediateSync()
+        }
+        return count
+    }
+
+    suspend fun resetLocalWorkspaceCache() {
+        localStore.clearLocalWorkspaceCache()
+    }
+
+    suspend fun resetSyncCursorForBootstrap() {
+        localStore.resetSyncCursorForBootstrap()
+    }
+
+    suspend fun exportLocalWorkspaceSnapshotJson(nowUtc: Long): String =
+        localStore.exportLocalWorkspaceSnapshotJson(nowUtc)
+
+    suspend fun importLocalWorkspaceSnapshotJson(rawJson: String, nowUtc: Long): Int =
+        localStore.importLocalWorkspaceSnapshotJson(rawJson, nowUtc)
+
     suspend fun getSettings(): UserSettingsDocument =
         db.userSettingsDao().getById(UserSettingsDocument.DEFAULT_ID)?.toDocument()
             ?: defaultDocumentFromPreferences()

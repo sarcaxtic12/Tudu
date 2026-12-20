@@ -123,39 +123,39 @@ class SharedDropdownAndThemeCycleTest {
     fun resolvedDarkThemeCyclesCleanlyAcrossDarkLightDarkAndSystemTransitions() {
         val (controller, db, dir) = createController()
         try {
-            val settingsVm = controller.settingsViewModel
+            val menuVm = controller.menuViewModel
 
             // 1. Dark
-            settingsVm.setPolarity(ThemePolarity.DARK)
-            val dark1 = resolveIsDarkTheme(settingsVm.uiState.value.polarity, systemDark = false)
+            menuVm.setPolarity(ThemePolarity.DARK)
+            val dark1 = resolveIsDarkTheme(menuVm.uiState.value.polarity, systemDark = false)
             assertTrue(dark1)
             assertEquals(
                 DarkCharcoalColors,
-                resolveAppColors(settingsVm.uiState.value.polarity, systemDark = false),
+                resolveAppColors(menuVm.uiState.value.polarity, systemDark = false),
             )
 
             // 2. Light
-            settingsVm.setPolarity(ThemePolarity.LIGHT)
-            val light = resolveIsDarkTheme(settingsVm.uiState.value.polarity, systemDark = true)
+            menuVm.setPolarity(ThemePolarity.LIGHT)
+            val light = resolveIsDarkTheme(menuVm.uiState.value.polarity, systemDark = true)
             assertFalse(light)
             assertEquals(
                 LightPorcelainColors,
-                resolveAppColors(settingsVm.uiState.value.polarity, systemDark = true),
+                resolveAppColors(menuVm.uiState.value.polarity, systemDark = true),
             )
 
             // 3. Back to Dark (must not stick in Light)
-            settingsVm.setPolarity(ThemePolarity.DARK)
-            val dark2 = resolveIsDarkTheme(settingsVm.uiState.value.polarity, systemDark = false)
+            menuVm.setPolarity(ThemePolarity.DARK)
+            val dark2 = resolveIsDarkTheme(menuVm.uiState.value.polarity, systemDark = false)
             assertTrue(dark2)
             assertEquals(
                 DarkCharcoalColors,
-                resolveAppColors(settingsVm.uiState.value.polarity, systemDark = false),
+                resolveAppColors(menuVm.uiState.value.polarity, systemDark = false),
             )
 
             // 4. System follows OS dark mode reactively
-            settingsVm.setPolarity(ThemePolarity.SYSTEM)
-            assertTrue(resolveIsDarkTheme(settingsVm.uiState.value.polarity, systemDark = true))
-            assertFalse(resolveIsDarkTheme(settingsVm.uiState.value.polarity, systemDark = false))
+            menuVm.setPolarity(ThemePolarity.SYSTEM)
+            assertTrue(resolveIsDarkTheme(menuVm.uiState.value.polarity, systemDark = true))
+            assertFalse(resolveIsDarkTheme(menuVm.uiState.value.polarity, systemDark = false))
         } finally {
             controller.scope.cancel()
             db.close()

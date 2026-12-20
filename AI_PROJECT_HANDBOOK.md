@@ -1,35 +1,36 @@
 # AI_PROJECT_HANDBOOK.md — Tudu Living Project Handbook
 
 ## 1. Mission & Product Summary
-**Tudu** (`com.hyder.tudu`) is a calm, offline-first personal productivity and Canadian finance suite unifying **Tasks (Tab 1)**, **Focus / Work Segmenter (Tab 2)**, and **Spend Ledger & Stats (Tab 3)** in a single Android 17 KMP + Compose Multiplatform client synced to a lightweight self-hosted Node.js 22 + SQLite WAL server on `labserver`.
+**Tudu** (`com.hyder.tudu`) is a calm, offline-first personal productivity and Canadian finance suite unifying **Tasks (Tab 1)**, **Focus / Work Segmenter (Tab 2)**, **Spend Ledger & Stats (Tab 3)**, and **Menu Hub (Tab 4)** in a single Android 17 KMP + Compose Multiplatform client synced to a lightweight self-hosted Node.js 22 + SQLite WAL server on `labserver`.
 
 ---
 
-## 2. Phased Delivery Roadmap (v1 Complete)
+## 2. Phased Delivery Roadmap (Phases 0–6 Complete)
 
 | Phase | Scope | Status & Exit Gate |
 |---|---|---|
 | **Phase 0** | Monorepo foundation, governance pack, Liquid Glass token contract, buildable `server/` + `mobile/` skeletons, mechanical lints, `ops/*`, path-filtered CI/CD. | **Complete** — `lint:arch`, server typecheck/tests, auto-version tests, clean-context audit green. |
 | **Phase 1** | Core `server/` Node 22.14.0 SQLite WAL migrations, UUIDv7 + logical-date engine, transactional `sync_changelog` + `/api/v1/sync/*`, CAD rollover budget engine, and Canadian transaction 12-step normalization + dedup + 3-tier categorization pipeline. | **Complete** — Server sync, budget, and Canadian dedup unit/integration suites passing. |
-| **Phase 2** | `:core:designsystem` Zero-Material3 Liquid Glass theme & concentric dock, `:shared` engines (`WorkSegmenterEngine`, `BudgetEngine`, `NotificationFilter`, `SyncOrchestrator`, `TuduSyncApiClient`), Room 3 KMP schema, transactional `sync_outbox`, and 95-day 5-check local eviction worker. | **Complete** — Shared engine, contrast/motion geometry, and Room 3 sync/eviction JVM tests passing. |
+| **Phase 2** | `:core:designsystem` Liquid Glass theme & concentric dock (M3 strictly internal `implementation` only), `:shared` engines (`WorkSegmenterEngine`, `BudgetEngine`, `NotificationFilter`, `SyncOrchestrator`, `TuduSyncApiClient`), Room 3 KMP schema, transactional `sync_outbox`, and 95-day 5-check local eviction worker. | **Complete** — Shared engine, contrast/motion geometry, and Room 3 sync/eviction JVM tests passing. |
 | **Phase 3** | **Tab 1 (Tasks)** & **Tab 2 (Focus / Work Segmenter)** end-to-end: high-priority pin, recurrence rollover, archive, Round-Robin + Focus scheduler, Hybrid Logarithmic timeline, Android 17 Live Updates Foreground Service, auto-overtime stopwatch + Block-End Decision Sheet, Tab 1 Est vs. Act calibration, and Settings. | **Complete** — End-to-end Tasks/Focus ViewModel tests, undo integrity, and Android live timer verified. |
-| **Phase 4** | **Tab 3 (Spend Ledger & Spend Stats)** (zero pie/donut charts: bullet gauge w/ hatched overrun, cumulative pace w/ anti-occlusion scrub, 100% category strip, top merchants, 6-month columns + `Show Excluded`), Android 17 `NotificationListenerService` + Pending Inbox + CIBC CSV import, on-demand `>90d` keyset archive pager, R8 minification & resource shrinking, CI signed release APK publishing, and `labserver` production readiness. | **Complete (v1 Complete)** — R8 release APK build verified, CI signing/release pipeline wired, `lint:arch` and test suites green. *(v2 Year Wrapped remains explicitly deferred.)* |
+| **Phase 4** | **Tab 3 (Spend Ledger & Spend Stats)** (zero pie/donut charts: bullet gauge w/ hatched overrun, cumulative pace w/ anti-occlusion scrub, 100% category strip, top merchants, 6-month columns + `Show Excluded`), Android 17 `NotificationListenerService` + Pending Inbox + CIBC CSV import, on-demand `>90d` keyset archive pager, R8 minification & resource shrinking, CI signed release APK publishing, and `labserver` production readiness. | **Complete** — R8 release APK build verified, CI signing/release pipeline wired, `lint:arch` and test suites green. |
+| **Phases 5–6** | **Stitch Obsidian Charcoal & Full-Stack UI/UX Upgrade:** Obsidian Charcoal (`#0B0B0D` / `#18191C` / `#232429`) + recalibrated Light Porcelain & High-Contrast palettes; `monoSm` (`tnum`); 4-tab concentric dock (`Tasks \| Focus \| Spend \| Menu`) with `36dp` frosted `D1`/`D2` composer housing, circular progress ring Active Focus Timer mini-bar, pill-shaped task rows w/ two-tap subtask expansion; new primitives (`TuduDoublePillSelector`, `TuduGroupedCard`, `TuduSettingsRow` + `MenuDensityStyle`, `TuduSubtaskConnectorRow`, `TuduDestructivePill`, `TuduTagChip`); **Server SQLite Migration v2** & **Room Migration v3** (`tasks` time/reminder columns, 3-tier priority `High=1/Medium=2/None=3`, expanded `RecurrenceFrequency`, pinned `user_settings` w/ `<= 160 KB` avatar cap); Focus Break Bank & custom per-break overrides; **14 synced Spend Settings**; 4th-tab Menu Hub (`Profile`, `Account`, `Preferences`, `Settings`); fail-closed workspace export/import, spend reset, and manual hot backup endpoints (`GET /api/v1/workspace/export`, `POST /api/v1/workspace/import`, `POST /api/v1/spend/reset`, `POST /api/v1/admin/backup`); authoritative doc reconciliation (Phase 6B). | **Complete** — All 5 authoritative docs reconciled to live code; `lint:arch` and tests verified. *(v2 Year Wrapped remains explicitly deferred.)* |
 
 ---
 
 ## 3. Operations Runbook (`labserver`)
 All server ops scripts live in `ops/` and are designed to coexist safely with Pi-hole (`53/80/443`), Meridian V2 (`127.0.0.1:4100` + Funnel `:8443`), and SSH (`4422`):
-1. **First-Time Runner Setup:** Run `ops/setup-github-runner.sh` on `labserver` to register `/home/hyder/actions-runner-tudu` (`labserver-tudu`, labels `self-hosted,Linux,X64,tudu-laptop`).
-2. **Environment File:** Copy `server/.env.example` to `/home/hyder/tudu/server/.env` and generate a 256-bit `TUDU_API_TOKEN` (`openssl rand -hex 32`).
+1. **First-Time Runner Setup:** Run `ops/setup-github-runner.sh` on `labserver` to register the `labserver-tudu` runner (labels `self-hosted,Linux,X64,tudu-laptop`).
+2. **Environment File:** Copy `server/.env.example` to your server `.env` location and generate a 256-bit `TUDU_API_TOKEN` (`openssl rand -hex 32`).
 3. **Systemd Service:** Install `ops/tudu.service` to `/etc/systemd/system/tudu.service`, reload systemd, enable & start.
 4. **Worldwide HTTPS:** Run `ops/setup-tailscale-funnel.sh` (refuses to run if `TUDU_API_TOKEN` is missing; binds Tailscale Funnel strictly to port `10000` → `http://127.0.0.1:4200`).
-5. **Automated Deploys:** Once the `tudu-laptop` self-hosted runner is online, set the GitHub Repository Variable `LABSERVER_DEPLOY_ENABLED=true` (see Section 4). Pushing to `main` then triggers `.github/workflows/ci.yml` → `scripts/auto-version.mjs` → `ops/deploy-ubuntu.sh` (atomic `VACUUM INTO` hot SQLite backup retaining last 7 → `npm ci` → build → systemd restart → `/api/health` version assertion).
+5. **Automated Deploys & Manual Backups:** Once the `tudu-laptop` self-hosted runner is online, set the GitHub Repository Variable `LABSERVER_DEPLOY_ENABLED=true` (see Section 4). Pushing to `main` then triggers `.github/workflows/ci.yml` → `scripts/auto-version.mjs` → `ops/deploy-ubuntu.sh` (atomic `VACUUM INTO` hot SQLite backup retaining last 7 → `npm ci` → build → systemd restart → `/api/health` version assertion). On-demand backups can also be triggered from the client via **`Menu → Backup`** (`POST /api/v1/admin/backup`).
 
 ---
 
 ## 4. Release APK Signing & GitHub Secrets Setup
 
-Release builds run R8 code minification and resource shrinking (`mobile/androidApp/proguard-rules.pro`) after `mobile-ci` verifies KMP JVM tests and `:androidApp:testDebugUnitTest` (which enforces `MainActivity`'s `NavigationEventDispatcherOwner` launch contract). When signing environment variables are unset (local builds or unconfigured forks), Gradle builds an unsigned release APK seamlessly; when the 4 GitHub Repository Secrets below are configured, `mobile-ci` decodes the keystore into `${{ runner.temp }}`, signs the APK, deletes the temporary keystore in an `if: always()` step, and `release` publishes `Tudu-v<version>-release.apk` (or `Tudu-v<version>-release-unsigned.apk` as fallback).
+Release builds run R8 code minification and resource shrinking (`mobile/androidApp/proguard-rules.pro`) after `mobile-ci` verifies KMP JVM tests and `:androidApp:testDebugUnitTest` (which enforces `MainActivity`'s `NavigationEventDispatcherOwner` launch contract and `compileSdk = 37` with `minorApiLevel = 1`). When signing environment variables are unset (local builds or unconfigured forks), Gradle builds an unsigned release APK seamlessly; when the 4 GitHub Repository Secrets below are configured, `mobile-ci` decodes the keystore into `${{ runner.temp }}`, signs the APK, deletes the temporary keystore in an `if: always()` step, and `release` publishes `Tudu-v<version>-release.apk` (or `Tudu-v<version>-release-unsigned.apk` as fallback).
 
 ### 1. Generate a One-Time Release Keystore
 Store the resulting file outside the repository (never commit `*.keystore` or `*.jks`) and back it up in an encrypted password manager:
@@ -74,7 +75,7 @@ The `deploy-labserver` job is gated behind a repository variable so pushes to `m
 
 ## 5. Future v2 Feature: January 1 "Year Wrapped" (DO NOT BUILD IN v1)
 
-> **Explicit Deferral Boundary:** Do NOT implement Wrapped UI, statistical correlation workers, or `wrapped_snapshots` generation during Phases 1–4. v1's only responsibility is capturing the irreversible raw columns and `domain_events` (`schema_version = 1`) specified in [SPEC.md](SPEC.md).
+> **Explicit Deferral Boundary:** Do NOT implement Wrapped UI, statistical correlation workers, or `wrapped_snapshots` generation during v1. v1's only responsibility is capturing the irreversible raw columns and `domain_events` (`schema_version = 1`) specified in [SPEC.md](SPEC.md).
 
 ### Architectural Design (For Future Q4 / v2 Build)
 Because `labserver` retains 100% of operational history and `domain_events` permanently (while Android prunes operational rows at 95 days), v2 can compute rich, statistically rigorous annual reviews every **January 1 at 00:05 local time**:

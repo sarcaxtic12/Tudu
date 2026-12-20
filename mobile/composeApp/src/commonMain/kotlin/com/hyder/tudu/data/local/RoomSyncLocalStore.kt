@@ -14,11 +14,13 @@ import com.hyder.tudu.shared.sync.SyncBootstrapResponseDto
 import com.hyder.tudu.shared.sync.SyncCursorState
 import com.hyder.tudu.shared.sync.SyncLocalStore
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.longOrNull
 import kotlin.time.ExperimentalTime
@@ -661,6 +663,268 @@ class RoomSyncLocalStore(
             db.runIncrementalVacuum(vacuumPages)
         }
         return summary
+    }
+
+    /**
+     * Clears completed and archived tasks.
+     * - When [syncTombstonesToServer] is `false` (default): removes completed/archived rows locally
+     *   without touching `sync_outbox`.
+     * - When [syncTombstonesToServer] is `true`: marks them soft-deleted and enqueues tombstones
+     *   in `sync_outbox` so `labserver` mirrors the cleanup.
+     */
+    suspend fun clearCompletedAndArchive(
+        syncTombstonesToServer: Boolean,
+        nowUtc: Long,
+    ): Int {
+        val count = if (!syncTombstonesToServer) {
+            db.useWriterConnection { transactor ->
+                transactor.immediateTransaction {
+                    db.taskDao().clearCompletedAndArchivedLocal()
+                }
+            }
+        } else {
+            val targets = db.taskDao().listCompletedAndArchivedNonDeleted()
+            for ((index, task) in targets.withIndex()) {
+                commitTaskWithOutbox(
+                    task = task.copy(deletedAtUtc = nowUtc),
+                    nowUtc = nowUtc + index,
+                    op = "delete",
+                )
+            }
+            targets.size
+        }
+        if (count > 0) {
+            db.invalidationTracker.refreshAsync()
+        }
+        return count
+    }
+
+    /**
+     * Strictly local workspace & profile reset: wipes local Room tables (leaf-to-parent)
+     * without writing any delete tombstones to `sync_outbox` so `labserver` stays untouched.
+     */
+    suspend fun clearLocalWorkspaceCache() {
+        db.useWriterConnection { transactor ->
+            transactor.immediateTransaction {
+                db.focusDao().clearAllPausesLocal()
+                db.focusDao().clearAllSegmentsLocal()
+                db.spendDao().clearAllSplitsLocal()
+                db.spendDao().clearAllTransactionsLocal()
+                db.spendDao().clearAllBudgetAllocationsLocal()
+                db.spendDao().clearAllEnvelopesLocal()
+                db.taskDao().clearAllLocal()
+                db.pinnedSyncDao().clearAllMerchantRulesLocal()
+                db.pinnedSyncDao().clearAllBalanceCheckpointsLocal()
+                db.pinnedSyncDao().clearAllMonthlyMetricRollupsLocal()
+                db.pinnedSyncDao().clearSyncStateLocal()
+                db.syncOutboxDao().clearAllLocal()
+                db.rawNotificationOutboxDao().clearAllLocal()
+                db.userSettingsDao().clearAllLocal()
+            }
+        }
+        db.invalidationTracker.refreshAsync()
+    }
+
+    /**
+     * Resets the local pull cursor and bootstrap marker so the next sync performs a full
+     * `/api/v1/sync/bootstrap` resync from `labserver`.
+     */
+    suspend fun resetSyncCursorForBootstrap() {
+        db.useWriterConnection { transactor ->
+            transactor.immediateTransaction {
+                val prev = db.pinnedSyncDao().getSyncState()
+                    ?: SyncStateEntity(id = 1, clientId = defaultClientId)
+                db.pinnedSyncDao().upsertSyncState(
+                    prev.copy(
+                        lastConfirmedPullSeq = 0L,
+                        lastBootstrapAtUtc = null,
+                    ),
+                )
+            }
+        }
+    }
+
+    /**
+     * Builds a portable offline workspace JSON snapshot directly from local Room tables.
+     */
+    suspend fun exportLocalWorkspaceSnapshotJson(nowUtc: Long): String {
+        val tasks = db.taskDao().listAllNonDeleted().map { t ->
+            JsonObject(
+                buildMap {
+                    put("id", JsonPrimitive(UuidV7.formatBytes(t.id)))
+                    putAll(buildTaskOutboxPayload(t))
+                    put("version", JsonPrimitive(t.version))
+                    put("server_seq", JsonPrimitive(t.serverSeq))
+                },
+            )
+        }
+        val segments = db.focusDao().listAllSegmentsNonDeleted().map { s ->
+            JsonObject(
+                buildMap {
+                    put("id", JsonPrimitive(UuidV7.formatBytes(s.id)))
+                    s.taskId?.let { put("task_id", JsonPrimitive(UuidV7.formatBytes(it))) }
+                    put("segment_kind", JsonPrimitive(s.segmentKind))
+                    put("planned_sec", JsonPrimitive(s.plannedSec))
+                    put("actual_active_sec", JsonPrimitive(s.actualActiveSec))
+                    put("overtime_sec", JsonPrimitive(s.overtimeSec))
+                    put("paused_total_sec", JsonPrimitive(s.pausedTotalSec))
+                    put("pause_count", JsonPrimitive(s.pauseCount))
+                    s.terminationReason?.let { put("termination_reason", JsonPrimitive(it)) }
+                    put("started_at_utc", JsonPrimitive(s.startedAtUtc))
+                    s.endedAtUtc?.let { put("ended_at_utc", JsonPrimitive(it)) }
+                    put("tz_iana", JsonPrimitive(s.tzIana))
+                    put("logical_date", JsonPrimitive(s.logicalDate))
+                    put("version", JsonPrimitive(s.version))
+                    put("server_seq", JsonPrimitive(s.serverSeq))
+                },
+            )
+        }
+        val pauses = db.focusDao().listAllPausesNonDeleted().map { p ->
+            JsonObject(
+                buildMap {
+                    put("id", JsonPrimitive(UuidV7.formatBytes(p.id)))
+                    put("segment_id", JsonPrimitive(UuidV7.formatBytes(p.segmentId)))
+                    put("paused_at_utc", JsonPrimitive(p.pausedAtUtc))
+                    p.resumedAtUtc?.let { put("resumed_at_utc", JsonPrimitive(it)) }
+                    p.reasonTag?.let { put("reason_tag", JsonPrimitive(it)) }
+                    put("logical_date", JsonPrimitive(p.logicalDate))
+                    put("version", JsonPrimitive(p.version))
+                    put("server_seq", JsonPrimitive(p.serverSeq))
+                },
+            )
+        }
+        val envelopes = db.spendDao().listAllEnvelopesNonDeleted().map { e ->
+            JsonObject(
+                buildMap {
+                    put("id", JsonPrimitive(UuidV7.formatBytes(e.id)))
+                    put("name", JsonPrimitive(e.name))
+                    put("envelope_kind", JsonPrimitive(e.envelopeKind))
+                    put("rollover_policy", JsonPrimitive(e.rolloverPolicy))
+                    put("default_discretionary", JsonPrimitive(e.defaultDiscretionary))
+                    e.archivedAtUtc?.let { put("archived_at_utc", JsonPrimitive(it)) }
+                    put("version", JsonPrimitive(e.version))
+                    put("server_seq", JsonPrimitive(e.serverSeq))
+                },
+            )
+        }
+        val allocations = db.spendDao().listAllBudgetAllocationsNonDeleted().map { a ->
+            JsonObject(
+                buildMap {
+                    put("id", JsonPrimitive(UuidV7.formatBytes(a.id)))
+                    put("envelope_id", JsonPrimitive(UuidV7.formatBytes(a.envelopeId)))
+                    put("month_key", JsonPrimitive(a.monthKey))
+                    put("start_date", JsonPrimitive(a.startDate))
+                    put("end_date", JsonPrimitive(a.endDate))
+                    put("currency_code", JsonPrimitive(a.currencyCode))
+                    put("initial_assigned_minor", JsonPrimitive(a.initialAssignedMinor))
+                    put("current_assigned_minor", JsonPrimitive(a.currentAssignedMinor))
+                    put("active_days_mask", JsonPrimitive(a.activeDaysMask))
+                    put("version", JsonPrimitive(a.version))
+                    put("server_seq", JsonPrimitive(a.serverSeq))
+                },
+            )
+        }
+        val transactions = db.spendDao().listAllActiveTransactions().map { tx ->
+            JsonObject(
+                buildMap {
+                    put("id", JsonPrimitive(UuidV7.formatBytes(tx.id)))
+                    tx.envelopeId?.let { put("envelope_id", JsonPrimitive(UuidV7.formatBytes(it))) }
+                    tx.merchantId?.let { put("merchant_id", JsonPrimitive(it)) }
+                    put("entry_type", JsonPrimitive(tx.entryType))
+                    put("tx_kind", JsonPrimitive(tx.txKind))
+                    put("amount_minor", JsonPrimitive(tx.amountMinor))
+                    put("currency_code", JsonPrimitive(tx.currencyCode))
+                    put("home_amount_minor", JsonPrimitive(tx.homeAmountMinor))
+                    put("is_discretionary", JsonPrimitive(tx.isDiscretionary))
+                    put("is_excluded_large", JsonPrimitive(tx.isExcludedLarge))
+                    put("status", JsonPrimitive(tx.status))
+                    put("fx_status", JsonPrimitive(tx.fxStatus))
+                    put("occurred_at_utc", JsonPrimitive(tx.occurredAtUtc))
+                    put("tz_iana", JsonPrimitive(tx.tzIana))
+                    put("logical_date", JsonPrimitive(tx.logicalDate))
+                    tx.notes?.let { put("notes", JsonPrimitive(it)) }
+                    tx.metadataJson?.let { put("metadata_json", JsonPrimitive(it)) }
+                    put("version", JsonPrimitive(tx.version))
+                    put("server_seq", JsonPrimitive(tx.serverSeq))
+                },
+            )
+        }
+        val userSettings = db.userSettingsDao().getById(UserSettingsDocument.DEFAULT_ID)?.let { us ->
+            JsonObject(
+                buildMap {
+                    put("id", JsonPrimitive(us.id))
+                    put("profile_json", JsonPrimitive(us.profileJson))
+                    put("preferences_json", JsonPrimitive(us.preferencesJson))
+                    put("spend_settings_json", JsonPrimitive(us.spendSettingsJson))
+                    put("app_settings_json", JsonPrimitive(us.appSettingsJson))
+                    put("base_tags_json", JsonPrimitive(us.baseTagsJson))
+                    put("custom_tags_json", JsonPrimitive(us.customTagsJson))
+                    us.avatarDataUri?.let { put("avatar_data_uri", JsonPrimitive(it)) }
+                    put("version", JsonPrimitive(us.version))
+                    put("server_seq", JsonPrimitive(us.serverSeq))
+                    put("updated_at_utc", JsonPrimitive(us.updatedAtUtc))
+                },
+            )
+        }
+        val root = JsonObject(
+            buildMap {
+                put("schema_version", JsonPrimitive(1))
+                put("exported_at_utc", JsonPrimitive(nowUtc))
+                put("tasks", JsonArray(tasks))
+                put("focus_segments", JsonArray(segments))
+                put("focus_pauses", JsonArray(pauses))
+                put("envelopes", JsonArray(envelopes))
+                put("budget_allocations", JsonArray(allocations))
+                put("transactions", JsonArray(transactions))
+                if (userSettings != null) {
+                    put("user_settings", userSettings)
+                }
+            },
+        )
+        return root.toString()
+    }
+
+    /**
+     * Safely imports a workspace JSON snapshot into local Room tables.
+     * Supports both top-level arrays (`tasks`, `transactions`, ...) and server export envelopes
+     * where entities are nested under `data` or `tables`.
+     */
+    suspend fun importLocalWorkspaceSnapshotJson(rawJson: String, nowUtc: Long): Int {
+        val parsed = json.parseToJsonElement(rawJson).jsonObject
+        val container = (parsed["data"] as? JsonObject)
+            ?: (parsed["tables"] as? JsonObject)
+            ?: parsed
+        var imported = 0
+        db.useWriterConnection { transactor ->
+            transactor.immediateTransaction {
+                val arrayPairs = listOf(
+                    "tasks" to "task",
+                    "focus_segments" to "focus_segment",
+                    "focus_pauses" to "focus_pause",
+                    "envelopes" to "envelope",
+                    "budget_allocations" to "budget_allocation",
+                    "transactions" to "transaction",
+                )
+                for ((key, entityType) in arrayPairs) {
+                    val arr = container[key] as? JsonArray ?: continue
+                    for (elem in arr) {
+                        val obj = elem as? JsonObject ?: continue
+                        applySingleEntity(entityType, obj, 0L)
+                        imported++
+                    }
+                }
+                val usObj = (container["user_settings"] as? JsonObject)
+                    ?: ((container["user_settings"] as? JsonArray)?.firstOrNull() as? JsonObject)
+                if (usObj != null) {
+                    applySingleEntity(ENTITY_TYPE_USER_SETTINGS, usObj, 0L)
+                    imported++
+                }
+            }
+        }
+        if (imported > 0) {
+            db.invalidationTracker.refreshAsync()
+        }
+        return imported
     }
 
     private suspend fun applySingleEntity(entityType: String, obj: JsonObject, fallbackSeq: Long) {

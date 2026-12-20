@@ -3,6 +3,7 @@ package com.hyder.tudu
 import android.app.Application
 import android.os.Build
 import android.provider.Settings
+import com.hyder.tudu.app.AndroidAvatarPickerBridge
 import com.hyder.tudu.app.AndroidCsvFilePickerBridge
 import com.hyder.tudu.app.AndroidKeystoreTokenStore
 import com.hyder.tudu.app.AndroidLiveTimerBridge
@@ -40,6 +41,9 @@ class TuduApplication : Application() {
     lateinit var workspaceSnapshotBridge: AndroidWorkspaceSnapshotBridge
         private set
 
+    lateinit var avatarPickerBridge: AndroidAvatarPickerBridge
+        private set
+
     lateinit var spendAlertsBridge: AndroidSpendAlertsBridge
         private set
 
@@ -65,6 +69,7 @@ class TuduApplication : Application() {
         val ingestSource = AndroidTransactionIngestSource(this, preferencesStore)
         csvFilePickerBridge = AndroidCsvFilePickerBridge()
         workspaceSnapshotBridge = AndroidWorkspaceSnapshotBridge(this)
+        avatarPickerBridge = AndroidAvatarPickerBridge(this)
         spendAlertsBridge = AndroidSpendAlertsBridge(this)
 
         val sharedSpendApiClient by lazy {
@@ -146,6 +151,7 @@ class TuduApplication : Application() {
             ingestSource = ingestSource,
             csvFilePicker = csvFilePickerBridge,
             workspaceSnapshotBridge = workspaceSnapshotBridge,
+            avatarPickerBridge = avatarPickerBridge,
             spendAlertsBridge = spendAlertsBridge,
             healthClientFactory = {
                 if (tokenStore.getBaseUrl().isNullOrBlank()) {
@@ -154,6 +160,7 @@ class TuduApplication : Application() {
                     TuduSyncApiClient(endpointProvider = tokenStore, tokenStore = tokenStore)
                 }
             },
+            localDbSizeBytesProvider = { AndroidDatabaseFactory.getDatabaseSizeBytes(this) },
             clockUtcMs = { System.currentTimeMillis() },
             tzIanaProvider = { TimeZone.getDefault().id },
         )

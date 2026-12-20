@@ -8,10 +8,13 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
+import android.util.Base64
 import android.view.HapticFeedbackConstants
 import android.view.View
 import com.hyder.tudu.data.local.RoomSyncLocalStore
@@ -20,6 +23,7 @@ import com.hyder.tudu.service.FocusTimerForegroundService
 import com.hyder.tudu.service.TuduNotificationListenerService
 import com.hyder.tudu.shared.AppHaptics
 import com.hyder.tudu.shared.AppPreferencesStore
+import com.hyder.tudu.shared.AvatarPickerBridge
 import com.hyder.tudu.shared.CsvFilePickerBridge
 import com.hyder.tudu.shared.HapticCue
 import com.hyder.tudu.shared.LateStartDefaultAction
@@ -45,9 +49,12 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
+import java.io.ByteArrayOutputStream
 import java.lang.ref.WeakReference
 import java.util.TimeZone
 import kotlin.coroutines.resume
+import kotlin.math.max
+import kotlin.math.roundToInt
 
 /**
  * Android 17 (API 29-37) tactile haptics wired directly to View.performHapticFeedback.
@@ -724,5 +731,164 @@ class AndroidSpendAlertsBridge(
         private const val NOTIFICATION_ID_THRESHOLD = 4201
         private const val NOTIFICATION_ID_WEEKLY_DIGEST = 4202
         private val alertLock = Any()
+    }
+}
+
+/**
+ * Activity-backed image picker bridge wired from MainActivity via ActivityResultContracts.GetContent.
+ * Scales selected images down to max 256x256 and compresses to WebP/JPEG <= 150 KB as a
+ * `data:image/...;base64,...` URI so avatars sync cleanly in `user_settings`.
+ */
+class AndroidAvatarPickerBridge(
+    context: Context,
+) : AvatarPickerBridge {
+    private val appContext = context.applicationContext
+    private val lock = Any()
+    private var ownerRef: WeakReference<Any>? = null
+    private var launcher: ((onResult: (Uri?) -> Unit) -> Unit)? = null
+    private var pendingContinuation: CancellableContinuation<Uri?>? = null
+
+    fun attach(
+        owner: Any? = null,
+        launcher: (onResult: (Uri?) -> Unit) -> Unit,
+    ) {
+        synchronized(lock) {
+            ownerRef = owner?.let { WeakReference(it) }
+            this.launcher = launcher
+        }
+    }
+
+    fun detach(owner: Any? = null) {
+        val toCancel: CancellableContinuation<Uri?>?
+        synchronized(lock) {
+            val currentOwner = ownerRef?.get()
+            if (owner != null && currentOwner != null && currentOwner !== owner) {
+                return
+            }
+            ownerRef = null
+            launcher = null
+            toCancel = pendingContinuation
+            pendingContinuation = null
+        }
+        if (toCancel != null && toCancel.isActive) {
+            toCancel.resume(null)
+        }
+    }
+
+    override suspend fun pickAvatarDataUri(): Result<String>? = pickCompressedAvatarDataUri()
+
+    override suspend fun pickCompressedAvatarDataUri(): Result<String>? {
+        val activeLauncher = synchronized(lock) {
+            val ownerStillAlive = ownerRef == null || ownerRef?.get() != null
+            if (!ownerStillAlive) {
+                ownerRef = null
+                launcher = null
+                null
+            } else {
+                launcher
+            }
+        } ?: return Result.failure(IllegalStateException("Avatar picker is unavailable: no active Activity attached"))
+
+        val uri = suspendCancellableCoroutine<Uri?> { cont ->
+            val previous = synchronized(lock) {
+                val prev = pendingContinuation
+                pendingContinuation = cont
+                prev
+            }
+            if (previous != null && previous.isActive) {
+                previous.resume(null)
+            }
+            cont.invokeOnCancellation {
+                synchronized(lock) {
+                    if (pendingContinuation === cont) {
+                        pendingContinuation = null
+                    }
+                }
+            }
+            val deliver: (Uri?) -> Unit = { picked ->
+                val target = synchronized(lock) {
+                    if (pendingContinuation === cont) {
+                        pendingContinuation = null
+                        cont
+                    } else {
+                        null
+                    }
+                }
+                if (target != null && target.isActive) {
+                    target.resume(picked)
+                }
+            }
+            try {
+                activeLauncher(deliver)
+            } catch (_: Exception) {
+                deliver(null)
+            }
+        } ?: return null
+
+        return withContext(Dispatchers.IO) {
+            encodeCompressedAvatarDataUri(appContext, uri)
+        }
+    }
+
+    companion object {
+        private const val MAX_DIMENSION_PX = 256
+        private const val MAX_ENCODED_BYTES = 150 * 1024
+
+        fun encodeCompressedAvatarDataUri(context: Context, uri: Uri): Result<String> = runCatching {
+            val resolver = context.applicationContext.contentResolver
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            resolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, bounds)
+            } ?: throw IllegalStateException("Unable to read selected image")
+
+            val srcW = bounds.outWidth
+            val srcH = bounds.outHeight
+            require(srcW > 0 && srcH > 0) { "Selected file is not a valid image" }
+
+            var sampleSize = 1
+            while (max(srcW / sampleSize, srcH / sampleSize) > MAX_DIMENSION_PX * 2) {
+                sampleSize *= 2
+            }
+
+            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            val decoded = resolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, decodeOpts)
+            } ?: throw IllegalStateException("Unable to decode selected image")
+
+            val maxSide = max(decoded.width, decoded.height)
+            val scaled = if (maxSide > MAX_DIMENSION_PX) {
+                val ratio = MAX_DIMENSION_PX.toFloat() / maxSide.toFloat()
+                val targetW = (decoded.width * ratio).roundToInt().coerceAtLeast(1)
+                val targetH = (decoded.height * ratio).roundToInt().coerceAtLeast(1)
+                Bitmap.createScaledBitmap(decoded, targetW, targetH, true).also {
+                    if (it !== decoded) decoded.recycle()
+                }
+            } else {
+                decoded
+            }
+
+            try {
+                val format = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    Bitmap.CompressFormat.WEBP_LOSSY
+                } else {
+                    @Suppress("DEPRECATION")
+                    Bitmap.CompressFormat.WEBP
+                }
+                val qualities = intArrayOf(85, 70, 55, 40, 28)
+                var chosenBytes: ByteArray? = null
+                for (q in qualities) {
+                    val out = ByteArrayOutputStream()
+                    scaled.compress(format, q, out)
+                    val candidate = out.toByteArray()
+                    chosenBytes = candidate
+                    if (candidate.size <= MAX_ENCODED_BYTES) break
+                }
+                val bytes = chosenBytes ?: throw IllegalStateException("Failed to compress avatar image")
+                val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+                "data:image/webp;base64,$b64"
+            } finally {
+                scaled.recycle()
+            }
+        }
     }
 }

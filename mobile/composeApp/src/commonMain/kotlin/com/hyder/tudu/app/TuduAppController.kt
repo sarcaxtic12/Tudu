@@ -1,7 +1,7 @@
 package com.hyder.tudu.app
 
 import com.hyder.tudu.feature.focus.FocusViewModel
-import com.hyder.tudu.feature.settings.SettingsViewModel
+import com.hyder.tudu.feature.menu.MenuViewModel
 import com.hyder.tudu.feature.spend.SpendViewModel
 import com.hyder.tudu.feature.tasks.TasksViewModel
 import com.hyder.tudu.shared.TaskPriority
@@ -15,7 +15,7 @@ import kotlinx.coroutines.flow.update
 
 /**
  * Process/controller-retained holder for [TasksViewModel], [FocusViewModel], [SpendViewModel],
- * and [SettingsViewModel].
+ * and [MenuViewModel].
  * Survives Android Activity configuration changes (rotation, dark-mode toggle, split-screen resize)
  * and iOS root recompositions without losing an active Focus schedule/timer or orphaning the FGS.
  */
@@ -61,13 +61,18 @@ class TuduAppController(
         tzIana = dependencies.tzIanaProvider(),
     )
 
-    val settingsViewModel: SettingsViewModel = SettingsViewModel(
+    val menuViewModel: MenuViewModel = MenuViewModel(
+        userSettingsRepository = dependencies.userSettingsRepository,
         preferencesStore = dependencies.preferencesStore,
         tokenStore = dependencies.tokenStore,
         endpointProvider = dependencies.endpointProvider,
         permissionsBridge = dependencies.permissionsBridge,
         syncTrigger = dependencies.syncTrigger,
         healthClientFactory = dependencies.healthClientFactory,
+        workspaceSnapshotBridge = dependencies.workspaceSnapshotBridge,
+        avatarPickerBridge = dependencies.avatarPickerBridge,
+        localDbSizeBytesProvider = dependencies.localDbSizeBytesProvider,
+        appVersion = dependencies.appVersion,
         scope = scope,
         systemReducedMotion = systemReducedMotion,
         onPreferencesApplied = { snapshot ->
@@ -83,6 +88,7 @@ class TuduAppController(
         spendRepository = dependencies.spendRepository,
         ingestSource = dependencies.ingestSource,
         csvFilePicker = dependencies.csvFilePicker,
+        clockUtcMs = dependencies.clockUtcMs,
         tzIanaProvider = dependencies.tzIanaProvider,
     )
 
@@ -141,7 +147,8 @@ class TuduAppController(
         focusViewModel.resyncWallClockElapsed()
         spendViewModel.refreshLogicalDay()
         dependencies.ingestSource?.requestListenerRebind()
-        settingsViewModel.refreshPermissions()
+        menuViewModel.refreshPermissions()
+        menuViewModel.refreshLocalDbSize()
     }
 
     /**
