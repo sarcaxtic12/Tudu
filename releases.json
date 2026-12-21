@@ -1,6 +1,14 @@
 {
-  "latest": "0.5.0",
+  "latest": "0.5.1",
   "releases": [
+    {
+      "version": "0.5.1",
+      "tag": "v0.5.1",
+      "date": "2026-12-21",
+      "highlights": [
+        "fix: fix disabled primary pill contrast, full-width destructive pills, and power controls layout"
+      ]
+    },
     {
       "version": "0.5.0",
       "tag": "v0.5.0",
