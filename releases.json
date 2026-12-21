@@ -1,6 +1,14 @@
 {
-  "latest": "0.7.1",
+  "latest": "0.7.2",
   "releases": [
+    {
+      "version": "0.7.2",
+      "tag": "v0.7.2",
+      "date": "2026-12-21",
+      "highlights": [
+        "fix(mobile): unify overlays and spend settings onto tactile glass engine"
+      ]
+    },
     {
       "version": "0.7.1",
       "tag": "v0.7.1",
