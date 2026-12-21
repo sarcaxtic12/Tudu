@@ -69,7 +69,8 @@ describe('In-app update routes (/api/v1/app/*)', () => {
       .get('/api/v1/app/latest-release')
       .set('Authorization', `Bearer ${TEST_TOKEN}`);
     expect(metaRes.status).toBe(200);
-    expect(metaRes.body).toEqual({ available: false });
+    expect(metaRes.body).toMatchObject({ available: false });
+    expect(Array.isArray(metaRes.body.changelogs)).toBe(true);
 
     const apkRes = await request(app)
       .get('/api/v1/app/latest-release/apk')
@@ -104,7 +105,7 @@ describe('In-app update routes (/api/v1/app/*)', () => {
       .get('/api/v1/app/latest-release')
       .set('Authorization', `Bearer ${TEST_TOKEN}`);
     expect(metaRes.status).toBe(200);
-    expect(metaRes.body).toEqual({
+    expect(metaRes.body).toMatchObject({
       available: true,
       version: '0.7.0',
       tag: 'v0.7.0',
@@ -113,6 +114,7 @@ describe('In-app update routes (/api/v1/app/*)', () => {
       publishedAt: '2026-12-21T15:00:00Z',
       notes: 'In-app updates support.',
     });
+    expect(Array.isArray(metaRes.body.changelogs)).toBe(true);
 
     const apkRes = await request(app)
       .get('/api/v1/app/latest-release/apk')
@@ -163,7 +165,7 @@ describe('In-app update routes (/api/v1/app/*)', () => {
         .get('/api/v1/app/latest-release')
         .set('Authorization', `Bearer ${TEST_TOKEN}`);
       expect(metaRes.status, `metadata for ${candidate}`).toBe(200);
-      expect(metaRes.body, `metadata for ${candidate}`).toEqual({ available: false });
+      expect(metaRes.body, `metadata for ${candidate}`).toMatchObject({ available: false });
 
       const apkRes = await request(app)
         .get('/api/v1/app/latest-release/apk')
