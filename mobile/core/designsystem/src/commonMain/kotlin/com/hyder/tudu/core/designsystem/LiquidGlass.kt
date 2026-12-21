@@ -229,7 +229,8 @@ fun TuduFrostedGlassSurface(
             .clip(shape),
         contentAlignment = contentAlignment,
     ) {
-        if (liveBlurActive && backdropLayer != null) {
+        if (liveBlurActive) {
+            val layer = backdropLayer ?: return@Box
             val blurPx = with(density) { blurRadius.toPx() }.coerceAtLeast(1f)
             Box(
                 modifier = Modifier
@@ -240,9 +241,9 @@ fun TuduFrostedGlassSurface(
                         renderEffect = BlurEffect(blurPx, blurPx, TileMode.Clamp)
                     }
                     .drawBehind {
-                        if (backdropLayer.size.width > 0 && backdropLayer.size.height > 0) {
+                        if (layer.size.width > 0 && layer.size.height > 0) {
                             translate(left = -rootX.floatValue, top = -rootY.floatValue) {
-                                drawLayer(backdropLayer)
+                                drawLayer(layer)
                             }
                         }
                     },
@@ -302,7 +303,8 @@ fun Modifier.liquidGlassSurface(
     )
     val resolvedBase = baseColor.copy(alpha = effectiveAlpha)
 
-    val liveBackdropMod = if (liveBlurActive && backdropLayer != null) {
+    val liveBackdropMod = if (liveBlurActive) {
+        val layer = backdropLayer!!
         val rootX = remember { mutableFloatStateOf(0f) }
         val rootY = remember { mutableFloatStateOf(0f) }
         val blurredSliceLayer = rememberGraphicsLayer()
@@ -317,11 +319,11 @@ fun Modifier.liquidGlassSurface(
             .drawBehind {
                 val w = size.width.roundToInt()
                 val h = size.height.roundToInt()
-                if (w > 0 && h > 0 && backdropLayer.size.width > 0 && backdropLayer.size.height > 0) {
+                if (w > 0 && h > 0 && layer.size.width > 0 && layer.size.height > 0) {
                     blurredSliceLayer.renderEffect = BlurEffect(blurPx, blurPx, TileMode.Clamp)
                     blurredSliceLayer.record(size = IntSize(w, h)) {
                         translate(left = -rootX.floatValue, top = -rootY.floatValue) {
-                            drawLayer(backdropLayer)
+                            drawLayer(layer)
                         }
                     }
                     drawLayer(blurredSliceLayer)

@@ -7,6 +7,7 @@ import type { GeminiCategorizerClient } from './domain/categorizer.js';
 import { createAdminRouter } from './routes/adminRoutes.js';
 import { createSpendRouter } from './routes/spendRoutes.js';
 import { createSyncRouter } from './routes/syncRoutes.js';
+import { HostHealthService } from './services/hostHealthService.js';
 import { TuduDatabase } from './storage/db.js';
 import { FocusRepo } from './storage/focusRepo.js';
 import { SpendRepo } from './storage/spendRepo.js';
@@ -19,6 +20,7 @@ const HMAC_KEY = crypto.randomBytes(32);
 export interface AppDependencies {
   readonly database?: TuduDatabase | undefined;
   readonly geminiClient?: GeminiCategorizerClient | undefined;
+  readonly hostHealthService?: HostHealthService | undefined;
 }
 
 function constantTimeTokenEquals(expected: string, provided: string): boolean {
@@ -45,6 +47,12 @@ export function createApp(config: ServerConfig, deps?: AppDependencies): Express
   const focusRepo = new FocusRepo(database, tasksRepo);
   const spendRepo = new SpendRepo(database);
   const syncRepo = new SyncRepo(database, tasksRepo, focusRepo, spendRepo);
+  const hostHealthService =
+    deps?.hostHealthService ??
+    new HostHealthService({
+      hostHelperSocket: config.hostHelperSocket,
+      allowedServices: config.allowedServices,
+    });
 
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
@@ -102,7 +110,7 @@ export function createApp(config: ServerConfig, deps?: AppDependencies): Express
       geminiClient: deps?.geminiClient,
     }),
   );
-  app.use('/api', createAdminRouter(database, config.backupDir));
+  app.use('/api', createAdminRouter(database, config.backupDir, hostHealthService));
 
   app.use('/api', (_req: Request, res: Response) => {
     res.status(404).json({ error: 'Not found' });

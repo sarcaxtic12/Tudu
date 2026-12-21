@@ -18,6 +18,8 @@ function makeConfig(overrides: Partial<ServerConfig> = {}): ServerConfig {
     largePurchaseThresholdMinor: 15000,
     authRateLimitWindowMs: 60_000,
     authRateLimitMaxFailures: 3,
+    hostHelperSocket: '/run/tudu-host/control.sock',
+    allowedServices: ['tudu.service'],
     ...overrides,
   };
 }

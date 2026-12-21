@@ -13,6 +13,8 @@ export interface ServerConfig {
   readonly largePurchaseThresholdMinor: number;
   readonly authRateLimitWindowMs: number;
   readonly authRateLimitMaxFailures: number;
+  readonly hostHelperSocket: string;
+  readonly allowedServices: readonly string[];
 }
 
 function parseIntInRange(
@@ -71,6 +73,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
   const defaultBackupDir =
     dbPath === ':memory:' ? './data/backups' : path.join(path.dirname(dbPath), 'backups');
   const backupDir = (env.TUDU_BACKUP_DIR ?? '').trim() || defaultBackupDir;
+  const hostHelperSocket =
+    (env.TUDU_HOST_HELPER_SOCKET ?? '').trim() || '/run/tudu-host/control.sock';
+  const parsedAllowedServices = (env.TUDU_ALLOWED_SERVICES ?? '')
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0);
+  const allowedServices =
+    parsedAllowedServices.length > 0 ? parsedAllowedServices : ['tudu.service'];
 
   return {
     nodeEnv: env.NODE_ENV ?? 'development',
@@ -85,5 +95,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     largePurchaseThresholdMinor,
     authRateLimitWindowMs,
     authRateLimitMaxFailures,
+    hostHelperSocket,
+    allowedServices,
   };
 }

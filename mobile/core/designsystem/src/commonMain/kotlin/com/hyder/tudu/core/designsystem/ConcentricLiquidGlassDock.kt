@@ -142,13 +142,26 @@ fun rememberDockScrollCollapseState(): DockScrollCollapseState = remember {
 }
 
 /**
- * Computes inner tab capsule height inside the floating translucent navbar pill so every tab
- * strictly clears Android's 48dp minimum touch target.
+ * Computes inner tab height inside the floating translucent navbar pill for a given [navHeight]
+ * and symmetric [internalPadding].
+ * - Resting (`56.dp`, `4.dp`) -> `48.dp`
+ * - Composer (`48.dp`, `4.dp`) -> `40.dp` (paired with a transparent vertical touch apron to
+ *   preserve the 48dp minimum touch target)
  */
 fun resolveNavTabHeight(
     navHeight: Dp = 56.dp,
     internalPadding: Dp = 4.dp,
-): Dp = (navHeight - internalPadding * 2).coerceAtLeast(48.dp)
+): Dp = (navHeight - internalPadding * 2).coerceAtLeast(0.dp)
+
+/**
+ * Pure 1:1 circular diameter helper for every icon-only tab inside [FloatingBottomNavBar],
+ * guaranteeing icon-only tabs (both active-in-composer and inactive-in-resting) remain strict
+ * circles (`width == height`) and never warp into vertical ovals.
+ */
+fun resolveIconOnlyTabSize(
+    navHeight: Dp = 56.dp,
+    internalPadding: Dp = 4.dp,
+): Dp = resolveNavTabHeight(navHeight = navHeight, internalPadding = internalPadding)
 
 private fun AppMotionScheme.resolveIntSize(
     dampingRatio: Float,
@@ -313,6 +326,7 @@ fun FloatingBottomNavBar(
                                 baseColor = sheetBase,
                                 rimColor = colors.borderOutline,
                                 borderWidth = 2.dp,
+                                blurRadius = AppTheme.spacing.dockGlassBlurRadius,
                             )
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
@@ -551,10 +565,9 @@ private fun FloatingNavPill(
         }
     }
 
-    val navHeight = 56.dp
+    val navHeight = if (isComposerOpen) 48.dp else 56.dp
     val internalPadding = 4.dp
-    val tabHeight = resolveNavTabHeight(navHeight = navHeight, internalPadding = internalPadding)
-    val iconOnlyMinWidth = if (isComposerOpen) 42.dp else 44.dp
+    val tabSize = resolveIconOnlyTabSize(navHeight = navHeight, internalPadding = internalPadding)
 
     val spatialFastSizeSpec = motion.resolveIntSize(
         dampingRatio = motion.spatialFast.dampingRatio,
@@ -565,200 +578,225 @@ private fun FloatingNavPill(
         stiffness = motion.effectsFast.stiffness,
     )
 
-    Row(
-        modifier = modifier
-            .height(navHeight)
-            .liquidGlassSurface(
-                shape = CircleShape,
-                baseColor = colors.glassDockBase,
-                rimColor = colors.borderOutline,
-            )
-            .padding(internalPadding)
-            .onSizeChanged { rowWidthPx = it.width.toFloat() }
-            .pointerInput(tabs.size) {
-                var lastCrossedIndex = selectedIndex
-                detectHorizontalDragGestures(
-                    onDragStart = {
-                        isDragging = true
-                        lastCrossedIndex = lensIndex.value.roundToInt().coerceIn(0, tabs.lastIndex)
-                    },
-                    onHorizontalDrag = { change, dragAmount ->
-                        change.consume()
-                        val stepPx = (rowWidthPx / tabs.size).coerceAtLeast(1f)
-                        val next = (lensIndex.value + dragAmount / stepPx)
-                            .coerceIn(0f, tabs.lastIndex.toFloat())
-                        scope.launch { lensIndex.snapTo(next) }
-                        val nearest = next.roundToInt().coerceIn(0, tabs.lastIndex)
-                        if (nearest != lastCrossedIndex) {
-                            lastCrossedIndex = nearest
-                            haptics.lightTick()
-                        }
-                    },
-                    onDragEnd = {
-                        val targetIndex = lensIndex.value.roundToInt().coerceIn(0, tabs.lastIndex)
-                        val targetTab = tabs[targetIndex]
-                        if (targetTab != currentSelectedTab) {
-                            currentOnSelectTab(targetTab)
-                        }
-                        scope.launch {
-                            lensIndex.animateTo(
-                                targetValue = targetIndex.toFloat(),
-                                animationSpec = currentMotion.resolve(currentMotion.spatialFast),
-                            )
-                            isDragging = false
-                        }
-                    },
-                    onDragCancel = {
-                        val targetIndex = currentSelectedTab.ordinal.coerceIn(0, tabs.lastIndex)
-                        scope.launch {
-                            lensIndex.animateTo(
-                                targetValue = targetIndex.toFloat(),
-                                animationSpec = currentMotion.resolve(currentMotion.spatialFast),
-                            )
-                            isDragging = false
-                        }
-                    },
-                )
-            }
-            .drawBehind {
-                // Subscribe to tab bounds updates so the initial layout and tab width transitions redraw cleanly.
-                @Suppress("UNUSED_VARIABLE")
-                val boundsTick = tabBoundsVersion
-                val t = lensIndex.value.coerceIn(0f, tabs.lastIndex.toFloat())
-                val lower = floor(t).toInt().coerceIn(0, tabs.lastIndex)
-                val upper = ceil(t).toInt().coerceIn(0, tabs.lastIndex)
-                val frac = t - lower
-                val lowerW = tabWidths[lower]
-                val upperW = tabWidths[upper]
-                if (lowerW > 0f && upperW > 0f) {
-                    val baseX = tabLefts[lower] + (tabLefts[upper] - tabLefts[lower]) * frac
-                    val baseW = lowerW + (upperW - lowerW) * frac
-                    val transitStretch = if (!motion.reducedMotion) {
-                        val mid = (1f - abs(2f * frac - 1f)).coerceIn(0f, 1f)
-                        val dragBoost = if (isDragging) 0.04f else 0f
-                        1f + dragBoost + mid * 0.04f
-                    } else {
-                        1f
-                    }
-                    val stretchedW = (baseW * transitStretch).coerceAtMost(size.width)
-                    val stretchedX = (baseX - (stretchedW - baseW) * 0.5f)
-                        .coerceIn(0f, (size.width - stretchedW).coerceAtLeast(0f))
-                    val corner = CornerRadius(size.height / 2f, size.height / 2f)
-                    drawRoundRect(
-                        color = colors.glassActiveLens,
-                        topLeft = Offset(stretchedX, 0f),
-                        size = Size(stretchedW, size.height),
-                        cornerRadius = corner,
-                    )
-                    drawRoundRect(
-                        color = colors.borderOutline,
-                        topLeft = Offset(stretchedX + 0.5.dp.toPx(), 0.5.dp.toPx()),
-                        size = Size(
-                            (stretchedW - 1.dp.toPx()).coerceAtLeast(0f),
-                            (size.height - 1.dp.toPx()).coerceAtLeast(0f),
-                        ),
-                        cornerRadius = corner,
-                        style = Stroke(width = 1.dp.toPx()),
-                    )
-                }
-            }
-            .animateContentSize(animationSpec = spatialFastSizeSpec),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    Box(
+        modifier = modifier.defaultMinSize(minHeight = AppTheme.spacing.minTouchTarget),
+        contentAlignment = Alignment.Center,
     ) {
-        tabs.forEachIndexed { index, tab ->
-            val isSelected = tab == selectedTab
-            val showLabel = isSelected && !isComposerOpen
-            val badgeCount = badgeCounts[tab] ?: 0
-            val interactionSource = remember(tab) { MutableInteractionSource() }
-            val fg = if (isSelected) colors.textPrimary else colors.textMuted
-
+        TuduFrostedGlassSurface(
+            modifier = Modifier.height(navHeight),
+            shape = CircleShape,
+            baseColor = colors.glassDockBase,
+            rimColor = colors.borderOutline,
+            blurRadius = if (isComposerOpen) 0.dp else AppTheme.spacing.dockGlassBlurRadius,
+        ) {
             Row(
                 modifier = Modifier
-                    .onGloballyPositioned { coords ->
-                        val left = coords.positionInParent().x
-                        val width = coords.size.width.toFloat()
-                        if (tabLefts[index] != left || tabWidths[index] != width) {
-                            tabLefts[index] = left
-                            tabWidths[index] = width
-                            tabBoundsVersion++
-                        }
-                    }
-                    .defaultMinSize(minWidth = iconOnlyMinWidth, minHeight = tabHeight)
                     .fillMaxHeight()
-                    .clip(CircleShape)
-                    .pillMotionFeedback(
-                        interactionSource = interactionSource,
-                        preset = PillAnimationPreset.SETTLE,
-                        shape = CircleShape,
-                    )
-                    .clickable(
-                        interactionSource = interactionSource,
-                        indication = null,
-                        role = Role.Tab,
-                        onClick = {
-                            haptics.lightTick()
-                            onSelectTab(tab)
-                        },
-                    )
-                    .semantics {
-                        contentDescription = if (badgeCount > 0) {
-                            "${tab.label}, $badgeCount pending"
-                        } else {
-                            tab.label
-                        }
+                    .padding(horizontal = internalPadding)
+                    .onSizeChanged { rowWidthPx = it.width.toFloat() }
+                    .pointerInput(tabs.size) {
+                        var lastCrossedIndex = selectedIndex
+                        detectHorizontalDragGestures(
+                            onDragStart = {
+                                isDragging = true
+                                lastCrossedIndex = lensIndex.value.roundToInt().coerceIn(0, tabs.lastIndex)
+                            },
+                            onHorizontalDrag = { change, dragAmount ->
+                                change.consume()
+                                val stepPx = (rowWidthPx / tabs.size).coerceAtLeast(1f)
+                                val next = (lensIndex.value + dragAmount / stepPx)
+                                    .coerceIn(0f, tabs.lastIndex.toFloat())
+                                scope.launch { lensIndex.snapTo(next) }
+                                val nearest = next.roundToInt().coerceIn(0, tabs.lastIndex)
+                                if (nearest != lastCrossedIndex) {
+                                    lastCrossedIndex = nearest
+                                    haptics.lightTick()
+                                }
+                            },
+                            onDragEnd = {
+                                val targetIndex = lensIndex.value.roundToInt().coerceIn(0, tabs.lastIndex)
+                                val targetTab = tabs[targetIndex]
+                                if (targetTab != currentSelectedTab) {
+                                    currentOnSelectTab(targetTab)
+                                }
+                                scope.launch {
+                                    lensIndex.animateTo(
+                                        targetValue = targetIndex.toFloat(),
+                                        animationSpec = currentMotion.resolve(currentMotion.spatialFast),
+                                    )
+                                    isDragging = false
+                                }
+                            },
+                            onDragCancel = {
+                                val targetIndex = currentSelectedTab.ordinal.coerceIn(0, tabs.lastIndex)
+                                scope.launch {
+                                    lensIndex.animateTo(
+                                        targetValue = targetIndex.toFloat(),
+                                        animationSpec = currentMotion.resolve(currentMotion.spatialFast),
+                                    )
+                                    isDragging = false
+                                }
+                            },
+                        )
                     }
-                    .padding(horizontal = if (showLabel) 14.dp else 0.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center,
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    TuduIcon(
-                        glyph = tab.glyph,
-                        tint = fg,
-                        size = 19.dp,
-                    )
-                    if (badgeCount > 0) {
-                        val badgeLabel = if (badgeCount > 99) "99+" else badgeCount.toString()
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .offset(x = 8.dp, y = (-6).dp)
-                                .clip(CircleShape)
-                                .background(colors.priorityContainer, CircleShape)
-                                .border(1.dp, colors.borderOutline, CircleShape)
-                                .padding(horizontal = 4.dp, vertical = 1.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            BasicText(
-                                text = badgeLabel,
-                                style = AppTheme.typography.labelSm.tabular().copy(
-                                    color = colors.priorityAccent,
+                    .drawBehind {
+                        // Subscribe to tab bounds updates so the initial layout and tab width transitions redraw cleanly.
+                        @Suppress("UNUSED_VARIABLE")
+                        val boundsTick = tabBoundsVersion
+                        val t = lensIndex.value.coerceIn(0f, tabs.lastIndex.toFloat())
+                        val lower = floor(t).toInt().coerceIn(0, tabs.lastIndex)
+                        val upper = ceil(t).toInt().coerceIn(0, tabs.lastIndex)
+                        val frac = t - lower
+                        val lowerW = tabWidths[lower]
+                        val upperW = tabWidths[upper]
+                        val insetY = internalPadding.toPx()
+                        val lensH = (size.height - insetY * 2f).coerceAtLeast(0f)
+                        if (lowerW > 0f && upperW > 0f && lensH > 0f) {
+                            val baseX = tabLefts[lower] + (tabLefts[upper] - tabLefts[lower]) * frac
+                            val baseW = lowerW + (upperW - lowerW) * frac
+                            val transitStretch = if (!motion.reducedMotion) {
+                                val mid = (1f - abs(2f * frac - 1f)).coerceIn(0f, 1f)
+                                val dragBoost = if (isDragging) 0.04f else 0f
+                                1f + dragBoost + mid * 0.04f
+                            } else {
+                                1f
+                            }
+                            val stretchedW = (baseW * transitStretch).coerceAtMost(size.width)
+                            val stretchedX = (baseX - (stretchedW - baseW) * 0.5f)
+                                .coerceIn(0f, (size.width - stretchedW).coerceAtLeast(0f))
+                            val corner = CornerRadius(lensH / 2f, lensH / 2f)
+                            drawRoundRect(
+                                color = colors.glassActiveLens,
+                                topLeft = Offset(stretchedX, insetY),
+                                size = Size(stretchedW, lensH),
+                                cornerRadius = corner,
+                            )
+                            drawRoundRect(
+                                color = colors.borderOutline,
+                                topLeft = Offset(stretchedX + 0.5.dp.toPx(), insetY + 0.5.dp.toPx()),
+                                size = Size(
+                                    (stretchedW - 1.dp.toPx()).coerceAtLeast(0f),
+                                    (lensH - 1.dp.toPx()).coerceAtLeast(0f),
                                 ),
-                                maxLines = 1,
+                                cornerRadius = corner,
+                                style = Stroke(width = 1.dp.toPx()),
                             )
                         }
                     }
-                }
-                AnimatedVisibility(
-                    visible = showLabel,
-                    enter = expandHorizontally(
-                        animationSpec = spatialFastSizeSpec,
-                        expandFrom = Alignment.Start,
-                    ) + fadeIn(animationSpec = effectsFastFloatSpec),
-                    exit = shrinkHorizontally(
-                        animationSpec = spatialFastSizeSpec,
-                        shrinkTowards = Alignment.Start,
-                    ) + fadeOut(animationSpec = effectsFastFloatSpec),
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Spacer(modifier = Modifier.width(6.dp))
-                        BasicText(
-                            text = tab.label,
-                            style = AppTheme.typography.labelMd.copy(color = fg),
-                            maxLines = 1,
-                            overflow = TextOverflow.Clip,
-                        )
+                    .animateContentSize(animationSpec = spatialFastSizeSpec),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                tabs.forEachIndexed { index, tab ->
+                    val isSelected = tab == selectedTab
+                    val showLabel = isSelected && !isComposerOpen
+                    val badgeCount = badgeCounts[tab] ?: 0
+                    val interactionSource = remember(tab) { MutableInteractionSource() }
+                    val fg = if (isSelected) colors.textPrimary else colors.textMuted
+
+                    Box(
+                        modifier = Modifier
+                            .onGloballyPositioned { coords ->
+                                val left = coords.positionInParent().x
+                                val width = coords.size.width.toFloat()
+                                if (tabLefts[index] != left || tabWidths[index] != width) {
+                                    tabLefts[index] = left
+                                    tabWidths[index] = width
+                                    tabBoundsVersion++
+                                }
+                            }
+                            .then(if (!showLabel) Modifier.width(tabSize) else Modifier)
+                            .fillMaxHeight()
+                            .clickable(
+                                interactionSource = interactionSource,
+                                indication = null,
+                                role = Role.Tab,
+                                onClick = {
+                                    haptics.lightTick()
+                                    onSelectTab(tab)
+                                },
+                            )
+                            .semantics {
+                                contentDescription = if (badgeCount > 0) {
+                                    "${tab.label}, $badgeCount pending"
+                                } else {
+                                    tab.label
+                                }
+                            }
+                            .padding(vertical = internalPadding),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .then(
+                                    if (!showLabel) {
+                                        Modifier.size(tabSize)
+                                    } else {
+                                        Modifier
+                                            .height(tabSize)
+                                            .defaultMinSize(minWidth = tabSize)
+                                    },
+                                )
+                                .clip(CircleShape)
+                                .pillMotionFeedback(
+                                    interactionSource = interactionSource,
+                                    preset = PillAnimationPreset.SETTLE,
+                                    shape = CircleShape,
+                                )
+                                .padding(horizontal = if (showLabel) 14.dp else 0.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                TuduIcon(
+                                    glyph = tab.glyph,
+                                    tint = fg,
+                                    size = 19.dp,
+                                )
+                                if (badgeCount > 0) {
+                                    val badgeLabel = if (badgeCount > 99) "99+" else badgeCount.toString()
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .offset(x = 8.dp, y = (-6).dp)
+                                            .clip(CircleShape)
+                                            .background(colors.priorityContainer, CircleShape)
+                                            .border(1.dp, colors.borderOutline, CircleShape)
+                                            .padding(horizontal = 4.dp, vertical = 1.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        BasicText(
+                                            text = badgeLabel,
+                                            style = AppTheme.typography.labelSm.tabular().copy(
+                                                color = colors.priorityAccent,
+                                            ),
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                            }
+                            AnimatedVisibility(
+                                visible = showLabel,
+                                enter = expandHorizontally(
+                                    animationSpec = spatialFastSizeSpec,
+                                    expandFrom = Alignment.Start,
+                                ) + fadeIn(animationSpec = effectsFastFloatSpec),
+                                exit = shrinkHorizontally(
+                                    animationSpec = spatialFastSizeSpec,
+                                    shrinkTowards = Alignment.Start,
+                                ) + fadeOut(animationSpec = effectsFastFloatSpec),
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    BasicText(
+                                        text = tab.label,
+                                        style = AppTheme.typography.labelMd.copy(color = fg),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Clip,
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -788,7 +826,7 @@ private fun FloatingAddClosePill(
     val diameter = TuduPillSize.FAB.circularDiameter
     val iconSize = TuduPillSize.FAB.iconSize
 
-    Box(
+    TuduFrostedGlassSurface(
         modifier = modifier
             .size(diameter)
             .pillMotionFeedback(
@@ -796,15 +834,6 @@ private fun FloatingAddClosePill(
                 preset = PillAnimationPreset.POP,
                 enabled = enabled,
                 shape = CircleShape,
-            )
-            .liquidGlassSurface(
-                shape = CircleShape,
-                baseColor = if (isComposerOpen) {
-                    colors.bgSurface2.copy(alpha = 0.94f)
-                } else {
-                    colors.glassDockBase
-                },
-                rimColor = colors.borderOutline,
             )
             .clickable(
                 interactionSource = interactionSource,
@@ -819,6 +848,14 @@ private fun FloatingAddClosePill(
             .semantics {
                 contentDescription = if (isComposerOpen) "Close composer" else "Add"
             },
+        shape = CircleShape,
+        baseColor = if (isComposerOpen) {
+            colors.bgSurface2.copy(alpha = 0.94f)
+        } else {
+            colors.glassDockBase
+        },
+        rimColor = colors.borderOutline,
+        blurRadius = AppTheme.spacing.dockGlassBlurRadius,
         contentAlignment = Alignment.Center,
     ) {
         TuduIcon(
@@ -878,6 +915,7 @@ private fun FloatingActiveTimerMiniBar(
                 shape = CircleShape,
                 baseColor = colors.glassDockBase,
                 rimColor = if (state.isOvertime) colors.alertAccent.copy(alpha = 0.65f) else colors.borderOutline,
+                blurRadius = AppTheme.spacing.dockGlassBlurRadius,
             )
             .clickable(
                 interactionSource = rowInteraction,

@@ -1,0 +1,23 @@
+[Unit]
+Description=Tudu Privileged Host Control Helper Daemon
+After=local-fs.target
+
+[Service]
+Type=simple
+User=root
+Group=root
+RuntimeDirectory=tudu-host
+RuntimeDirectoryMode=0755
+Environment=TUDU_HOST_HELPER_SOCKET=/run/tudu-host/control.sock
+ExecStart=/usr/bin/node /usr/local/libexec/tudu/tudu-host-helper.mjs
+Restart=on-failure
+RestartSec=3
+
+# Strict resource caps & filesystem hardening
+MemoryMax=40M
+CPUQuota=10%
+PrivateTmp=true
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target
