@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -25,21 +24,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
 import com.hyder.tudu.core.designsystem.AppTheme
-import com.hyder.tudu.core.designsystem.PillAnimationPreset
 import com.hyder.tudu.core.designsystem.TuduDestructivePill
 import com.hyder.tudu.core.designsystem.TuduGroupedCard
-import com.hyder.tudu.core.designsystem.TuduIconGlyph
 import com.hyder.tudu.core.designsystem.TuduPill
 import com.hyder.tudu.core.designsystem.TuduPillSize
 import com.hyder.tudu.core.designsystem.TuduPillVariant
 import com.hyder.tudu.core.designsystem.TuduSettingsRow
-import com.hyder.tudu.core.designsystem.TuduTextField
 import com.hyder.tudu.core.designsystem.liquidGlassSurface
 import com.hyder.tudu.core.designsystem.tabular
 import com.hyder.tudu.shared.Temporal
@@ -47,24 +42,17 @@ import com.hyder.tudu.shared.Temporal
 /**
  * Menu Account Screen (16_menu_account):
  * - Sticky header: Back arrow, `Account`, live Sync status pill.
- * - `labserver` Connection card (Base URL, Keystore Token, Test Connection, Sync Now, Resync All).
- * - Local Storage card (real Room DB size readout, Keystore status).
+ * - Local Storage card (real Room DB size readout + safe Clear Cache action).
  * - Backup & Restore card (Last server backup, Local snapshot Export .json, Import workspace .json).
  * - Danger Zone: Clear Completed & Archive (explicit local vs synced dialog) & Reset Local Workspace (two-step confirmation).
  */
 @Composable
 fun MenuAccountScreen(
     state: MenuUiState,
-    onServerUrlChange: (String) -> Unit,
-    onApiTokenChange: (String) -> Unit,
-    onSaveCredentials: () -> Unit,
-    onClearToken: () -> Unit,
-    onTestConnection: () -> Unit,
-    onSyncNow: () -> Unit,
-    onForceBootstrapResync: () -> Unit,
     onTriggerServerBackup: () -> Unit,
     onExportWorkspaceJson: () -> Unit,
     onImportWorkspaceJson: () -> Unit,
+    onClearCache: () -> Unit,
     onClearCompletedAndArchive: (syncTombstonesToServer: Boolean) -> Unit,
     onResetLocalWorkspace: () -> Unit,
     onRefreshDbSize: () -> Unit,
@@ -72,6 +60,7 @@ fun MenuAccountScreen(
     modifier: Modifier = Modifier,
 ) {
     val colors = AppTheme.colors
+    var showClearCacheDialog by remember { mutableStateOf(false) }
     var showClearArchiveDialog by remember { mutableStateOf(false) }
     var resetConfirmStep by remember { mutableStateOf(0) } // 0 = hidden, 1 = warning, 2 = final confirm
 
@@ -83,6 +72,7 @@ fun MenuAccountScreen(
             when {
                 resetConfirmStep > 0 -> resetConfirmStep = 0
                 showClearArchiveDialog -> showClearArchiveDialog = false
+                showClearCacheDialog -> showClearCacheDialog = false
                 else -> onBack()
             }
         },
@@ -130,123 +120,11 @@ fun MenuAccountScreen(
                     start = AppTheme.spacing.pageHorizontal,
                     end = AppTheme.spacing.pageHorizontal,
                     top = 16.dp,
-                    bottom = 124.dp,
+                    bottom = 48.dp,
                 ),
                 verticalArrangement = Arrangement.spacedBy(24.dp),
             ) {
-                // 1. labserver Connection
-                item(key = "account_labserver") {
-                    TuduGroupedCard(sectionTitle = "labserver Connection") {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            BasicText(
-                                text = "Server Base URL",
-                                style = AppTheme.typography.labelSm.copy(color = colors.textMuted),
-                            )
-                            TuduTextField(
-                                value = state.serverBaseUrl,
-                                onValueChange = onServerUrlChange,
-                                placeholder = "https://your-host.ts.net:10000",
-                                singleLine = true,
-                            )
-
-                            BasicText(
-                                text = "Keystore Bearer Token",
-                                style = AppTheme.typography.labelSm.copy(color = colors.textMuted),
-                            )
-                            TuduTextField(
-                                value = state.apiTokenInput,
-                                onValueChange = onApiTokenChange,
-                                placeholder = if (state.hasStoredToken) {
-                                    "Token saved in Keystore (enter new to replace)"
-                                } else {
-                                    "Bearer API token"
-                                },
-                                singleLine = true,
-                                visualTransformation = PasswordVisualTransformation(),
-                            )
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                TuduPill(
-                                    onClick = onSaveCredentials,
-                                    size = TuduPillSize.MD,
-                                    variant = TuduPillVariant.GLASS,
-                                    label = "Save",
-                                    modifier = Modifier.weight(1f),
-                                )
-                                TuduPill(
-                                    onClick = onTestConnection,
-                                    size = TuduPillSize.MD,
-                                    variant = TuduPillVariant.GLASS,
-                                    label = if (state.healthCheckInProgress) "Testing..." else "Test Connection",
-                                    enabled = !state.healthCheckInProgress,
-                                    modifier = Modifier.weight(1.35f),
-                                )
-                            }
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                TuduPill(
-                                    onClick = onSyncNow,
-                                    size = TuduPillSize.MD,
-                                    variant = TuduPillVariant.PRIMARY,
-                                    leadingGlyph = TuduIconGlyph.SYNC,
-                                    label = if (state.syncInProgress) "Syncing..." else "Sync Now",
-                                    enabled = !state.syncInProgress,
-                                    animationPreset = PillAnimationPreset.POP,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                TuduPill(
-                                    onClick = onForceBootstrapResync,
-                                    size = TuduPillSize.MD,
-                                    variant = TuduPillVariant.OUTLINED,
-                                    label = "Resync All",
-                                    enabled = !state.syncInProgress,
-                                    modifier = Modifier.weight(1f),
-                                )
-                            }
-
-                            if (state.hasStoredToken) {
-                                TuduPill(
-                                    onClick = onClearToken,
-                                    size = TuduPillSize.SM,
-                                    variant = TuduPillVariant.GHOST,
-                                    label = "Clear stored token",
-                                )
-                            }
-
-                            state.healthStatusMessage?.let { msg ->
-                                BasicText(
-                                    text = msg,
-                                    style = AppTheme.typography.bodySm.tabular().copy(
-                                        color = when (state.healthCheckOk) {
-                                            true -> colors.sagePositive
-                                            false -> colors.alertAccent
-                                            null -> colors.textSecondary
-                                        },
-                                    ),
-                                )
-                            }
-                            state.syncStatusMessage?.let { msg ->
-                                BasicText(
-                                    text = msg,
-                                    style = AppTheme.typography.bodySm.tabular().copy(color = colors.textSecondary),
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // 2. Local Storage
+                // 1. Local Storage
                 item(key = "account_local_storage") {
                     TuduGroupedCard(sectionTitle = "Local Storage") {
                         TuduSettingsRow(
@@ -260,26 +138,24 @@ fun MenuAccountScreen(
                             },
                         )
                         TuduSettingsRow(
-                            title = "Keystore credentials",
-                            subtitle = if (state.hasStoredToken) {
-                                "Hardware-backed bearer token stored"
-                            } else {
-                                "No API token configured"
-                            },
+                            title = "Clear local cache",
+                            subtitle = "Remove synced local history; server data stays intact",
                             showTopDivider = true,
                             trailing = {
-                                BasicText(
-                                    text = if (state.hasStoredToken) "Active" else "Unset",
-                                    style = AppTheme.typography.labelSm.copy(
-                                        color = if (state.hasStoredToken) colors.sagePositive else colors.textMuted,
-                                    ),
+                                TuduPill(
+                                    onClick = { showClearCacheDialog = true },
+                                    size = TuduPillSize.SM,
+                                    variant = TuduPillVariant.TONAL,
+                                    outlineColor = colors.borderOutline,
+                                    label = if (state.clearCacheInProgress) "Clearing..." else "Clear Cache",
+                                    enabled = !state.clearCacheInProgress,
                                 )
                             },
                         )
                     }
                 }
 
-                // 3. Backup & Restore
+                // 2. Backup & Restore
                 item(key = "account_backup_restore") {
                     val lastBackupText = state.lastBackupAtUtc?.let { utc ->
                         "Last server backup · ${Temporal.computeLogicalDate(utc, Temporal.DEFAULT_TZ_IANA, 0)}"
@@ -333,7 +209,7 @@ fun MenuAccountScreen(
                     }
                 }
 
-                // 4. Danger Zone
+                // 3. Danger Zone
                 item(key = "account_danger_zone") {
                     Column(
                         modifier = Modifier.fillMaxWidth(),
@@ -365,6 +241,33 @@ fun MenuAccountScreen(
                         }
                     }
                 }
+            }
+        }
+
+        // Confirmation Dialog: Safe Clear Cache
+        if (showClearCacheDialog) {
+            MenuConfirmationOverlay(
+                title = "Clear Local Cache?",
+                body = "Removes already-synced cached history from this device and reclaims SQLite space. Your server data and any unsynced local edits are completely untouched.",
+                onDismiss = { showClearCacheDialog = false },
+            ) {
+                TuduPill(
+                    onClick = {
+                        showClearCacheDialog = false
+                        onClearCache()
+                    },
+                    size = TuduPillSize.MD,
+                    variant = TuduPillVariant.PRIMARY,
+                    label = "Clear Cache",
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                TuduPill(
+                    onClick = { showClearCacheDialog = false },
+                    size = TuduPillSize.MD,
+                    variant = TuduPillVariant.GHOST,
+                    label = "Cancel",
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
         }
 
@@ -447,7 +350,7 @@ fun MenuAccountScreen(
 }
 
 @Composable
-private fun MenuConfirmationOverlay(
+internal fun MenuConfirmationOverlay(
     title: String,
     body: String,
     onDismiss: () -> Unit,

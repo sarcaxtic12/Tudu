@@ -666,6 +666,32 @@ class RoomSyncLocalStore(
     }
 
     /**
+     * Safely clears already-synced local cache rows (`sync_state = 'synced'` with NO unacked
+     * `sync_outbox` rows) strictly leaf-to-parent, bypassing `sync_outbox` completely so
+     * `labserver` is NEVER sent delete tombstones, then runs `PRAGMA incremental_vacuum`.
+     */
+    suspend fun clearSyncedLocalCache(vacuumPages: Int = 200): Int {
+        val deletedCount = db.useWriterConnection { transactor ->
+            transactor.immediateTransaction {
+                val evict = db.evictionDao()
+                val pauses = evict.clearSyncedFocusPauses()
+                val segments = evict.clearSyncedFocusSegments()
+                val splits = evict.clearSyncedTransactionSplits()
+                val txs = evict.clearSyncedTransactions()
+                val tasks = evict.clearSyncedArchivedTasks()
+                val ackedOutbox = db.syncOutboxDao().clearAckedLocal()
+                val sentRaw = db.rawNotificationOutboxDao().clearSentLocal()
+                pauses + segments + splits + txs + tasks + ackedOutbox + sentRaw
+            }
+        }
+        db.runIncrementalVacuum(vacuumPages)
+        if (deletedCount > 0) {
+            db.invalidationTracker.refreshAsync()
+        }
+        return deletedCount
+    }
+
+    /**
      * Clears completed and archived tasks.
      * - When [syncTombstonesToServer] is `false` (default): removes completed/archived rows locally
      *   without touching `sync_outbox`.

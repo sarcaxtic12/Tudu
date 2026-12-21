@@ -475,15 +475,16 @@ class TasksViewModel(
 
     // --- D1 / D1+ / D2 Composer State ---
 
-    fun openNewTaskComposer(defaultDueToday: Boolean = true) {
+    fun openNewTaskComposer(defaultDueToday: Boolean = false) {
         val today = currentTodayLogicalDate()
         val initial = TaskComposerState(
             editingTaskId = null,
             isAdvancedMode = false,
             isDueDateReminderExpanded = false,
             dueDateLocal = if (defaultDueToday) today else null,
-            reminderPreset = defaultReminderPreset,
-            recurrenceStartDate = today,
+            dueTimeLocal = null,
+            reminderPreset = ReminderPreset.OFF,
+            recurrenceStartDate = null,
         )
         _uiState.update {
             it.copy(
@@ -520,20 +521,21 @@ class TasksViewModel(
     fun toggleDueDateReminderExpanded() {
         _uiState.update { state ->
             val expanding = !state.composerState.isDueDateReminderExpanded
-            val today = currentTodayLogicalDate()
-            val nextComposer = state.composerState.copy(
-                isDueDateReminderExpanded = expanding,
-                dueDateLocal = if (expanding && state.composerState.dueDateLocal.isNullOrBlank()) {
-                    today
-                } else {
-                    state.composerState.dueDateLocal
-                },
-                dueTimeLocal = if (expanding && state.composerState.dueTimeLocal.isNullOrBlank()) {
-                    "17:30"
-                } else {
-                    state.composerState.dueTimeLocal
-                },
-            )
+            val nextComposer = if (expanding) {
+                state.composerState.copy(
+                    isDueDateReminderExpanded = true,
+                )
+            } else {
+                state.composerState.copy(
+                    isDueDateReminderExpanded = false,
+                    dueDateLocal = null,
+                    dueTimeLocal = null,
+                    reminderPreset = ReminderPreset.OFF,
+                    reminderCustomValue = 30,
+                    reminderCustomUnit = ReminderOffsetUnit.MINUTES,
+                    explicitReminderAtUtc = null,
+                )
+            }
             state.copy(
                 composerState = nextComposer,
                 composerDraft = nextComposer.toTaskDraft(tzIanaProvider()),
@@ -684,9 +686,10 @@ class TasksViewModel(
                 cutoffHour = cutoffHour,
             )
             val resetState = TaskComposerState(
-                dueDateLocal = currentTodayLogicalDate(),
-                reminderPreset = defaultReminderPreset,
-                recurrenceStartDate = currentTodayLogicalDate(),
+                dueDateLocal = null,
+                dueTimeLocal = null,
+                reminderPreset = ReminderPreset.OFF,
+                recurrenceStartDate = null,
             )
             _uiState.update {
                 it.copy(
@@ -703,9 +706,10 @@ class TasksViewModel(
         val id = _uiState.value.composerState.editingTaskId ?: return
         deleteTask(id)
         val resetState = TaskComposerState(
-            dueDateLocal = currentTodayLogicalDate(),
-            reminderPreset = defaultReminderPreset,
-            recurrenceStartDate = currentTodayLogicalDate(),
+            dueDateLocal = null,
+            dueTimeLocal = null,
+            reminderPreset = ReminderPreset.OFF,
+            recurrenceStartDate = null,
         )
         _uiState.update {
             it.copy(

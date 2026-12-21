@@ -36,7 +36,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -51,6 +50,7 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import com.hyder.tudu.core.designsystem.AppTheme
 import com.hyder.tudu.core.designsystem.PillAnimationPreset
+import com.hyder.tudu.core.designsystem.TuduDatePickerField
 import com.hyder.tudu.core.designsystem.TuduDestructivePill
 import com.hyder.tudu.core.designsystem.TuduDoublePillSelector
 import com.hyder.tudu.core.designsystem.TuduDropdown
@@ -62,6 +62,7 @@ import com.hyder.tudu.core.designsystem.TuduPillVariant
 import com.hyder.tudu.core.designsystem.TuduSubtaskConnectorRow
 import com.hyder.tudu.core.designsystem.TuduTagChip
 import com.hyder.tudu.core.designsystem.TuduTextField
+import com.hyder.tudu.core.designsystem.TuduTimePickerField
 import com.hyder.tudu.core.designsystem.liquidGlassSurface
 import com.hyder.tudu.core.designsystem.pillMotionFeedback
 import com.hyder.tudu.core.designsystem.tabular
@@ -146,6 +147,7 @@ fun TaskComposerCard(
     onConfirmCustomTag: (String) -> Unit,
     onSubmit: () -> Unit,
     onDeleteTask: () -> Unit,
+    todayIso: String? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = AppTheme.colors
@@ -300,6 +302,7 @@ fun TaskComposerCard(
                 DueDateAndTimeSection(
                     dueDateLocal = state.dueDateLocal,
                     dueTimeLocal = state.dueTimeLocal,
+                    todayIso = todayIso,
                     onDueDateChange = { date -> onUpdateState { it.copy(dueDateLocal = date) } },
                     onDueTimeChange = { time -> onUpdateState { it.copy(dueTimeLocal = time) } },
                 )
@@ -430,11 +433,12 @@ fun TaskComposerCard(
                 DueDateAndTimeSection(
                     dueDateLocal = state.dueDateLocal,
                     dueTimeLocal = state.dueTimeLocal,
+                    todayIso = todayIso,
                     onDueDateChange = { date -> onUpdateState { it.copy(dueDateLocal = date) } },
                     onDueTimeChange = { time -> onUpdateState { it.copy(dueTimeLocal = time) } },
                 )
 
-                // Reminder (all 9 presets)
+                // Reminder (all 12 presets)
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     BasicText(
                         text = "Reminder",
@@ -552,19 +556,21 @@ fun TaskComposerCard(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            CompactLabeledDateField(
-                                prefix = "Start",
-                                value = state.recurrenceStartDate.orEmpty(),
-                                placeholder = "YYYY-MM-DD",
-                                onValueChange = { v -> onUpdateState { it.copy(recurrenceStartDate = v) } },
+                            TuduDatePickerField(
+                                valueIso = state.recurrenceStartDate,
+                                placeholder = "Start date",
+                                label = "Start",
+                                todayIso = todayIso,
+                                onDateSelected = { v -> onUpdateState { it.copy(recurrenceStartDate = v) } },
                                 modifier = Modifier.weight(1f),
                             )
                             if (state.recurrenceEndMode == RecurrenceEndMode.UNTIL_DATE) {
-                                CompactLabeledDateField(
-                                    prefix = "End",
-                                    value = state.recurrenceEndDate.orEmpty(),
-                                    placeholder = "YYYY-MM-DD",
-                                    onValueChange = { v -> onUpdateState { it.copy(recurrenceEndDate = v) } },
+                                TuduDatePickerField(
+                                    valueIso = state.recurrenceEndDate,
+                                    placeholder = "End date",
+                                    label = "End",
+                                    todayIso = todayIso,
+                                    onDateSelected = { v -> onUpdateState { it.copy(recurrenceEndDate = v) } },
                                     modifier = Modifier.weight(1f),
                                 )
                             }
@@ -762,6 +768,7 @@ fun TaskComposerCard(
 private fun DueDateAndTimeSection(
     dueDateLocal: String?,
     dueTimeLocal: String?,
+    todayIso: String?,
     onDueDateChange: (String?) -> Unit,
     onDueTimeChange: (String?) -> Unit,
 ) {
@@ -788,110 +795,18 @@ private fun DueDateAndTimeSection(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            CompactIconTextField(
-                glyph = TuduIconGlyph.CALENDAR,
-                value = dueDateLocal.orEmpty(),
-                placeholder = "YYYY-MM-DD",
-                onValueChange = { raw -> onDueDateChange(raw.ifBlank { null }) },
+            TuduDatePickerField(
+                valueIso = dueDateLocal,
+                placeholder = "Add date",
+                todayIso = todayIso,
+                onDateSelected = onDueDateChange,
                 modifier = Modifier.weight(1f),
             )
-            CompactIconTextField(
-                glyph = TuduIconGlyph.CLOCK,
-                value = dueTimeLocal.orEmpty(),
-                placeholder = "HH:MM",
-                onValueChange = { raw -> onDueTimeChange(raw.ifBlank { null }) },
+            TuduTimePickerField(
+                value24h = dueTimeLocal,
+                placeholder = "Add time",
+                onTimeSelected = onDueTimeChange,
                 modifier = Modifier.weight(1f),
-            )
-        }
-    }
-}
-
-@Composable
-private fun CompactIconTextField(
-    glyph: TuduIconGlyph,
-    value: String,
-    placeholder: String,
-    onValueChange: (String) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val colors = AppTheme.colors
-    var focused by remember { mutableStateOf(false) }
-
-    Row(
-        modifier = modifier
-            .defaultMinSize(minHeight = 38.dp)
-            .clip(CircleShape)
-            .background(colors.bgSurface1, CircleShape)
-            .border(1.dp, if (focused) colors.primaryAction else colors.borderOutline, CircleShape)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        TuduIcon(glyph = glyph, tint = colors.textMuted, size = 15.dp)
-        Box(modifier = Modifier.weight(1f)) {
-            if (value.isEmpty()) {
-                BasicText(
-                    text = placeholder,
-                    style = AppTheme.typography.labelSm.tabular().copy(color = colors.textMuted),
-                    maxLines = 1,
-                )
-            }
-            BasicTextField(
-                value = value,
-                onValueChange = onValueChange,
-                singleLine = true,
-                textStyle = AppTheme.typography.labelSm.tabular().copy(color = colors.textPrimary),
-                cursorBrush = SolidColor(colors.textPrimary),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .onFocusChanged { focused = it.isFocused },
-            )
-        }
-    }
-}
-
-@Composable
-private fun CompactLabeledDateField(
-    prefix: String,
-    value: String,
-    placeholder: String,
-    onValueChange: (String) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val colors = AppTheme.colors
-    var focused by remember { mutableStateOf(false) }
-
-    Row(
-        modifier = modifier
-            .defaultMinSize(minHeight = 38.dp)
-            .clip(CircleShape)
-            .background(colors.bgSurface1, CircleShape)
-            .border(1.dp, if (focused) colors.primaryAction else colors.borderOutline, CircleShape)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        BasicText(
-            text = prefix,
-            style = AppTheme.typography.labelSm.copy(color = colors.textMuted),
-        )
-        Box(modifier = Modifier.weight(1f)) {
-            if (value.isEmpty()) {
-                BasicText(
-                    text = placeholder,
-                    style = AppTheme.typography.labelSm.tabular().copy(color = colors.textMuted),
-                    maxLines = 1,
-                )
-            }
-            BasicTextField(
-                value = value,
-                onValueChange = onValueChange,
-                singleLine = true,
-                textStyle = AppTheme.typography.labelSm.tabular().copy(color = colors.textPrimary),
-                cursorBrush = SolidColor(colors.textPrimary),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .onFocusChanged { focused = it.isFocused },
             )
         }
     }
@@ -1003,9 +918,12 @@ private fun CompactOptionPill(
 private fun reminderPresetDisplayLabel(preset: ReminderPreset): String = when (preset) {
     ReminderPreset.OFF -> "Off"
     ReminderPreset.AT_DUE_TIME -> "At due time"
+    ReminderPreset.MINUTES_5_BEFORE -> "5 min before"
+    ReminderPreset.MINUTES_10_BEFORE -> "10 min before"
     ReminderPreset.MINUTES_15_BEFORE -> "15m before"
     ReminderPreset.MINUTES_30_BEFORE -> "30m before"
-    ReminderPreset.HOUR_1_BEFORE -> "1hr before"
+    ReminderPreset.HOUR_1_BEFORE -> "1h before"
+    ReminderPreset.HOURS_2_BEFORE -> "2 hours before"
     ReminderPreset.DAY_1_9AM -> "Day before at 9:00 AM"
     ReminderPreset.DAYS_2_9AM -> "2 days before at 9:00 AM"
     ReminderPreset.WEEK_1_BEFORE -> "Week before"

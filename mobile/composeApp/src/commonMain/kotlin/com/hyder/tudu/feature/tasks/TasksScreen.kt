@@ -127,7 +127,7 @@ fun TasksScreen(
                 top = 16.dp,
                 bottom = 220.dp,
             ),
-            verticalArrangement = Arrangement.spacedBy(20.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             // Today Section
             item(key = "section_today_header") {

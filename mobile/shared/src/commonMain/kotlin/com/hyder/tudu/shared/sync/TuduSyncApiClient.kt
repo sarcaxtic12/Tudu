@@ -1,6 +1,11 @@
 package com.hyder.tudu.shared.sync
 
+import com.hyder.tudu.shared.FanSpeedRequestDto
 import com.hyder.tudu.shared.SecureTokenStore
+import com.hyder.tudu.shared.ServerConfirmationRequestDto
+import com.hyder.tudu.shared.ServerControlActionResponse
+import com.hyder.tudu.shared.ServerHealthReport
+import com.hyder.tudu.shared.ServiceControlRequestDto
 import com.hyder.tudu.shared.Temporal
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
@@ -373,6 +378,78 @@ class TuduSyncApiClient(
         response.body()
     }
 
+    // --- Admin Server Controls Endpoints ---
+
+    suspend fun fetchServerHealth(): ServerHealthReport {
+        val base = requireBaseUrl()
+        val token = requireToken()
+        val response = client.get("$base/api/v1/admin/server/health") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+        }
+        checkStatusWithErrorBody(response)
+        return response.body()
+    }
+
+    suspend fun setFanSpeed(level: String): ServerControlActionResponse {
+        val base = requireBaseUrl()
+        val token = requireToken()
+        val response = client.post("$base/api/v1/admin/server/fan") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            contentType(ContentType.Application.Json)
+            setBody(FanSpeedRequestDto(level = level))
+        }
+        checkStatusWithErrorBody(response)
+        return response.body()
+    }
+
+    suspend fun controlService(unit: String, action: String): ServerControlActionResponse {
+        val base = requireBaseUrl()
+        val token = requireToken()
+        val response = client.post("$base/api/v1/admin/server/service") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            contentType(ContentType.Application.Json)
+            setBody(ServiceControlRequestDto(unit = unit, action = action))
+        }
+        checkStatusWithErrorBody(response)
+        return response.body()
+    }
+
+    suspend fun restartTudu(confirmation: String): ServerControlActionResponse {
+        val base = requireBaseUrl()
+        val token = requireToken()
+        val response = client.post("$base/api/v1/admin/server/restart-tudu") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            contentType(ContentType.Application.Json)
+            setBody(ServerConfirmationRequestDto(confirmation = confirmation))
+        }
+        checkStatusWithErrorBody(response)
+        return response.body()
+    }
+
+    suspend fun rebootServer(confirmation: String): ServerControlActionResponse {
+        val base = requireBaseUrl()
+        val token = requireToken()
+        val response = client.post("$base/api/v1/admin/server/reboot") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            contentType(ContentType.Application.Json)
+            setBody(ServerConfirmationRequestDto(confirmation = confirmation))
+        }
+        checkStatusWithErrorBody(response)
+        return response.body()
+    }
+
+    suspend fun shutdownServer(confirmation: String): ServerControlActionResponse {
+        val base = requireBaseUrl()
+        val token = requireToken()
+        val response = client.post("$base/api/v1/admin/server/shutdown") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            contentType(ContentType.Application.Json)
+            setBody(ServerConfirmationRequestDto(confirmation = confirmation))
+        }
+        checkStatusWithErrorBody(response)
+        return response.body()
+    }
+
     private inline fun <T> runApiResult(block: () -> T): Result<T> = try {
         Result.success(block())
     } catch (c: CancellationException) {
@@ -408,6 +485,25 @@ class TuduSyncApiClient(
             HttpStatusCode.Unauthorized -> throw SyncAuthException("Server rejected Bearer token (401)")
             HttpStatusCode.Gone -> throw SyncCursorExpiredException(0L)
             else -> throw SyncHttpException(response.status.value, "Unexpected HTTP status ${response.status.value}")
+        }
+    }
+
+    private suspend fun checkStatusWithErrorBody(response: HttpResponse) {
+        when (response.status) {
+            HttpStatusCode.OK, HttpStatusCode.Created -> Unit
+            HttpStatusCode.Unauthorized -> throw SyncAuthException("Server rejected Bearer token (401)")
+            HttpStatusCode.Gone -> throw SyncCursorExpiredException(0L)
+            else -> {
+                val parsedMsg = runCatching {
+                    val raw = response.bodyAsText()
+                    jsonFormat.decodeFromString(ServerControlActionResponse.serializer(), raw)
+                        .let { it.message ?: it.error }
+                }.getOrNull()
+                throw SyncHttpException(
+                    response.status.value,
+                    parsedMsg ?: "Unexpected HTTP status ${response.status.value}",
+                )
+            }
         }
     }
 }

@@ -121,18 +121,24 @@
 ## 4. Liquid Glass, 4-Tab Concentric Dock & Component Patterns
 - **Surface Recipe (Zero Top Specular Line, Zero Drop Shadows):**
   - Every pill and dock surface uses a **pure translucent tinted backdrop** paired with a **crisp `1dp` outer outline** (`borderOutline` / `borderGlassRim`). Do **not** draw top-of-pill specular highlight lines.
-  - Glass blur tokens: `darkBlurRadius = 22dp`, `lightBlurRadius = 20dp`, `sheetBlurRadius = 40dp`, `hairlineWidth = 1dp` (honoring `LocalReducedTransparency` / `LocalSupportsGlassBlur`).
+  - Glass blur tokens: `darkBlurRadius = 22dp`, `lightBlurRadius = 20dp`, `sheetBlurRadius = 40dp`, `dockGlassBlurRadius = 18dp`, `modalBackdropBlurRadius = 7dp`, `hairlineWidth = 1dp` (honoring `LocalReducedTransparency` / `LocalSupportsGlassBlur`).
+  - Live frosted glass dock backdrop: `LocalGlassBackdropLayer` + `Modifier.glassBackdropSource` capture underlying scroll content and render it through `TuduFrostedGlassSurface` with `BlurEffect` (`dockGlassBlurRadius = 18dp` on floating dock surfaces, `modalBackdropBlurRadius = 7dp` behind modal scrims).
 - **4-Tab Concentric Floating Dock (`Tasks | Focus | Spend | Menu`):**
-  - `TuduTab` defines 4 tabs: `TASKS`, `FOCUS`, `SPEND`, `MENU`.
+  - `TuduTab` defines 4 tabs: `TASKS`, `FOCUS`, `SPEND`, `MENU`, with horizontal top-level tab swipe via `HorizontalPager`.
   - **Resting state:** Floating translucent `56dp` 4-tab navbar pill (`4dp` internal padding, `48dp` tab capsules clearing the `48×48dp` minimum touch target; active tab reveals icon + label while inactive tabs stay icon-only, with optional tabular badge counts). Token constants in `AppSpacing` reserve `dockNavHeight = 60dp`, `dockInternalPadding = 6dp`.
+  - **`1:1` Circular Icon-Only Tab Invariant:** `resolveIconOnlyTabSize` enforces strict square/circular icon-only tabs (`48dp` resting, `40dp` compressed composer).
+  - **Menu Subpages:** Hide the floating bottom dock when navigating inside Menu subpages.
   - **Centered vs. Contextual FAB:** On **Focus** and **Menu**, the 4-tab nav pill rests centered alone. On **Tasks** (`ADD_GEOMETRIC`) and **Spend** (`ADD_CARD`), it pairs with a separate circular contextual FAB (`TuduPillSize.FAB` `56dp` diameter in `ConcentricLiquidGlassDock.kt`; design baseline `60dp`).
 - **Frosted `D1`/`D2` Concentric Composer Sheets (`36dp` `sheetOuter`):**
   - When `isComposerOpen && composerContent != null`, a single concentric `36dp` frosted housing (`bgSurface1` at `86%` alpha, `2dp` `borderOutline` rim) wraps BOTH the composer content (up to `92%` height with scroll when `composerIsFullHeight`) AND an embedded footer row containing: compressed icon-only 4-tab nav pill, optional contextual `composerFooterAction` pill, animated primary submit pill, and circular `×` close pill.
   - Predictive back via `NavigationBackHandler` cleanly closes the open composer.
 - **Active Focus Timer Mini-Bar:**
   - Floating full-width pill above the resting dock when a Focus block is active off-tab, featuring the block title, tabular `MM:SS` readout, and a **`36dp` circular Canvas progress ring** (`2.5dp` stroke in `slateFocus`, shifting to `alertAccent` on overtime) wrapping the inline Pause/Play button inside a `48dp` hit target.
-- **Pill-Shaped Task Rows & Two-Tap Subtask Expansion:**
-  - Task rows render as rounded full pills (`CircleShape` / `9999dp`) keeping hierarchy clean; tasks with subtasks support two-tap expansion revealing indented `TuduSubtaskConnectorRow` pill rows with `↳` (`SUBDIRECTORY_ARROW`) connectors.
+- **Pill-Shaped Task Rows, Dropdowns, Icons & Pickers:**
+  - Task rows render as rounded full pills (`CircleShape` / `9999dp`) with tightened `8dp` vertical list spacing; tasks with subtasks support two-tap expansion revealing indented `TuduSubtaskConnectorRow` pill rows with `↳` (`SUBDIRECTORY_ARROW`) connectors.
+  - Full-width `TuduDropdown` rows use `spreadContent` for left-aligned labels and right-aligned chevrons.
+  - The custom Canvas `SYNC` icon uses symmetric dual arcs.
+  - Date and time inputs use `TuduDatePickerModal` and `TuduTimePickerModal` (zero raw text entry).
 
 ---
 

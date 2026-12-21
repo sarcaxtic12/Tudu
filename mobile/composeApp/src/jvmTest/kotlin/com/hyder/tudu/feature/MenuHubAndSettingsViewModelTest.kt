@@ -2,7 +2,10 @@ package com.hyder.tudu.feature
 
 import androidx.room3.Room
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
+import com.hyder.tudu.app.AppBuildInfo
 import com.hyder.tudu.app.InMemoryPreferencesStore
+import com.hyder.tudu.app.NoOpServerControlBridge
+import com.hyder.tudu.app.ServerControlBridge
 import com.hyder.tudu.core.designsystem.MenuDensityStyle
 import com.hyder.tudu.core.designsystem.ThemePolarity
 import com.hyder.tudu.data.TaskDraft
@@ -10,6 +13,7 @@ import com.hyder.tudu.data.TaskRepository
 import com.hyder.tudu.data.UserSettingsRepository
 import com.hyder.tudu.data.local.IncrementalVacuumDriver
 import com.hyder.tudu.data.local.RoomSyncLocalStore
+import com.hyder.tudu.data.local.TaskEntity
 import com.hyder.tudu.data.local.TuduDatabase
 import com.hyder.tudu.feature.menu.MenuRoute
 import com.hyder.tudu.feature.menu.MenuSyncStatus
@@ -17,15 +21,22 @@ import com.hyder.tudu.feature.menu.MenuViewModel
 import com.hyder.tudu.feature.menu.computeProfileInitials
 import com.hyder.tudu.feature.menu.formatBytesReadable
 import com.hyder.tudu.shared.AvatarPickerBridge
+import com.hyder.tudu.shared.HostAverages24h
+import com.hyder.tudu.shared.HostCapabilities
+import com.hyder.tudu.shared.HostHardwareSnapshot
 import com.hyder.tudu.shared.LateStartDefaultAction
 import com.hyder.tudu.shared.OsPermissionsStatus
 import com.hyder.tudu.shared.PlatformPermissionsBridge
 import com.hyder.tudu.shared.ReminderPreset
 import com.hyder.tudu.shared.ScheduleMode
 import com.hyder.tudu.shared.SecureTokenStore
+import com.hyder.tudu.shared.ServerAppInfo
+import com.hyder.tudu.shared.ServerControlActionResponse
+import com.hyder.tudu.shared.ServerHealthReport
 import com.hyder.tudu.shared.SyncTrigger
 import com.hyder.tudu.shared.TaskPriority
 import com.hyder.tudu.shared.Temporal
+import com.hyder.tudu.shared.UuidV7
 import com.hyder.tudu.shared.WorkspaceSnapshotBridge
 import com.hyder.tudu.shared.sync.MutableServerEndpointProvider
 import com.hyder.tudu.shared.sync.TuduSyncApiClient
@@ -62,14 +73,64 @@ class MenuHubAndSettingsViewModelTest {
         override fun setBaseUrl(url: String) { this.url = url }
     }
 
-    private class FakeSyncTrigger : SyncTrigger {
+    private class FakeSyncTrigger(
+        var nextSuccessMessage: String = "Synced · pushed 1, pulled 0",
+    ) : SyncTrigger {
         var immediateCount = 0
         var runCount = 0
         override fun requestImmediateSync() { immediateCount++ }
         override suspend fun runSyncNow(): Result<String> {
             runCount++
-            return Result.success("Synced · pushed 1, pulled 0")
+            return Result.success(nextSuccessMessage)
         }
+    }
+
+    private class FakeServerControlBridge : ServerControlBridge {
+        var lastFanLevel: String? = null
+        var lastServiceCall: Pair<String, String>? = null
+        var lastRestartConfirm: String? = null
+
+        val sampleReport = ServerHealthReport(
+            app = ServerAppInfo(version = "0.5.0", uptimeSec = 3600, nodeVersion = "v22.14.0"),
+            host = HostHardwareSnapshot(
+                hostname = "labserver",
+                platform = "linux",
+                arch = "x64",
+                uptimeSec = 86_400,
+                cpuCores = 4,
+                cpuLoad1m = 0.5,
+                cpuLoad5m = 0.4,
+                cpuLoad15m = 0.3,
+                cpuUsagePercent = 12.5,
+                memoryTotalBytes = 16_000_000_000L,
+                memoryUsedBytes = 4_000_000_000L,
+                memoryFreeBytes = 12_000_000_000L,
+                memoryUsedPercent = 25.0,
+                cpuTempC = 47.0,
+                fanRpm = 2000,
+            ),
+            averages24h = HostAverages24h(sampleCount = 10, avgCpuUsagePercent = 15.0),
+            capabilities = HostCapabilities(hostControlAvailable = true, fanControlSupported = true),
+            currentFanMode = "auto",
+        )
+
+        override suspend fun fetchServerHealth(): Result<ServerHealthReport> = Result.success(sampleReport)
+        override suspend fun setFanSpeed(level: String): Result<ServerControlActionResponse> {
+            lastFanLevel = level
+            return Result.success(ServerControlActionResponse(ok = true, level = level, fanMode = level))
+        }
+        override suspend fun controlService(unit: String, action: String): Result<ServerControlActionResponse> {
+            lastServiceCall = unit to action
+            return Result.success(ServerControlActionResponse(ok = true, unit = unit, action = action))
+        }
+        override suspend fun restartTudu(confirmation: String): Result<ServerControlActionResponse> {
+            lastRestartConfirm = confirmation
+            return Result.success(ServerControlActionResponse(ok = true, scheduled = true))
+        }
+        override suspend fun rebootServer(confirmation: String): Result<ServerControlActionResponse> =
+            Result.success(ServerControlActionResponse(ok = true, scheduled = true))
+        override suspend fun shutdownServer(confirmation: String): Result<ServerControlActionResponse> =
+            Result.success(ServerControlActionResponse(ok = true, scheduled = true))
     }
 
     private class FakeWorkspaceSnapshotBridge : WorkspaceSnapshotBridge {
@@ -138,6 +199,7 @@ class MenuHubAndSettingsViewModelTest {
         nowUtc: Long = 1_797_300_000_000L,
         dbSizeBytes: Long = 1_258_291L,
         healthClientFactory: () -> TuduSyncApiClient? = { null },
+        serverControlBridge: ServerControlBridge = NoOpServerControlBridge,
     ): Harness {
         val dir = File(System.getProperty("java.io.tmpdir"), "tudu-menu-hub-${System.nanoTime()}")
         dir.mkdirs()
@@ -167,10 +229,11 @@ class MenuHubAndSettingsViewModelTest {
             permissionsBridge = FakePermissionsBridge(),
             syncTrigger = syncTrigger,
             healthClientFactory = healthClientFactory,
+            serverControlBridge = serverControlBridge,
             workspaceSnapshotBridge = snapshotBridge,
             avatarPickerBridge = avatarBridge,
             localDbSizeBytesProvider = { dbSizeBytes },
-            appVersion = "v0.3.1",
+            appVersion = AppBuildInfo.DISPLAY_VERSION,
             scope = scope,
             clockUtcMs = { nowUtc },
             tzIanaProvider = { Temporal.DEFAULT_TZ_IANA },
@@ -206,6 +269,14 @@ class MenuHubAndSettingsViewModelTest {
             h.vm.openRoute(MenuRoute.ACCOUNT)
             assertEquals(MenuRoute.ACCOUNT, h.vm.uiState.value.currentRoute)
             assertEquals("1.2 MB", h.vm.uiState.value.formattedDbSize)
+            assertTrue(h.vm.navigateBack())
+
+            h.vm.openRoute(MenuRoute.SELF_HOSTED_SETUP)
+            assertEquals(MenuRoute.SELF_HOSTED_SETUP, h.vm.uiState.value.currentRoute)
+            assertTrue(h.vm.navigateBack())
+
+            h.vm.openRoute(MenuRoute.SERVER_CONTROLS)
+            assertEquals(MenuRoute.SERVER_CONTROLS, h.vm.uiState.value.currentRoute)
             assertTrue(h.vm.navigateBack())
 
             h.vm.openRoute(MenuRoute.PREFERENCES)
@@ -492,5 +563,106 @@ class MenuHubAndSettingsViewModelTest {
         assertEquals("1 KB", formatBytesReadable(512L))
         assertEquals("420 KB", formatBytesReadable(420L * 1024L))
         assertEquals("1.2 MB", formatBytesReadable(1_258_291L))
+    }
+
+    @Test
+    fun appVersionUsesDynamicAppBuildInfoDisplayVersion() = runBlocking {
+        val h = createHarness()
+        try {
+            assertEquals(AppBuildInfo.DISPLAY_VERSION, h.vm.uiState.value.appVersion)
+            assertTrue(h.vm.uiState.value.appVersion.startsWith("v"))
+        } finally {
+            h.close()
+        }
+    }
+
+    @Test
+    fun syncNowSavesPendingEditsFormatsZeroDeltaUpToDateAndUnlocksServerControls() = runBlocking {
+        val fakeServerBridge = FakeServerControlBridge()
+        val h = createHarness(serverControlBridge = fakeServerBridge)
+        try {
+            assertFalse(h.vm.uiState.value.isServerConnected)
+
+            // Enter unsaved edits before tapping Sync Now
+            h.vm.onServerBaseUrlInput("https://my-host.ts.net:10000")
+            h.vm.onApiTokenInput("fresh-token-123")
+            h.syncTrigger.nextSuccessMessage = "Synced · pushed 0, pulled 0"
+
+            h.vm.syncNow()
+            waitUntil { !h.vm.uiState.value.syncInProgress && h.vm.uiState.value.syncStatusMessage != null }
+
+            assertEquals("https://my-host.ts.net:10000", h.tokenStore.getBaseUrl())
+            assertEquals("fresh-token-123", h.tokenStore.getApiToken())
+            assertEquals("Up to date", h.vm.uiState.value.syncStatusMessage)
+            assertTrue(h.vm.uiState.value.isServerConnected)
+
+            // Server Controls actions via bridge
+            h.vm.refreshServerHealth()
+            waitUntil { h.vm.uiState.value.serverHealthReport != null }
+            assertEquals("labserver", h.vm.uiState.value.serverHealthReport?.host?.hostname)
+
+            h.vm.setServerFanSpeed("high")
+            waitUntil { fakeServerBridge.lastFanLevel == "high" }
+            assertEquals("high", h.vm.uiState.value.serverHealthReport?.currentFanMode)
+
+            h.vm.controlServerService("tudu.service", "restart")
+            waitUntil { fakeServerBridge.lastServiceCall == ("tudu.service" to "restart") }
+
+            h.vm.restartTuduServer("RESTART")
+            waitUntil { fakeServerBridge.lastRestartConfirm == "RESTART" }
+
+            // Clearing token hides Server Controls again
+            h.vm.clearStoredToken()
+            assertFalse(h.vm.uiState.value.isServerConnected)
+        } finally {
+            h.close()
+        }
+    }
+
+    @Test
+    fun clearCacheDeletesOnlySyncedHistoryAndNeverEnqueuesOutboxDeletes() = runBlocking {
+        val h = createHarness()
+        try {
+            // Insert 1 synced archived task (should be cleared) and 1 pending archived task (must be preserved)
+            val syncedArchivedId = UuidV7.generateBytes(1_797_100_000_000L)
+            val pendingArchivedId = UuidV7.generateBytes(1_797_100_000_100L)
+            h.db.taskDao().upsert(
+                TaskEntity(
+                    id = syncedArchivedId,
+                    title = "Synced Archived Task",
+                    status = "archived",
+                    createdAtUtc = 1_797_100_000_000L,
+                    createdTzIana = Temporal.DEFAULT_TZ_IANA,
+                    createdLogicalDate = "2026-12-10",
+                    completedLogicalDate = "2026-12-10",
+                    serverSeq = 5L,
+                    syncState = "synced",
+                ),
+            )
+            h.db.taskDao().upsert(
+                TaskEntity(
+                    id = pendingArchivedId,
+                    title = "Pending Archived Task",
+                    status = "archived",
+                    createdAtUtc = 1_797_100_000_100L,
+                    createdTzIana = Temporal.DEFAULT_TZ_IANA,
+                    createdLogicalDate = "2026-12-11",
+                    completedLogicalDate = "2026-12-11",
+                    serverSeq = 0L,
+                    syncState = "pending",
+                ),
+            )
+
+            val outboxBefore = h.db.syncOutboxDao().countAll()
+            h.vm.clearCache()
+            waitUntil { !h.vm.uiState.value.clearCacheInProgress && h.db.taskDao().getById(syncedArchivedId) == null }
+
+            assertNull(h.db.taskDao().getById(syncedArchivedId))
+            assertNotNull(h.db.taskDao().getById(pendingArchivedId))
+            // Critical offline-first invariant: ZERO deletes written to sync_outbox!
+            assertEquals(outboxBefore, h.db.syncOutboxDao().countAll())
+        } finally {
+            h.close()
+        }
     }
 }

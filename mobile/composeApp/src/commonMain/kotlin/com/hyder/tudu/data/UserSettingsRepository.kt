@@ -65,6 +65,9 @@ class UserSettingsRepository(
         localStore.clearLocalWorkspaceCache()
     }
 
+    suspend fun clearSyncedLocalCache(): Int =
+        localStore.clearSyncedLocalCache()
+
     suspend fun resetSyncCursorForBootstrap() {
         localStore.resetSyncCursorForBootstrap()
     }

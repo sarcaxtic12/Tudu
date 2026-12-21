@@ -1,5 +1,8 @@
 package com.hyder.tudu.feature.menu
 
+import com.hyder.tudu.app.AppBuildInfo
+import com.hyder.tudu.app.NoOpServerControlBridge
+import com.hyder.tudu.app.ServerControlBridge
 import com.hyder.tudu.core.designsystem.MenuDensityStyle
 import com.hyder.tudu.core.designsystem.ThemePolarity
 import com.hyder.tudu.data.RawCaptureLogEntry
@@ -17,6 +20,7 @@ import com.hyder.tudu.shared.PlatformPermissionsBridge
 import com.hyder.tudu.shared.ReminderPreset
 import com.hyder.tudu.shared.ScheduleMode
 import com.hyder.tudu.shared.SecureTokenStore
+import com.hyder.tudu.shared.ServerHealthReport
 import com.hyder.tudu.shared.SyncTrigger
 import com.hyder.tudu.shared.Temporal
 import com.hyder.tudu.shared.TransactionIngestSource
@@ -42,6 +46,8 @@ enum class MenuRoute {
     ROOT,
     PROFILE,
     ACCOUNT,
+    SELF_HOSTED_SETUP,
+    SERVER_CONTROLS,
     PREFERENCES,
     SETTINGS,
 }
@@ -54,7 +60,7 @@ enum class MenuSyncStatus {
 
 data class MenuUiState(
     val currentRoute: MenuRoute = MenuRoute.ROOT,
-    val appVersion: String = "v0.3.1",
+    val appVersion: String = AppBuildInfo.DISPLAY_VERSION,
     // Profile (15)
     val displayName: String = "",
     val workspaceHandle: String = "",
@@ -62,10 +68,11 @@ data class MenuUiState(
     val email: String? = null,
     val avatarDataUri: String? = null,
     val avatarPickingInProgress: Boolean = false,
-    // Account & labserver (16)
+    // Account & Self-Hosted Server
     val serverBaseUrl: String = "",
     val apiTokenInput: String = "",
     val hasStoredToken: Boolean = false,
+    val isServerConnected: Boolean = false,
     val pendingSyncCount: Int = 0,
     val healthCheckInProgress: Boolean = false,
     val healthCheckOk: Boolean? = null,
@@ -76,9 +83,16 @@ data class MenuUiState(
     val backupStatusMessage: String? = null,
     val lastBackupAtUtc: Long? = null,
     val localDbSizeBytes: Long = 0L,
+    val clearCacheInProgress: Boolean = false,
     val snapshotInProgress: Boolean = false,
     val snapshotStatusMessage: String? = null,
     val dangerStatusMessage: String? = null,
+    // Server Controls
+    val serverHealthReport: ServerHealthReport? = null,
+    val serverHealthLoading: Boolean = false,
+    val serverHealthError: String? = null,
+    val serverControlBusy: Boolean = false,
+    val serverControlMessage: String? = null,
     // Preferences (17)
     val defaultReminderPreset: ReminderPreset = ReminderPreset.OFF,
     val autoOrderByPriority: Boolean = true,
@@ -180,10 +194,11 @@ class MenuViewModel(
     private val permissionsBridge: PlatformPermissionsBridge?,
     private val syncTrigger: SyncTrigger?,
     private val healthClientFactory: () -> TuduSyncApiClient?,
+    private val serverControlBridge: ServerControlBridge = NoOpServerControlBridge,
     private val workspaceSnapshotBridge: WorkspaceSnapshotBridge = NoOpWorkspaceSnapshotBridge,
     private val avatarPickerBridge: AvatarPickerBridge = NoOpAvatarPickerBridge,
     private val localDbSizeBytesProvider: () -> Long = { 0L },
-    private val appVersion: String = "v0.3.1",
+    private val appVersion: String = AppBuildInfo.DISPLAY_VERSION,
     private val scope: CoroutineScope,
     private val systemReducedMotion: Boolean = false,
     private val onPreferencesApplied: (UserPreferencesSnapshot) -> Unit = {},
@@ -202,6 +217,7 @@ class MenuViewModel(
     init {
         observeUserSettings()
         observePendingSyncOutbox()
+        probeServerConnectionSilently()
     }
 
     private fun loadInitialState(): MenuUiState {
@@ -282,10 +298,12 @@ class MenuViewModel(
 
     fun openRoute(route: MenuRoute) {
         _uiState.update { it.copy(currentRoute = route) }
-        if (route == MenuRoute.ACCOUNT) {
-            refreshLocalDbSize()
-        } else if (route == MenuRoute.SETTINGS) {
-            refreshPermissions()
+        when (route) {
+            MenuRoute.ACCOUNT -> refreshLocalDbSize()
+            MenuRoute.SETTINGS -> refreshPermissions()
+            MenuRoute.SERVER_CONTROLS -> refreshServerHealth()
+            MenuRoute.ROOT -> if (!_uiState.value.isServerConnected) probeServerConnectionSilently()
+            else -> Unit
         }
     }
 
@@ -485,9 +503,34 @@ class MenuViewModel(
             it.copy(
                 apiTokenInput = "",
                 hasStoredToken = false,
+                isServerConnected = false,
+                serverHealthReport = null,
                 healthStatusMessage = "Bearer token cleared",
                 healthCheckOk = null,
             )
+        }
+    }
+
+    fun probeServerConnectionSilently() {
+        val state = _uiState.value
+        if (state.serverBaseUrl.isBlank() || !state.hasStoredToken) return
+        scope.launch {
+            val client = healthClientFactory() ?: return@launch
+            try {
+                val res = client.health()
+                if (res.ok) {
+                    _uiState.update { cur ->
+                        cur.copy(
+                            isServerConnected = cur.serverBaseUrl.isNotBlank() && cur.hasStoredToken,
+                            healthCheckOk = true,
+                        )
+                    }
+                }
+            } catch (_: Exception) {
+                // Silent probe: do not overwrite user-visible messages if offline
+            } finally {
+                client.close()
+            }
         }
     }
 
@@ -518,6 +561,7 @@ class MenuViewModel(
                     it.copy(
                         healthCheckInProgress = false,
                         healthCheckOk = false,
+                        isServerConnected = false,
                         healthStatusMessage = "Configure Server URL first",
                     )
                 }
@@ -525,10 +569,12 @@ class MenuViewModel(
             }
             try {
                 val res = client.health()
+                val connected = res.ok && hasToken
                 _uiState.update {
                     it.copy(
                         healthCheckInProgress = false,
                         healthCheckOk = res.ok,
+                        isServerConnected = connected,
                         healthStatusMessage = if (res.ok) {
                             "Connected · Tudu Server v${res.version}"
                         } else {
@@ -541,6 +587,7 @@ class MenuViewModel(
                     it.copy(
                         healthCheckInProgress = false,
                         healthCheckOk = false,
+                        isServerConnected = false,
                         healthStatusMessage = e.message ?: "Connection failed",
                     )
                 }
@@ -556,19 +603,42 @@ class MenuViewModel(
             _uiState.update { it.copy(syncStatusMessage = "Sync unavailable on this platform") }
             return
         }
-        if (_uiState.value.syncInProgress) return
-        _uiState.update { it.copy(syncInProgress = true, syncStatusMessage = "Syncing with labserver...") }
+        val state = _uiState.value
+        if (state.syncInProgress) return
+        if (state.serverBaseUrl.isNotBlank()) {
+            endpointProvider?.setBaseUrl(state.serverBaseUrl.trim())
+        }
+        if (state.apiTokenInput.isNotBlank()) {
+            tokenStore?.setApiToken(state.apiTokenInput.trim())
+        }
+        val hasToken = !tokenStore?.getApiToken().isNullOrBlank()
+        _uiState.update {
+            it.copy(
+                serverBaseUrl = state.serverBaseUrl.trim(),
+                apiTokenInput = "",
+                hasStoredToken = hasToken,
+                syncInProgress = true,
+                syncStatusMessage = "Syncing with labserver...",
+            )
+        }
         scope.launch {
             val result = trigger.runSyncNow()
             refreshLocalDbSize()
-            _uiState.update {
-                it.copy(
+            _uiState.update { cur ->
+                val succeeded = result.isSuccess
+                val formattedMsg = result.fold(
+                    onSuccess = { msg -> normalizeSyncSuccessMessage(msg) },
+                    onFailure = { err -> err.message ?: "Sync failed" },
+                )
+                cur.copy(
                     syncInProgress = false,
-                    healthCheckOk = if (result.isSuccess) true else it.healthCheckOk,
-                    syncStatusMessage = result.fold(
-                        onSuccess = { msg -> msg },
-                        onFailure = { err -> err.message ?: "Sync failed" },
-                    ),
+                    healthCheckOk = if (succeeded) true else cur.healthCheckOk,
+                    isServerConnected = if (succeeded && cur.serverBaseUrl.isNotBlank() && cur.hasStoredToken) {
+                        true
+                    } else {
+                        cur.isServerConnected
+                    },
+                    syncStatusMessage = formattedMsg,
                 )
             }
         }
@@ -580,22 +650,256 @@ class MenuViewModel(
             _uiState.update { it.copy(syncStatusMessage = "Sync unavailable on this platform") }
             return
         }
-        if (_uiState.value.syncInProgress) return
-        _uiState.update { it.copy(syncInProgress = true, syncStatusMessage = "Resetting cursor & resyncing...") }
+        val state = _uiState.value
+        if (state.syncInProgress) return
+        if (state.serverBaseUrl.isNotBlank()) {
+            endpointProvider?.setBaseUrl(state.serverBaseUrl.trim())
+        }
+        if (state.apiTokenInput.isNotBlank()) {
+            tokenStore?.setApiToken(state.apiTokenInput.trim())
+        }
+        val hasToken = !tokenStore?.getApiToken().isNullOrBlank()
+        _uiState.update {
+            it.copy(
+                serverBaseUrl = state.serverBaseUrl.trim(),
+                apiTokenInput = "",
+                hasStoredToken = hasToken,
+                syncInProgress = true,
+                syncStatusMessage = "Resetting cursor & resyncing...",
+            )
+        }
         scope.launch {
             userSettingsRepository?.resetSyncCursorForBootstrap()
             val result = trigger.runSyncNow()
             refreshLocalDbSize()
-            _uiState.update {
-                it.copy(
+            _uiState.update { cur ->
+                val succeeded = result.isSuccess
+                cur.copy(
                     syncInProgress = false,
-                    healthCheckOk = if (result.isSuccess) true else it.healthCheckOk,
+                    healthCheckOk = if (succeeded) true else cur.healthCheckOk,
+                    isServerConnected = if (succeeded && cur.serverBaseUrl.isNotBlank() && cur.hasStoredToken) {
+                        true
+                    } else {
+                        cur.isServerConnected
+                    },
                     syncStatusMessage = result.fold(
-                        onSuccess = { msg -> msg },
+                        onSuccess = { msg -> normalizeSyncSuccessMessage(msg) },
                         onFailure = { err -> err.message ?: "Full resync failed" },
                     ),
                 )
             }
+        }
+    }
+
+    private fun normalizeSyncSuccessMessage(raw: String): String {
+        val trimmed = raw.trim()
+        return if (trimmed == "Synced · pushed 0, pulled 0") "Up to date" else trimmed
+    }
+
+    // --- Safe Local Cache Clear ---
+
+    fun clearCache() {
+        if (_uiState.value.clearCacheInProgress) return
+        _uiState.update { it.copy(clearCacheInProgress = true) }
+        scope.launch {
+            val count = runCatching {
+                userSettingsRepository?.clearSyncedLocalCache() ?: 0
+            }.getOrDefault(0)
+            refreshLocalDbSize()
+            val msg = if (count > 0) {
+                "Cleared $count cached items (server untouched)"
+            } else {
+                "Local cache already clean"
+            }
+            _uiState.update {
+                it.copy(
+                    clearCacheInProgress = false,
+                    statusBanner = msg,
+                )
+            }
+        }
+    }
+
+    // --- Server Controls ---
+
+    fun refreshServerHealth() {
+        if (_uiState.value.serverHealthLoading) return
+        _uiState.update { it.copy(serverHealthLoading = true, serverHealthError = null) }
+        scope.launch {
+            val res = serverControlBridge.fetchServerHealth()
+            res.fold(
+                onSuccess = { report ->
+                    _uiState.update {
+                        it.copy(
+                            serverHealthReport = report,
+                            serverHealthLoading = false,
+                            serverHealthError = null,
+                            isServerConnected = true,
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(
+                            serverHealthLoading = false,
+                            serverHealthError = err.message ?: "Failed to load server health",
+                        )
+                    }
+                },
+            )
+        }
+    }
+
+    fun setServerFanSpeed(level: String) {
+        if (_uiState.value.serverControlBusy) return
+        _uiState.update { it.copy(serverControlBusy = true, serverControlMessage = null) }
+        scope.launch {
+            val res = serverControlBridge.setFanSpeed(level)
+            res.fold(
+                onSuccess = { resp ->
+                    val appliedMode = resp.fanMode ?: resp.level ?: level
+                    val msg = resp.message ?: "Fan speed set to $appliedMode"
+                    _uiState.update { cur ->
+                        cur.copy(
+                            serverControlBusy = false,
+                            serverControlMessage = msg,
+                            statusBanner = msg,
+                            serverHealthReport = cur.serverHealthReport?.copy(currentFanMode = appliedMode),
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    val msg = err.message ?: "Failed to set fan speed"
+                    _uiState.update {
+                        it.copy(
+                            serverControlBusy = false,
+                            serverControlMessage = msg,
+                            statusBanner = msg,
+                        )
+                    }
+                },
+            )
+        }
+    }
+
+    fun controlServerService(unit: String, action: String) {
+        if (_uiState.value.serverControlBusy) return
+        _uiState.update { it.copy(serverControlBusy = true, serverControlMessage = null) }
+        scope.launch {
+            val res = serverControlBridge.controlService(unit, action)
+            res.fold(
+                onSuccess = { resp ->
+                    val msg = resp.message ?: "Service $unit: $action completed"
+                    _uiState.update {
+                        it.copy(
+                            serverControlBusy = false,
+                            serverControlMessage = msg,
+                            statusBanner = msg,
+                        )
+                    }
+                    refreshServerHealth()
+                },
+                onFailure = { err ->
+                    val msg = err.message ?: "Service action failed"
+                    _uiState.update {
+                        it.copy(
+                            serverControlBusy = false,
+                            serverControlMessage = msg,
+                            statusBanner = msg,
+                        )
+                    }
+                },
+            )
+        }
+    }
+
+    fun restartTuduServer(confirmation: String) {
+        if (_uiState.value.serverControlBusy) return
+        _uiState.update { it.copy(serverControlBusy = true, serverControlMessage = null) }
+        scope.launch {
+            val res = serverControlBridge.restartTudu(confirmation)
+            res.fold(
+                onSuccess = { resp ->
+                    val msg = resp.message ?: "Tudu server restart scheduled"
+                    _uiState.update {
+                        it.copy(
+                            serverControlBusy = false,
+                            serverControlMessage = msg,
+                            statusBanner = msg,
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    val msg = err.message ?: "Restart failed"
+                    _uiState.update {
+                        it.copy(
+                            serverControlBusy = false,
+                            serverControlMessage = msg,
+                            statusBanner = msg,
+                        )
+                    }
+                },
+            )
+        }
+    }
+
+    fun rebootHostServer(confirmation: String) {
+        if (_uiState.value.serverControlBusy) return
+        _uiState.update { it.copy(serverControlBusy = true, serverControlMessage = null) }
+        scope.launch {
+            val res = serverControlBridge.rebootServer(confirmation)
+            res.fold(
+                onSuccess = { resp ->
+                    val msg = resp.message ?: "Server reboot scheduled"
+                    _uiState.update {
+                        it.copy(
+                            serverControlBusy = false,
+                            serverControlMessage = msg,
+                            statusBanner = msg,
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    val msg = err.message ?: "Reboot failed"
+                    _uiState.update {
+                        it.copy(
+                            serverControlBusy = false,
+                            serverControlMessage = msg,
+                            statusBanner = msg,
+                        )
+                    }
+                },
+            )
+        }
+    }
+
+    fun shutdownHostServer(confirmation: String) {
+        if (_uiState.value.serverControlBusy) return
+        _uiState.update { it.copy(serverControlBusy = true, serverControlMessage = null) }
+        scope.launch {
+            val res = serverControlBridge.shutdownServer(confirmation)
+            res.fold(
+                onSuccess = { resp ->
+                    val msg = resp.message ?: "Server shutdown scheduled"
+                    _uiState.update {
+                        it.copy(
+                            serverControlBusy = false,
+                            serverControlMessage = msg,
+                            statusBanner = msg,
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    val msg = err.message ?: "Shutdown failed"
+                    _uiState.update {
+                        it.copy(
+                            serverControlBusy = false,
+                            serverControlMessage = msg,
+                            statusBanner = msg,
+                        )
+                    }
+                },
+            )
         }
     }
 
@@ -746,6 +1050,8 @@ class MenuViewModel(
                     avatarDataUri = null,
                     apiTokenInput = "",
                     hasStoredToken = false,
+                    isServerConnected = false,
+                    serverHealthReport = null,
                     pendingSyncCount = 0,
                     healthCheckOk = null,
                     healthStatusMessage = null,

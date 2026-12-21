@@ -60,7 +60,7 @@ function isProtectedServiceUnit(unit) {
   const normalized = normalizeServiceUnit(unit);
   if (!normalized) return true;
   const lower = normalized.toLowerCase();
-  const base = lower.replace(/@[^.]+\.service$/, '.service');
+  const base = lower.replace(/@.+\.service$/, '.service');
   if (base.startsWith('systemd-')) {
     return true;
   }

@@ -32,6 +32,8 @@ import com.hyder.tudu.shared.LiveTimerBridge
 import com.hyder.tudu.shared.LiveTimerSnapshot
 import com.hyder.tudu.shared.OsPermissionsStatus
 import com.hyder.tudu.shared.PlatformPermissionsBridge
+import com.hyder.tudu.shared.ServerControlActionResponse
+import com.hyder.tudu.shared.ServerHealthReport
 import com.hyder.tudu.shared.SpendAlertsBridge
 import com.hyder.tudu.shared.SyncTrigger
 import com.hyder.tudu.shared.Temporal
@@ -42,6 +44,7 @@ import com.hyder.tudu.shared.sync.SyncOrchestrator
 import com.hyder.tudu.shared.sync.TuduSyncApiClient
 import com.hyder.tudu.sync.TuduWorkScheduler
 import kotlinx.coroutines.CancellableContinuation
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -475,10 +478,13 @@ class AndroidSyncTrigger(
             val cutoff = preferencesStore.load().logicalDayCutoffHour
             val today = Temporal.computeLogicalDate(nowUtc, TimeZone.getDefault().id, cutoff)
             val summary = orchestrator.syncNow(todayLogicalDate = today, nowUtc = nowUtc)
-            Result.success(
+            val statusMessage = if (summary.pushedCount == 0 && summary.pulledCount == 0 && !summary.didBootstrap) {
+                "Up to date"
+            } else {
                 "Synced · pushed ${summary.pushedCount}, pulled ${summary.pulledCount}" +
-                    if (summary.didBootstrap) " (bootstrapped)" else "",
-            )
+                    if (summary.didBootstrap) " (bootstrapped)" else ""
+            }
+            Result.success(statusMessage)
         } catch (e: Exception) {
             Result.failure(e)
         } finally {
@@ -891,4 +897,40 @@ class AndroidAvatarPickerBridge(
             }
         }
     }
+}
+
+class AndroidServerControlBridge(
+    private val clientFactory: () -> TuduSyncApiClient?,
+) : ServerControlBridge {
+    private suspend inline fun <T> withClient(block: (TuduSyncApiClient) -> T): Result<T> {
+        val client = clientFactory()
+            ?: return Result.failure(IllegalStateException("Configure Server URL & Bearer token first"))
+        return try {
+            Result.success(block(client))
+        } catch (c: CancellationException) {
+            throw c
+        } catch (t: Throwable) {
+            Result.failure(t)
+        } finally {
+            client.close()
+        }
+    }
+
+    override suspend fun fetchServerHealth(): Result<ServerHealthReport> =
+        withClient { it.fetchServerHealth() }
+
+    override suspend fun setFanSpeed(level: String): Result<ServerControlActionResponse> =
+        withClient { it.setFanSpeed(level) }
+
+    override suspend fun controlService(unit: String, action: String): Result<ServerControlActionResponse> =
+        withClient { it.controlService(unit, action) }
+
+    override suspend fun restartTudu(confirmation: String): Result<ServerControlActionResponse> =
+        withClient { it.restartTudu(confirmation) }
+
+    override suspend fun rebootServer(confirmation: String): Result<ServerControlActionResponse> =
+        withClient { it.rebootServer(confirmation) }
+
+    override suspend fun shutdownServer(confirmation: String): Result<ServerControlActionResponse> =
+        withClient { it.shutdownServer(confirmation) }
 }

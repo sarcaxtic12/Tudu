@@ -9,7 +9,10 @@ Concise operational contract for every mobile screen in `mobile/composeApp` and 
 Always call `:core:designsystem` primitives — never hand-craft ad-hoc pill borders, toggles, dropdowns, sliders, or settings rows in `composeApp` or feature modules:
 
 - `TuduPill` — interactive or status pill surface (`SM=32dp`, `MD=40dp`, `LG=48dp`, `FAB=56dp`; variants `GLASS`, `PRIMARY`, `TONAL`, `OUTLINED`, `DANGER`, `GHOST`).
-- `TuduDropdown` / `TuduDropdownPill` — option selector backed by a translucent tinted menu (`popover` `16dp`).
+- `TuduDropdown` / `TuduDropdownPill` — option selector backed by a translucent tinted menu (`popover` `16dp`); full-width dropdowns use `spreadContent` for left-label / right-chevron alignment.
+- `TuduDatePickerField` / `TuduDatePickerModal` — universal date selection field and modal picker (no raw date text fields).
+- `TuduTimePickerField` / `TuduTimePickerModal` — universal time selection field and modal picker (no raw time text fields).
+- `TuduFrostedGlassSurface` — live frosted glass backdrop surface backed by `LocalGlassBackdropLayer` and `BlurEffect`.
 - `TuduModeTogglePill` — direct two-state mode switcher (`⇄` `MODE_SWAP` glyph).
 - `TuduSwitch` — immediate-effect magnetic spring boolean toggle (supports tap & 1:1 horizontal drag scrub).
 - `TuduSlider` — continuous/stepped numeric control (wraps internal M3 `Slider` with zero M3 types exposed).
@@ -31,7 +34,8 @@ Always call `:core:designsystem` primitives — never hand-craft ad-hoc pill bor
 - **Downward chevron (`⌄`) = Dropdown Menu:** Opens a selectable menu anchored to the control. Rotates `180°` while open (phase-deferred rotation).
 - **Dual-arrow swap (`⇄`) / up-down chevrons = Direct Mode Toggle / Cycle:** Immediately switches or cycles values on tap without opening a menu (e.g., `Basic ↔ Advanced`, `Round-Robin ↔ Focus Mode`, `TuduDoublePillSelector(isCycle = true)`).
 - **Switches take immediate effect:** Persist immediately on toggle. Never pair a switch with a separate `Save` button.
-- **4-tab floating dock & contextual FAB:** Active tab displays icon + label; inactive tabs stay icon-only with optional tabular badge counts. The dock pairs with a contextual circular FAB on **Tasks** (`ADD_GEOMETRIC`) and **Spend** (`ADD_CARD`), and rests centered alone on **Focus** and **Menu**.
+- **4-tab floating dock & contextual FAB:** Active tab displays icon + label; inactive tabs stay icon-only with optional tabular badge counts, honoring the strict `1:1` circular invariant on icon-only nav tabs (`48dp` resting, `40dp` compressed composer). Top-level tabs support horizontal swipe (`HorizontalPager`). The dock pairs with a contextual circular FAB on **Tasks** (`ADD_GEOMETRIC`) and **Spend** (`ADD_CARD`), rests centered alone on **Focus** and **Menu**, and hides on Menu subpages.
+- **Menu version footer:** Render the dynamic version footer (`Tudu vX.Y.Z`) at the bottom of the Menu root screen.
 - **Concentric `D1`/`D2` composer sheets:** Opening a composer wraps both composer fields and the embedded compressed icon-only 4-tab nav + optional footer action + submit pill + `×` close pill inside a single `36dp` (`sheetOuter`) frosted housing.
 - **Active Focus Timer mini-bar:** When a focus timer is running off-tab, float the compact pill above the resting dock with a `36dp` circular Canvas progress ring (`slateFocus`, or `alertAccent` on overtime) wrapping the inline Pause/Play control.
 - **Pill-shaped task rows:** Task rows render as rounded-full pills (`CircleShape`) and support two-tap subtask expansion using indented `TuduSubtaskConnectorRow` pills.

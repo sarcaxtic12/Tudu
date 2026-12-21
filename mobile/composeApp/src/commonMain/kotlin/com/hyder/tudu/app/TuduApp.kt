@@ -24,6 +24,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
@@ -39,6 +41,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.dp
 import androidx.navigationevent.NavigationEventInfo
@@ -46,6 +49,7 @@ import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
 import com.hyder.tudu.core.designsystem.AppTheme
 import com.hyder.tudu.core.designsystem.FloatingBottomNavBar
+import com.hyder.tudu.core.designsystem.LocalGlassBackdropLayer
 import com.hyder.tudu.core.designsystem.LocalTuduHaptics
 import com.hyder.tudu.core.designsystem.TuduButton
 import com.hyder.tudu.core.designsystem.TuduButtonStyle
@@ -54,6 +58,7 @@ import com.hyder.tudu.core.designsystem.TuduChipStyle
 import com.hyder.tudu.core.designsystem.TuduHapticFeedback
 import com.hyder.tudu.core.designsystem.TuduTab
 import com.hyder.tudu.core.designsystem.TuduTheme
+import com.hyder.tudu.core.designsystem.glassBackdropSource
 import com.hyder.tudu.core.designsystem.liquidGlassSurface
 import com.hyder.tudu.core.designsystem.rememberDockScrollCollapseState
 import com.hyder.tudu.core.designsystem.resolveIsDarkTheme
@@ -65,6 +70,8 @@ import com.hyder.tudu.feature.menu.MenuPreferencesScreen
 import com.hyder.tudu.feature.menu.MenuProfileScreen
 import com.hyder.tudu.feature.menu.MenuRoute
 import com.hyder.tudu.feature.menu.MenuScreen
+import com.hyder.tudu.feature.menu.MenuSelfHostedSetupScreen
+import com.hyder.tudu.feature.menu.MenuServerControlsScreen
 import com.hyder.tudu.feature.menu.MenuSettingsScreen
 import com.hyder.tudu.feature.settings.RawNotificationLogSheet
 import com.hyder.tudu.feature.spend.BudgetCustomizationSheet
@@ -233,6 +240,7 @@ fun TuduApp(
             val colors = AppTheme.colors
             val motion = AppTheme.motion
             val isComposerOpen = activeComposer != ActiveComposer.NONE
+            val isOnMenuSubpage = selectedTab == TuduTab.MENU && menuState.currentRoute != MenuRoute.ROOT
             val hasBlockingOverlay = isComposerOpen ||
                 tasksState.showArchiveSheet ||
                 spendState.showInboxSheet ||
@@ -244,9 +252,29 @@ fun TuduApp(
                 menuState.showRawLogSheet ||
                 focusState.showBlockEndSheet
 
+            val pagerState = rememberPagerState(
+                initialPage = selectedTab.ordinal,
+                pageCount = { TuduTab.entries.size },
+            )
+            LaunchedEffect(selectedTab) {
+                if (pagerState.currentPage != selectedTab.ordinal) {
+                    pagerState.animateScrollToPage(selectedTab.ordinal)
+                }
+            }
+            LaunchedEffect(pagerState.settledPage) {
+                val settledTab = TuduTab.entries[pagerState.settledPage]
+                if (selectedTab != settledTab) {
+                    selectedTab = settledTab
+                    scrollCollapse.expand()
+                }
+            }
+
+            val backdropLayer = rememberGraphicsLayer()
+            val modalBlurTarget = AppTheme.spacing.modalBackdropBlurRadius
+
             val backdropBlurRadius by animateDpAsState(
                 targetValue = if (hasBlockingOverlay && supportsGlassBlur && !menuState.reducedTransparency) {
-                    14.dp
+                    modalBlurTarget
                 } else {
                     0.dp
                 },
@@ -270,13 +298,19 @@ fun TuduApp(
                     .background(colors.bgCanvas)
                     .nestedScroll(scrollCollapse.nestedScrollConnection),
             ) {
-            // Active Tab Viewport (blurs smoothly behind open composers, sheets, and modals)
+            // Active Tab Viewport (recorded into backdropLayer for live frosted glass dock & blurred behind modals)
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .glassBackdropSource(backdropLayer)
                     .then(backdropBlurMod),
             ) {
-            when (selectedTab) {
+            HorizontalPager(
+                state = pagerState,
+                userScrollEnabled = !hasBlockingOverlay && !isOnMenuSubpage,
+                modifier = Modifier.fillMaxSize(),
+            ) { page ->
+            when (TuduTab.entries[page]) {
                 TuduTab.TASKS -> TasksScreen(
                     state = tasksState,
                     activeFocusTaskId = focusState.activeBlock?.taskId,
@@ -461,6 +495,19 @@ fun TuduApp(
                     )
                     MenuRoute.ACCOUNT -> MenuAccountScreen(
                         state = menuState,
+                        onTriggerServerBackup = { menuViewModel.triggerServerBackup() },
+                        onExportWorkspaceJson = { menuViewModel.exportWorkspaceSnapshotJson() },
+                        onImportWorkspaceJson = { menuViewModel.importWorkspaceSnapshotJson() },
+                        onClearCache = { menuViewModel.clearCache() },
+                        onClearCompletedAndArchive = { syncTombstones ->
+                            menuViewModel.clearCompletedAndArchive(syncTombstones)
+                        },
+                        onResetLocalWorkspace = { menuViewModel.resetLocalWorkspaceAndProfile() },
+                        onRefreshDbSize = { menuViewModel.refreshLocalDbSize() },
+                        onBack = { menuViewModel.navigateBack() },
+                    )
+                    MenuRoute.SELF_HOSTED_SETUP -> MenuSelfHostedSetupScreen(
+                        state = menuState,
                         onServerUrlChange = { menuViewModel.onServerBaseUrlInput(it) },
                         onApiTokenChange = { menuViewModel.onApiTokenInput(it) },
                         onSaveCredentials = { menuViewModel.saveServerCredentials() },
@@ -468,14 +515,17 @@ fun TuduApp(
                         onTestConnection = { menuViewModel.testConnectionHealth() },
                         onSyncNow = { menuViewModel.syncNow() },
                         onForceBootstrapResync = { menuViewModel.forceBootstrapResync() },
+                        onBack = { menuViewModel.navigateBack() },
+                    )
+                    MenuRoute.SERVER_CONTROLS -> MenuServerControlsScreen(
+                        state = menuState,
+                        onRefresh = { menuViewModel.refreshServerHealth() },
+                        onSetFanSpeed = { menuViewModel.setServerFanSpeed(it) },
+                        onControlService = { unit, action -> menuViewModel.controlServerService(unit, action) },
                         onTriggerServerBackup = { menuViewModel.triggerServerBackup() },
-                        onExportWorkspaceJson = { menuViewModel.exportWorkspaceSnapshotJson() },
-                        onImportWorkspaceJson = { menuViewModel.importWorkspaceSnapshotJson() },
-                        onClearCompletedAndArchive = { syncTombstones ->
-                            menuViewModel.clearCompletedAndArchive(syncTombstones)
-                        },
-                        onResetLocalWorkspace = { menuViewModel.resetLocalWorkspaceAndProfile() },
-                        onRefreshDbSize = { menuViewModel.refreshLocalDbSize() },
+                        onRestartTudu = { menuViewModel.restartTuduServer(it) },
+                        onRebootServer = { menuViewModel.rebootHostServer(it) },
+                        onShutdownServer = { menuViewModel.shutdownHostServer(it) },
                         onBack = { menuViewModel.navigateBack() },
                     )
                     MenuRoute.PREFERENCES -> MenuPreferencesScreen(
@@ -510,6 +560,7 @@ fun TuduApp(
                         onBack = { menuViewModel.navigateBack() },
                     )
                 }
+            }
             }
             }
 
@@ -654,85 +705,95 @@ fun TuduApp(
                 emptyMap()
             }
 
-            FloatingBottomNavBar(
-                selectedTab = selectedTab,
-                onSelectTab = { tab ->
-                    selectedTab = tab
-                    scrollCollapse.expand()
-                    activeComposer = ActiveComposer.NONE
-                },
-                modifier = Modifier.align(Alignment.BottomCenter),
-                isComposerOpen = isComposerOpen,
-                showPrimaryAddAction = selectedTab == TuduTab.TASKS || selectedTab == TuduTab.SPEND,
-                badgeCounts = dockBadgeCountsMap,
-                canSubmitComposer = canSubmitComposer,
-                submitLabel = submitLabel,
-                composerIsFullHeight = composerIsFullHeight,
-                composerFooterAction = composerFooterAction,
-                onPrimaryActionClick = {
-                    when (selectedTab) {
-                        TuduTab.TASKS -> openNewTaskComposer()
-                        TuduTab.SPEND -> openNewSpendComposer()
-                        TuduTab.FOCUS, TuduTab.MENU -> Unit
-                    }
-                },
-                onSubmitComposer = ::submitActiveComposer,
-                onCloseComposer = {
-                    activeComposer = ActiveComposer.NONE
-                },
-                activeTimer = visibleActiveTimerMiniBar,
-                onToggleTimerPause = {
-                    val wasPaused = focusState.activeTimerMiniBar?.isPaused == true
-                    haptics?.perform(if (wasPaused) HapticCue.TOGGLE_ON else HapticCue.TOGGLE_OFF)
-                    focusViewModel.togglePauseResume()
-                },
-                onActiveTimerClick = {
-                    activeComposer = ActiveComposer.NONE
-                    selectedTab = TuduTab.FOCUS
-                },
-                composerContent = when (activeComposer) {
-                    ActiveComposer.TASK -> {
-                        {
-                            TaskComposerCard(
-                                state = tasksState.composerState,
-                                availableTags = tasksState.availableTags,
-                                onUpdateState = { tasksViewModel.updateComposerState(it) },
-                                onToggleAdvancedMode = { tasksViewModel.toggleComposerAdvancedMode() },
-                                onSelectFocusDurationPreset = { tasksViewModel.selectFocusDurationPreset(it) },
-                                onUpdateFocusDurationCustom = { v, u -> tasksViewModel.updateFocusDurationCustom(v, u) },
-                                onAddSubtask = { tasksViewModel.addSubtaskToComposer() },
-                                onUpdateSubtask = { id, text -> tasksViewModel.updateSubtaskInComposer(id, text) },
-                                onRemoveSubtask = { id -> tasksViewModel.removeSubtaskFromComposer(id) },
-                                onToggleTag = { tag -> tasksViewModel.toggleTagOnComposer(tag) },
-                                onSetAddingTag = { adding -> tasksViewModel.setAddingTag(adding) },
-                                onUpdateNewTagDraft = { draft -> tasksViewModel.updateNewTagDraft(draft) },
-                                onConfirmCustomTag = { name -> tasksViewModel.addCustomTag(name) },
-                                onSubmit = ::submitActiveComposer,
-                                onDeleteTask = {
-                                    haptics?.perform(HapticCue.REJECT)
-                                    tasksViewModel.deleteEditingTask()
-                                    activeComposer = ActiveComposer.NONE
-                                },
-                            )
-                        }
-                    }
+            val showFloatingDock = !(isOnMenuSubpage && !isComposerOpen)
+            CompositionLocalProvider(LocalGlassBackdropLayer provides backdropLayer) {
+                AnimatedVisibility(
+                    visible = showFloatingDock,
+                    enter = fadeIn(animationSpec = composerScrimFadeSpec),
+                    exit = fadeOut(animationSpec = composerScrimFadeSpec),
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                ) {
+                    FloatingBottomNavBar(
+                        selectedTab = selectedTab,
+                        onSelectTab = { tab ->
+                            selectedTab = tab
+                            scrollCollapse.expand()
+                            activeComposer = ActiveComposer.NONE
+                        },
+                        isComposerOpen = isComposerOpen,
+                        showPrimaryAddAction = selectedTab == TuduTab.TASKS || selectedTab == TuduTab.SPEND,
+                        badgeCounts = dockBadgeCountsMap,
+                        canSubmitComposer = canSubmitComposer,
+                        submitLabel = submitLabel,
+                        composerIsFullHeight = composerIsFullHeight,
+                        composerFooterAction = composerFooterAction,
+                        onPrimaryActionClick = {
+                            when (selectedTab) {
+                                TuduTab.TASKS -> openNewTaskComposer()
+                                TuduTab.SPEND -> openNewSpendComposer()
+                                TuduTab.FOCUS, TuduTab.MENU -> Unit
+                            }
+                        },
+                        onSubmitComposer = ::submitActiveComposer,
+                        onCloseComposer = {
+                            activeComposer = ActiveComposer.NONE
+                        },
+                        activeTimer = visibleActiveTimerMiniBar,
+                        onToggleTimerPause = {
+                            val wasPaused = focusState.activeTimerMiniBar?.isPaused == true
+                            haptics?.perform(if (wasPaused) HapticCue.TOGGLE_ON else HapticCue.TOGGLE_OFF)
+                            focusViewModel.togglePauseResume()
+                        },
+                        onActiveTimerClick = {
+                            activeComposer = ActiveComposer.NONE
+                            selectedTab = TuduTab.FOCUS
+                        },
+                        composerContent = when (activeComposer) {
+                            ActiveComposer.TASK -> {
+                                {
+                                    TaskComposerCard(
+                                        state = tasksState.composerState,
+                                        availableTags = tasksState.availableTags,
+                                        onUpdateState = { tasksViewModel.updateComposerState(it) },
+                                        onToggleAdvancedMode = { tasksViewModel.toggleComposerAdvancedMode() },
+                                        onSelectFocusDurationPreset = { tasksViewModel.selectFocusDurationPreset(it) },
+                                        onUpdateFocusDurationCustom = { v, u -> tasksViewModel.updateFocusDurationCustom(v, u) },
+                                        onAddSubtask = { tasksViewModel.addSubtaskToComposer() },
+                                        onUpdateSubtask = { id, text -> tasksViewModel.updateSubtaskInComposer(id, text) },
+                                        onRemoveSubtask = { id -> tasksViewModel.removeSubtaskFromComposer(id) },
+                                        onToggleTag = { tag -> tasksViewModel.toggleTagOnComposer(tag) },
+                                        onSetAddingTag = { adding -> tasksViewModel.setAddingTag(adding) },
+                                        onUpdateNewTagDraft = { draft -> tasksViewModel.updateNewTagDraft(draft) },
+                                        onConfirmCustomTag = { name -> tasksViewModel.addCustomTag(name) },
+                                        onSubmit = ::submitActiveComposer,
+                                        onDeleteTask = {
+                                            haptics?.perform(HapticCue.REJECT)
+                                            tasksViewModel.deleteEditingTask()
+                                            activeComposer = ActiveComposer.NONE
+                                        },
+                                        todayIso = tasksState.todayLogicalDate,
+                                    )
+                                }
+                            }
 
-                    ActiveComposer.SPEND -> {
-                        {
-                            SpendComposerCard(
-                                draft = spendDraft,
-                                selectedCategory = sharedDropdownState.spendCategory,
-                                paymentInstruments = menuState.paymentInstruments,
-                                onSelectCategory = { controller.setSharedSpendCategory(it) },
-                                onDraftChange = { transform -> spendDraft = transform(spendDraft) },
-                                onSubmit = ::submitActiveComposer,
-                            )
-                        }
-                    }
+                            ActiveComposer.SPEND -> {
+                                {
+                                    SpendComposerCard(
+                                        draft = spendDraft,
+                                        selectedCategory = sharedDropdownState.spendCategory,
+                                        paymentInstruments = menuState.paymentInstruments,
+                                        onSelectCategory = { controller.setSharedSpendCategory(it) },
+                                        onDraftChange = { transform -> spendDraft = transform(spendDraft) },
+                                        onSubmit = ::submitActiveComposer,
+                                    )
+                                }
+                            }
 
-                    ActiveComposer.NONE -> null
-                },
-            )
+                            ActiveComposer.NONE -> null
+                        },
+                    )
+                }
+            }
 
             // Block-End Decision Sheet Overlay (automatically rises at 00:00 while overtime counts up)
             if (focusState.showBlockEndSheet) {

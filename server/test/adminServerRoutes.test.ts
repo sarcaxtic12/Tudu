@@ -58,8 +58,10 @@ describe('Admin server control routes (/api/v1/admin/server/*)', () => {
 
     const server = net.createServer({ allowHalfOpen: true }, (socket) => {
       const chunks: Buffer[] = [];
-      socket.on('data', (chunk) => chunks.push(chunk));
-      socket.on('end', () => {
+      let handled = false;
+      const respond = (): void => {
+        if (handled) return;
+        handled = true;
         const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8').trim()) as Record<
           string,
           unknown
@@ -95,7 +97,13 @@ describe('Admin server control routes (/api/v1/admin/server/*)', () => {
           return;
         }
         socket.end(`${JSON.stringify({ ok: true, action: parsed.action, scheduled: true })}\n`);
+      };
+      socket.on('error', () => {});
+      socket.on('data', (chunk) => {
+        chunks.push(chunk);
+        if (chunk.includes(0x0a)) respond();
       });
+      socket.on('end', respond);
     });
     activeServers.push(server);
     await new Promise<void>((resolve) => server.listen(socketPath, () => resolve()));

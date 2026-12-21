@@ -20,8 +20,12 @@ function createTempSocketPath(label: string): string {
 
 describe('HostHealthService unit tests', () => {
   const activeServers: net.Server[] = [];
+  const activeSockets: net.Socket[] = [];
 
   afterEach(async () => {
+    while (activeSockets.length > 0) {
+      activeSockets.pop()?.destroy();
+    }
     while (activeServers.length > 0) {
       const server = activeServers.pop();
       if (server) {
@@ -210,8 +214,10 @@ describe('HostHealthService unit tests', () => {
 
       const server = net.createServer({ allowHalfOpen: true }, (socket) => {
         const chunks: Buffer[] = [];
-        socket.on('data', (chunk) => chunks.push(chunk));
-        socket.on('end', () => {
+        let handled = false;
+        const respond = (): void => {
+          if (handled) return;
+          handled = true;
           const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8').trim()) as Record<
             string,
             unknown
@@ -229,7 +235,13 @@ describe('HostHealthService unit tests', () => {
           } else {
             socket.end(`${JSON.stringify({ ok: true, level: parsed.level, fanMode: parsed.level })}\n`);
           }
+        };
+        socket.on('error', () => {});
+        socket.on('data', (chunk) => {
+          chunks.push(chunk);
+          if (chunk.includes(0x0a)) respond();
         });
+        socket.on('end', respond);
       });
       activeServers.push(server);
 
@@ -261,7 +273,9 @@ describe('HostHealthService unit tests', () => {
 
     it('throws HELPER_TIMEOUT when helper does not respond before socketTimeoutMs', async () => {
       const socketPath = createTempSocketPath('timeout');
-      const server = net.createServer({ allowHalfOpen: true }, (_socket) => {
+      const server = net.createServer({ allowHalfOpen: true }, (socket) => {
+        activeSockets.push(socket);
+        socket.on('error', () => {});
         // Intentionally hang without responding.
       });
       activeServers.push(server);

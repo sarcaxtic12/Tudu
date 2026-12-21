@@ -25,6 +25,8 @@
 
 ### 2.1 Data & Fields
 - **Fields:** `title`, **3-tier priority** (`1=High`, `2=Medium`, `3=None`; legacy `4` migrated to `3` in Server Migration v2 & Room Migration v3), `due_local_date`, `due_time_local` (Migration v2/v3), `reminder_at_utc`, `reminder_preset` (default `'off'`), `reminder_custom_value`, `reminder_custom_unit`, `estimated_sec`, `notes`, `subtasks` (ordered checklist items), `tags` (JSON array with default base tags `["Assignment","Exam","Final","Study","Work","Prayer"]` plus user `custom_tags`), `recurrence_rule_id` + expanded RRULE config.
+- **Unscheduled Defaults & Pickers:** New tasks default to **no due date / no time / no reminder** (`dueDateLocal = null`, `dueTimeLocal = null`, `reminderPreset = OFF`) via universal `TaskDraft.toTask(...)`. Toggling the schedule/reminder button off cleanly clears date, time, and reminder fields. Date and time selection uses universal `TuduDatePickerField` & `TuduTimePickerField` modals (no raw date/time text fields).
+- **12 `ReminderPreset` Options:** `OFF`, `AT_DUE_TIME`, `5m`, `10m`, `15m`, `30m`, `1h`, `2h`, `1d 9am`, `2d 9am`, `1w`, and `CUSTOM`.
 - **Expanded Recurrence Rules (`RecurrenceFrequency` / `RecurrenceEndMode`):**
   - `RecurrenceFrequency`: `NONE`, `DAILY`, `WEEKDAYS`, `WEEKLY` (with optional `BYDAY` day-of-week set), `MONTHLY` (month-end clamping), `YEARLY` (leap-day clamping).
   - `RecurrenceEndMode`: `FOREVER`, `UNTIL_DATE`, supporting optional `startDate` / `endDate`.
@@ -128,11 +130,13 @@ Ordered top-to-bottom in `bgSurface1` cards using CVD-safe colors + icons/45° h
 
 ---
 
-## 5. Tab 4 — Menu Hub (`Profile | Account | Preferences | Settings`)
+## 5. Tab 4 — Menu Hub (`Profile | Account | Self-Hosted Setup | Server Controls | Preferences | Settings`)
 
-The 4th tab (`TuduTab.MENU`) centralizes all personal, sync, theme, and domain settings using `TuduGroupedCard` and `TuduSettingsRow` (adapting to `MenuDensityStyle`: `GROUPED_CARDS`, `COMPACT_LIST`, `MINIMAL`):
+The 4th tab (`TuduTab.MENU`) centralizes all personal, sync, theme, and domain settings using `TuduGroupedCard` and `TuduSettingsRow` (adapting to `MenuDensityStyle`: `GROUPED_CARDS`, `COMPACT_LIST`, `MINIMAL`), with a dynamic version footer (`Tudu vX.Y.Z` from `AppBuildInfo`) at the bottom of Menu:
 - **Profile:** Avatar (compressed data URI `<= 160 KB`), display name, and personal profile metadata synced via `user_settings.profile_json`.
-- **Account:** Workspace export/import (`GET /api/v1/workspace/export`, `POST /api/v1/workspace/import`), manual **Backup** trigger (`POST /api/v1/admin/backup`), server sync status, and isolated destructive actions (`TuduDestructivePill`, e.g., Spend reset).
+- **Account:** Local Storage (with safe on-demand **Clear Cache**), Backup & Restore (workspace export/import via `GET /api/v1/workspace/export`, `POST /api/v1/workspace/import`, and manual **Backup** trigger via `POST /api/v1/admin/backup`), and Danger Zone (`TuduDestructivePill`, e.g., Spend reset).
+- **Self-Hosted Setup:** Server URL, Keystore-backed Bearer token, Test Connection, Sync Now, and Resync All.
+- **Server Controls** *(visible only when connected)*: Live/24h host telemetry, fan speed control, allowlisted systemd services, top processes, and typed-confirmation power controls (`RESTART` / `REBOOT` / `SHUTDOWN`).
 - **Preferences:** Theme polarity (`Dark Charcoal`, `Light Porcelain`, `System`), High-Contrast toggle, Reduced Motion / Reduced Transparency, `MenuDensityStyle`, logical day cutoff, base/custom task tags, and notification preferences.
 - **Settings:** Domain-specific controls including Focus window/breaks/late-start grace window, **Spend Settings (`14` synced fields)**, Android Setup Checklist, and Raw Notification Capture Log.
 
@@ -161,6 +165,12 @@ All `/api/*` routes except `GET /api/health` require `Authorization: Bearer <TUD
 | `GET /api/v1/stats` *(alias: `/api/v1/spend/stats`)* | Aggregated bullet/pace/category/merchant/6-month stats (with `include_excluded` flag & `virtual_round_up_minor`) |
 | `POST /api/v1/spend/reset` | Explicit `{ confirm: true }` soft-delete of active transactions, dismisses open review pairs, and clears `balance_checkpoints` |
 | `POST /api/v1/admin/backup` | Triggered by `Menu → Backup`: executes atomic SQLite `VACUUM INTO` hot backup (retaining last 7) |
+| `GET /api/v1/admin/server/health` | Fail-closed Bearer-auth live/24h host telemetry, fan speed, systemd services, and top processes via `tudu-host-helper` |
+| `POST /api/v1/admin/server/fan` | Fail-closed Bearer-auth host fan speed control via `tudu-host-helper` |
+| `POST /api/v1/admin/server/service` | Fail-closed Bearer-auth control for allowlisted non-critical systemd services (protected by denylist) |
+| `POST /api/v1/admin/server/restart-tudu` | Fail-closed Bearer-auth typed-confirmation restart of the Tudu server service (`RESTART`) |
+| `POST /api/v1/admin/server/reboot` | Fail-closed Bearer-auth typed-confirmation host reboot (`REBOOT`) |
+| `POST /api/v1/admin/server/shutdown` | Fail-closed Bearer-auth typed-confirmation host shutdown (`SHUTDOWN`) |
 
 ---
 

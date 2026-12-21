@@ -69,6 +69,7 @@ class TuduAppController(
         permissionsBridge = dependencies.permissionsBridge,
         syncTrigger = dependencies.syncTrigger,
         healthClientFactory = dependencies.healthClientFactory,
+        serverControlBridge = dependencies.serverControlBridge,
         workspaceSnapshotBridge = dependencies.workspaceSnapshotBridge,
         avatarPickerBridge = dependencies.avatarPickerBridge,
         localDbSizeBytesProvider = dependencies.localDbSizeBytesProvider,

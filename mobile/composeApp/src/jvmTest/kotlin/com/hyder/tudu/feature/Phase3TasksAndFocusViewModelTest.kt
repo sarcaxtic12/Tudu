@@ -536,8 +536,8 @@ class Phase3TasksAndFocusViewModelTest {
 
             vm.toggleDueDateReminderExpanded()
             assertTrue(vm.uiState.value.composerState.isDueDateReminderExpanded)
-            assertEquals("2026-12-20", vm.uiState.value.composerState.dueDateLocal)
-            assertEquals("17:30", vm.uiState.value.composerState.dueTimeLocal)
+            assertNull(vm.uiState.value.composerState.dueDateLocal)
+            assertNull(vm.uiState.value.composerState.dueTimeLocal)
 
             vm.toggleComposerAdvancedMode()
             assertTrue(vm.uiState.value.composerState.isAdvancedMode)
@@ -858,6 +858,63 @@ class Phase3TasksAndFocusViewModelTest {
             focusVm.refreshLogicalDay()
             assertTrue(focusVm.uiState.value.breakDurationOverrides.isEmpty())
             assertEquals(0, focusVm.uiState.value.earlyFinishBankedMinutes)
+        } finally {
+            vmScope.cancel()
+            db.close()
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun newTaskDefaultsToNoDateNoTimeReminderOffAndToggleOffClearsCleanly() = runBlocking {
+        val (db, dir) = openTempDatabase()
+        val vmScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val localStore = RoomSyncLocalStore(db, defaultClientId = "jvm-test")
+            val taskRepo = TaskRepository(db, localStore)
+            val nowUtc = 1797278400000L
+            val vm = TasksViewModel(
+                repository = taskRepo,
+                scope = vmScope,
+                clockUtcMs = { nowUtc },
+                tzIanaProvider = { Temporal.DEFAULT_TZ_IANA },
+            )
+
+            // 1. Default openNewTaskComposer() has no date, no time, reminder OFF
+            vm.openNewTaskComposer()
+            val initial = vm.uiState.value.composerState
+            assertNull(initial.dueDateLocal)
+            assertNull(initial.dueTimeLocal)
+            assertEquals(ReminderPreset.OFF, initial.reminderPreset)
+            assertFalse(initial.isDueDateReminderExpanded)
+
+            // 2. Expanding schedule/reminder button does NOT auto-fill phantom date or time
+            vm.toggleDueDateReminderExpanded()
+            val expanded = vm.uiState.value.composerState
+            assertTrue(expanded.isDueDateReminderExpanded)
+            assertNull(expanded.dueDateLocal)
+            assertNull(expanded.dueTimeLocal)
+            assertEquals(ReminderPreset.OFF, expanded.reminderPreset)
+
+            // 3. User sets date, time, and reminder, then collapses toggle -> clears cleanly
+            vm.updateComposerState {
+                it.copy(
+                    dueDateLocal = "2026-12-22",
+                    dueTimeLocal = "17:30",
+                    reminderPreset = ReminderPreset.MINUTES_15_BEFORE,
+                )
+            }
+            assertEquals("2026-12-22", vm.uiState.value.composerState.dueDateLocal)
+            assertEquals("17:30", vm.uiState.value.composerState.dueTimeLocal)
+            assertEquals(ReminderPreset.MINUTES_15_BEFORE, vm.uiState.value.composerState.reminderPreset)
+
+            vm.toggleDueDateReminderExpanded()
+            val collapsed = vm.uiState.value.composerState
+            assertFalse(collapsed.isDueDateReminderExpanded)
+            assertNull(collapsed.dueDateLocal)
+            assertNull(collapsed.dueTimeLocal)
+            assertEquals(ReminderPreset.OFF, collapsed.reminderPreset)
+            assertNull(vm.uiState.value.composerDraft.reminderCustomValue)
         } finally {
             vmScope.cancel()
             db.close()

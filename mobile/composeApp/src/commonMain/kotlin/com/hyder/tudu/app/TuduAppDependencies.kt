@@ -50,9 +50,10 @@ data class TuduAppDependencies(
     val workspaceSnapshotBridge: WorkspaceSnapshotBridge = NoOpWorkspaceSnapshotBridge,
     val avatarPickerBridge: AvatarPickerBridge = NoOpAvatarPickerBridge,
     val spendAlertsBridge: SpendAlertsBridge = NoOpSpendAlertsBridge,
+    val serverControlBridge: ServerControlBridge = NoOpServerControlBridge,
     val healthClientFactory: (() -> TuduSyncApiClient?) = { null },
     val localDbSizeBytesProvider: () -> Long = { 0L },
-    val appVersion: String = "v0.3.1",
+    val appVersion: String = AppBuildInfo.DISPLAY_VERSION,
     val clockUtcMs: () -> Long,
     val tzIanaProvider: () -> String = { Temporal.DEFAULT_TZ_IANA },
 )

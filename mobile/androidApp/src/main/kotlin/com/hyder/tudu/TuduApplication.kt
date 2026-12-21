@@ -9,6 +9,7 @@ import com.hyder.tudu.app.AndroidKeystoreTokenStore
 import com.hyder.tudu.app.AndroidLiveTimerBridge
 import com.hyder.tudu.app.AndroidPermissionsBridge
 import com.hyder.tudu.app.AndroidPreferencesStore
+import com.hyder.tudu.app.AndroidServerControlBridge
 import com.hyder.tudu.app.AndroidSpendAlertsBridge
 import com.hyder.tudu.app.AndroidSyncTrigger
 import com.hyder.tudu.app.AndroidTransactionIngestSource
@@ -153,6 +154,13 @@ class TuduApplication : Application() {
             workspaceSnapshotBridge = workspaceSnapshotBridge,
             avatarPickerBridge = avatarPickerBridge,
             spendAlertsBridge = spendAlertsBridge,
+            serverControlBridge = AndroidServerControlBridge {
+                if (tokenStore.getBaseUrl().isNullOrBlank() || tokenStore.getApiToken().isNullOrBlank()) {
+                    null
+                } else {
+                    TuduSyncApiClient(endpointProvider = tokenStore, tokenStore = tokenStore)
+                }
+            },
             healthClientFactory = {
                 if (tokenStore.getBaseUrl().isNullOrBlank()) {
                     null

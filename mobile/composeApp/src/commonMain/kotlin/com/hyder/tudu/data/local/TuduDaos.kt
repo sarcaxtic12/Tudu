@@ -292,6 +292,9 @@ interface RawNotificationOutboxDao {
     @Query("DELETE FROM raw_notification_outbox WHERE status = 'sent' AND created_at_utc < :beforeUtc")
     suspend fun pruneSentBefore(beforeUtc: Long): Int
 
+    @Query("DELETE FROM raw_notification_outbox WHERE status = 'sent'")
+    suspend fun clearSentLocal(): Int
+
     @Query("DELETE FROM raw_notification_outbox")
     suspend fun clearAllLocal()
 }
@@ -346,6 +349,9 @@ interface SyncOutboxDao {
 
     @Query("UPDATE sync_outbox SET attempt_count = attempt_count + 1, last_error = :error WHERE mutation_id = :mutationId")
     suspend fun markFailed(mutationId: ByteArray, error: String)
+
+    @Query("DELETE FROM sync_outbox WHERE status = 'acked'")
+    suspend fun clearAckedLocal(): Int
 
     @Query("DELETE FROM sync_outbox WHERE status = 'acked' AND created_at_utc < :beforeUtc")
     suspend fun pruneAckedBefore(beforeUtc: Long): Int
@@ -432,4 +438,67 @@ interface EvictionDao {
         """,
     )
     suspend fun evictArchivedTasks(cutoffDate: String, lastConfirmedPullSeq: Long): Int
+
+    // --- Safe Manual Local Cache Clear (strictly synced rows with zero unacked outbox entries) ---
+
+    @Query(
+        """
+        DELETE FROM focus_pauses
+        WHERE sync_state = 'synced'
+          AND NOT EXISTS (
+            SELECT 1 FROM sync_outbox o
+            WHERE o.entity_id = focus_pauses.id AND o.status != 'acked'
+          )
+        """,
+    )
+    suspend fun clearSyncedFocusPauses(): Int
+
+    @Query(
+        """
+        DELETE FROM focus_segments
+        WHERE sync_state = 'synced'
+          AND NOT EXISTS (
+            SELECT 1 FROM sync_outbox o
+            WHERE o.entity_id = focus_segments.id AND o.status != 'acked'
+          )
+        """,
+    )
+    suspend fun clearSyncedFocusSegments(): Int
+
+    @Query(
+        """
+        DELETE FROM transaction_splits
+        WHERE sync_state = 'synced'
+          AND NOT EXISTS (
+            SELECT 1 FROM sync_outbox o
+            WHERE o.entity_id = transaction_splits.transaction_id AND o.status != 'acked'
+          )
+        """,
+    )
+    suspend fun clearSyncedTransactionSplits(): Int
+
+    @Query(
+        """
+        DELETE FROM transactions
+        WHERE sync_state = 'synced'
+          AND NOT EXISTS (
+            SELECT 1 FROM sync_outbox o
+            WHERE o.entity_id = transactions.id AND o.status != 'acked'
+          )
+        """,
+    )
+    suspend fun clearSyncedTransactions(): Int
+
+    @Query(
+        """
+        DELETE FROM tasks
+        WHERE status != 'open'
+          AND sync_state = 'synced'
+          AND NOT EXISTS (
+            SELECT 1 FROM sync_outbox o
+            WHERE o.entity_id = tasks.id AND o.status != 'acked'
+          )
+        """,
+    )
+    suspend fun clearSyncedArchivedTasks(): Int
 }

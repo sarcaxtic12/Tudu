@@ -127,52 +127,106 @@ class TaskRepository(
 
         val todayLogicalDate = Temporal.computeLogicalDate(nowUtc, tzIana, cutoffHour)
         val existing = draft.id?.takeIf { UuidV7.isValid(it) }?.let { db.taskDao().getById(UuidV7.parseToBytes(it)) }
-        val idBytes = existing?.id ?: UuidV7.generateBytes(nowUtc)
-        val cleanTags = draft.tags.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
-        val cleanSubtasks = draft.subtasks.filter { it.title.trim().isNotEmpty() }
 
-        val resolvedReminderAtUtc = if (draft.reminderPreset != ReminderPreset.OFF) {
-            computeReminderAtUtcMillis(
-                dueDate = draft.dueLocalDate,
-                dueTime = draft.dueTimeLocal,
-                timeZoneId = tzIana,
-                preset = draft.reminderPreset,
-                customValue = draft.reminderCustomValue,
-                customUnit = draft.reminderCustomUnit,
-            ) ?: draft.reminderAtUtc
+        val entity = if (existing == null) {
+            val sharedDraft = com.hyder.tudu.shared.TaskDraft(
+                id = draft.id,
+                title = draft.title,
+                priority = draft.priority,
+                dueLocalDate = draft.dueLocalDate,
+                dueTimeLocal = draft.dueTimeLocal,
+                estimatedMinutes = draft.estimatedMinutes,
+                notes = draft.notes,
+                subtasks = draft.subtasks,
+                tags = draft.tags,
+                recurrence = draft.recurrence,
+                reminderAtUtc = draft.reminderAtUtc,
+                reminderPreset = draft.reminderPreset,
+                reminderCustomValue = draft.reminderCustomValue,
+                reminderCustomUnit = draft.reminderCustomUnit ?: ReminderOffsetUnit.MINUTES,
+                scheduleIntoFocus = draft.scheduleIntoFocus,
+            )
+            val created = sharedDraft.toTask(
+                nowUtc = nowUtc,
+                tzIana = tzIana,
+                cutoffHour = cutoffHour,
+            )
+            // Preserve explicit reminderAtUtc if caller passed one with ReminderPreset.OFF (e.g. legacy tests)
+            val resolvedReminderAtUtc = created.reminderAtUtc ?: draft.reminderAtUtc
+            TaskEntity(
+                id = UuidV7.parseToBytes(created.id),
+                recurrenceRuleId = created.recurrenceRuleWire,
+                title = created.title,
+                priority = created.priority.value,
+                status = created.status,
+                estimatedSec = created.estimatedSec,
+                initialDueLocalDate = created.initialDueLocalDate,
+                dueLocalDate = created.dueLocalDate,
+                dueTimeLocal = created.dueTimeLocal,
+                rescheduleCount = created.rescheduleCount,
+                reminderAtUtc = resolvedReminderAtUtc,
+                reminderPreset = created.reminderPreset.wireValue,
+                reminderCustomValue = created.reminderCustomValue,
+                reminderCustomUnit = created.reminderCustomUnit?.wireValue,
+                notes = created.notes,
+                subtasksJson = if (created.subtasks.isEmpty()) null else json.encodeToString(ListSerializer(TaskSubtask.serializer()), created.subtasks),
+                tagsJson = if (created.tags.isEmpty()) null else json.encodeToString(ListSerializer(String.serializer()), created.tags),
+                createdAtUtc = created.createdAtUtc,
+                createdTzIana = created.createdTzIana,
+                createdLogicalDate = created.createdLogicalDate,
+                firstStartedAtUtc = null,
+                completedAtUtc = null,
+                completedLogicalDate = null,
+                version = 1,
+                serverSeq = 0L,
+                syncState = "pending",
+                deletedAtUtc = null,
+            )
         } else {
-            draft.reminderAtUtc
+            val cleanTags = draft.tags.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+            val cleanSubtasks = draft.subtasks.filter { it.title.trim().isNotEmpty() }
+            val resolvedReminderAtUtc = if (draft.reminderPreset != ReminderPreset.OFF) {
+                computeReminderAtUtcMillis(
+                    dueDate = draft.dueLocalDate,
+                    dueTime = draft.dueTimeLocal,
+                    timeZoneId = tzIana,
+                    preset = draft.reminderPreset,
+                    customValue = draft.reminderCustomValue,
+                    customUnit = draft.reminderCustomUnit,
+                ) ?: draft.reminderAtUtc
+            } else {
+                draft.reminderAtUtc
+            }
+            TaskEntity(
+                id = existing.id,
+                recurrenceRuleId = draft.recurrence?.toWireString(),
+                title = cleanTitle,
+                priority = draft.priority.value,
+                status = existing.status,
+                estimatedSec = draft.estimatedMinutes?.takeIf { it > 0 }?.times(60),
+                initialDueLocalDate = existing.initialDueLocalDate ?: draft.dueLocalDate,
+                dueLocalDate = draft.dueLocalDate,
+                dueTimeLocal = draft.dueTimeLocal?.trim()?.takeIf { it.isNotEmpty() },
+                rescheduleCount = existing.rescheduleCount,
+                reminderAtUtc = resolvedReminderAtUtc,
+                reminderPreset = draft.reminderPreset.wireValue,
+                reminderCustomValue = draft.reminderCustomValue,
+                reminderCustomUnit = draft.reminderCustomUnit?.wireValue,
+                notes = draft.notes.trim().takeIf { it.isNotEmpty() },
+                subtasksJson = if (cleanSubtasks.isEmpty()) null else json.encodeToString(ListSerializer(TaskSubtask.serializer()), cleanSubtasks),
+                tagsJson = if (cleanTags.isEmpty()) null else json.encodeToString(ListSerializer(String.serializer()), cleanTags),
+                createdAtUtc = existing.createdAtUtc,
+                createdTzIana = existing.createdTzIana,
+                createdLogicalDate = existing.createdLogicalDate,
+                firstStartedAtUtc = existing.firstStartedAtUtc,
+                completedAtUtc = existing.completedAtUtc,
+                completedLogicalDate = existing.completedLogicalDate,
+                version = existing.version,
+                serverSeq = existing.serverSeq,
+                syncState = "pending",
+                deletedAtUtc = null,
+            )
         }
-
-        val entity = TaskEntity(
-            id = idBytes,
-            recurrenceRuleId = draft.recurrence?.toWireString(),
-            title = cleanTitle,
-            priority = draft.priority.value,
-            status = existing?.status ?: TaskLifecycleEngine.STATUS_OPEN,
-            estimatedSec = draft.estimatedMinutes?.takeIf { it > 0 }?.times(60),
-            initialDueLocalDate = existing?.initialDueLocalDate ?: draft.dueLocalDate,
-            dueLocalDate = draft.dueLocalDate,
-            dueTimeLocal = draft.dueTimeLocal?.trim()?.takeIf { it.isNotEmpty() },
-            rescheduleCount = existing?.rescheduleCount ?: 0,
-            reminderAtUtc = resolvedReminderAtUtc,
-            reminderPreset = draft.reminderPreset.wireValue,
-            reminderCustomValue = draft.reminderCustomValue,
-            reminderCustomUnit = draft.reminderCustomUnit?.wireValue,
-            notes = draft.notes.trim().takeIf { it.isNotEmpty() },
-            subtasksJson = if (cleanSubtasks.isEmpty()) null else json.encodeToString(ListSerializer(TaskSubtask.serializer()), cleanSubtasks),
-            tagsJson = if (cleanTags.isEmpty()) null else json.encodeToString(ListSerializer(String.serializer()), cleanTags),
-            createdAtUtc = existing?.createdAtUtc ?: nowUtc,
-            createdTzIana = existing?.createdTzIana ?: tzIana,
-            createdLogicalDate = existing?.createdLogicalDate ?: todayLogicalDate,
-            firstStartedAtUtc = existing?.firstStartedAtUtc,
-            completedAtUtc = existing?.completedAtUtc,
-            completedLogicalDate = existing?.completedLogicalDate,
-            version = existing?.version ?: 1,
-            serverSeq = existing?.serverSeq ?: 0L,
-            syncState = "pending",
-            deletedAtUtc = null,
-        )
 
         val committed = localStore.commitTaskWithOutbox(entity, nowUtc = nowUtc)
         val taskIdStr = UuidV7.formatBytes(committed.id)

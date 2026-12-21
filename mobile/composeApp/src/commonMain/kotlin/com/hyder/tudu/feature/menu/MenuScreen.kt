@@ -76,19 +76,10 @@ fun MenuScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    BasicText(
-                        text = "Menu",
-                        style = AppTheme.typography.headlineLg.copy(color = colors.textPrimary),
-                    )
-                    BasicText(
-                        text = state.appVersion,
-                        style = AppTheme.typography.monoSm.tabular().copy(color = colors.textMuted),
-                    )
-                }
+                BasicText(
+                    text = "Menu",
+                    style = AppTheme.typography.headlineLg.copy(color = colors.textPrimary),
+                )
 
                 TuduPill(
                     onClick = onTriggerServerBackup,
@@ -201,7 +192,7 @@ fun MenuScreen(
                 ) {
                     TuduSettingsRow(
                         title = "Account",
-                        subtitle = "labserver sync, local backup & danger zone",
+                        subtitle = "Local storage, backup & workspace reset",
                         leadingGlyph = TuduIconGlyph.USER,
                         densityStyle = state.menuStyle,
                         onClick = { onOpenRoute(MenuRoute.ACCOUNT) },
@@ -213,6 +204,38 @@ fun MenuScreen(
                             )
                         },
                     )
+                    TuduSettingsRow(
+                        title = "Self-Hosted Setup",
+                        subtitle = "Server URL, auth token & sync",
+                        leadingGlyph = TuduIconGlyph.SYNC,
+                        densityStyle = state.menuStyle,
+                        showTopDivider = true,
+                        onClick = { onOpenRoute(MenuRoute.SELF_HOSTED_SETUP) },
+                        trailing = {
+                            TuduIcon(
+                                glyph = TuduIconGlyph.CHEVRON_RIGHT,
+                                tint = colors.textMuted,
+                                size = 18.dp,
+                            )
+                        },
+                    )
+                    if (state.isServerConnected) {
+                        TuduSettingsRow(
+                            title = "Server Controls",
+                            subtitle = "Live telemetry, fan, services & power",
+                            leadingGlyph = TuduIconGlyph.SLIDERS,
+                            densityStyle = state.menuStyle,
+                            showTopDivider = true,
+                            onClick = { onOpenRoute(MenuRoute.SERVER_CONTROLS) },
+                            trailing = {
+                                TuduIcon(
+                                    glyph = TuduIconGlyph.CHEVRON_RIGHT,
+                                    tint = colors.textMuted,
+                                    size = 18.dp,
+                                )
+                            },
+                        )
+                    }
                     TuduSettingsRow(
                         title = "Preferences",
                         subtitle = "Tasks reminders, priority & focus defaults",
@@ -242,6 +265,21 @@ fun MenuScreen(
                                 size = 18.dp,
                             )
                         },
+                    )
+                }
+            }
+
+            // Centered subtle version footer
+            item(key = "menu_version_footer") {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    BasicText(
+                        text = "Tudu ${state.appVersion}",
+                        style = AppTheme.typography.monoSm.tabular().copy(color = colors.textMuted),
                     )
                 }
             }

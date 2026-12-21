@@ -188,7 +188,7 @@ export function isProtectedServiceUnit(unit: string): boolean {
     return true;
   }
   const lower = normalized.toLowerCase();
-  const base = lower.replace(/@[^.]+\.service$/, '.service');
+  const base = lower.replace(/@.+\.service$/, '.service');
   if (base.startsWith('systemd-')) {
     return true;
   }
@@ -721,7 +721,6 @@ export class HostHealthService {
 
       socket.on('connect', () => {
         socket.write(`${JSON.stringify(payload)}\n`);
-        socket.end();
       });
 
       socket.on('data', (chunk: Buffer) => {
