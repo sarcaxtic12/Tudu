@@ -1,6 +1,14 @@
 {
-  "latest": "0.7.2",
+  "latest": "0.8.0",
   "releases": [
+    {
+      "version": "0.8.0",
+      "tag": "v0.8.0",
+      "date": "2026-12-21",
+      "highlights": [
+        "feat(mobile): make raw capture log cards expandable and align concentric close pill"
+      ]
+    },
     {
       "version": "0.7.2",
       "tag": "v0.7.2",
