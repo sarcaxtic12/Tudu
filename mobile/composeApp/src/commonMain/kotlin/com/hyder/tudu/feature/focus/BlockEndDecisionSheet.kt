@@ -2,21 +2,16 @@ package com.hyder.tudu.feature.focus
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
@@ -25,8 +20,8 @@ import com.hyder.tudu.core.designsystem.AppTheme
 import com.hyder.tudu.core.designsystem.TuduButton
 import com.hyder.tudu.core.designsystem.TuduButtonStyle
 import com.hyder.tudu.core.designsystem.TuduDropdownPill
+import com.hyder.tudu.core.designsystem.TuduFloatingSheetModal
 import com.hyder.tudu.core.designsystem.TuduSegmentedSwitcher
-import com.hyder.tudu.core.designsystem.liquidGlassSurface
 import com.hyder.tudu.core.designsystem.tabular
 import com.hyder.tudu.shared.BlockEndAction
 import com.hyder.tudu.shared.ExtendScheduleMode
@@ -98,31 +93,15 @@ fun BlockEndDecisionSheet(
         }
     }
 
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(colors.bgOuter.copy(alpha = if (colors.isDark) 0.56f else 0.36f))
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = {}, // Consume backdrop touches so sheet stays calm and intentional
-            ),
-        contentAlignment = Alignment.BottomCenter,
+    TuduFloatingSheetModal(
+        onDismiss = {},
+        modifier = modifier,
+        maxHeightFraction = null,
+        dismissOnBackdropTap = false,
+        showDragHandle = false,
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
+        verticalSpacing = 14.dp,
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = AppTheme.spacing.pageHorizontal, vertical = 16.dp)
-                .liquidGlassSurface(
-                    shape = AppTheme.shapes.sheetOuter,
-                    baseColor = colors.bgSurface1.copy(alpha = 0.94f),
-                    rimColor = colors.borderOutline,
-                    borderWidth = 2.dp,
-                )
-                .padding(horizontal = 20.dp, vertical = 18.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
             // Row 1: Overtime Pill + Block Complete Headline + Linked Task Subtitle
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Box(
@@ -221,6 +200,5 @@ fun BlockEndDecisionSheet(
                 onClick = { onAction(BlockEndAction.CompleteAndAdvance(skipNextBreak = false)) },
                 modifier = Modifier.fillMaxWidth(),
             )
-        }
     }
 }

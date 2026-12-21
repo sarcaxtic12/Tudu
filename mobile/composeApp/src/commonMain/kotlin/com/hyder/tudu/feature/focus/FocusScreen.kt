@@ -19,13 +19,13 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
@@ -42,9 +42,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.navigationevent.NavigationEventInfo
-import androidx.navigationevent.compose.NavigationBackHandler
-import androidx.navigationevent.compose.rememberNavigationEventState
 import com.hyder.tudu.app.SharedDropdownState
 import com.hyder.tudu.core.designsystem.AppTheme
 import com.hyder.tudu.core.designsystem.PillAnimationPreset
@@ -53,6 +50,7 @@ import com.hyder.tudu.core.designsystem.TuduButtonStyle
 import com.hyder.tudu.core.designsystem.TuduChip
 import com.hyder.tudu.core.designsystem.TuduChipStyle
 import com.hyder.tudu.core.designsystem.TuduDropdown
+import com.hyder.tudu.core.designsystem.TuduFloatingSheetModal
 import com.hyder.tudu.core.designsystem.TuduIcon
 import com.hyder.tudu.core.designsystem.TuduIconGlyph
 import com.hyder.tudu.core.designsystem.TuduMatteCard
@@ -61,8 +59,8 @@ import com.hyder.tudu.core.designsystem.TuduPill
 import com.hyder.tudu.core.designsystem.TuduPillSize
 import com.hyder.tudu.core.designsystem.TuduPillVariant
 import com.hyder.tudu.core.designsystem.TuduSegmentedSwitcher
-import com.hyder.tudu.core.designsystem.liquidGlassSurface
 import com.hyder.tudu.core.designsystem.tabular
+import com.hyder.tudu.core.designsystem.verticalScrollFadeMask
 import com.hyder.tudu.data.DailySessionSummary
 import com.hyder.tudu.data.TaskItem
 import com.hyder.tudu.shared.AppHaptics
@@ -79,7 +77,6 @@ import com.hyder.tudu.shared.SegmentKind
 import com.hyder.tudu.shared.SegmenterPrompt
 import com.hyder.tudu.shared.TaskLifecycleEngine
 import com.hyder.tudu.shared.WorkSegmenterEngine
-import com.hyder.tudu.tactile.compose.overlay.TuduOverlayModal
 import kotlin.math.abs
 
 private val FOCUS_BLOCK_DURATION_OPTIONS: List<Int> = listOf(15, 25, 30, 45, 60, 90)
@@ -1314,41 +1311,12 @@ private fun WorkWindowEditorSheet(
     var endMin by remember { mutableIntStateOf(initialEndMinute) }
     var breakMin by remember { mutableIntStateOf(initialBreakMinutes) }
 
-    val backState = rememberNavigationEventState(NavigationEventInfo.None)
-    NavigationBackHandler(
-        state = backState,
-        isBackEnabled = true,
-        onBackCompleted = onDismiss,
-    )
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(colors.bgOuter.copy(alpha = 0.72f))
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onDismiss,
-            ),
-        contentAlignment = Alignment.BottomCenter,
+    TuduFloatingSheetModal(
+        onDismiss = onDismiss,
+        maxHeightFraction = null,
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
+        verticalSpacing = 14.dp,
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .liquidGlassSurface(
-                    shape = AppTheme.shapes.sheetTop,
-                    baseColor = colors.bgSurface1.copy(alpha = 0.96f),
-                    rimColor = colors.borderOutline,
-                )
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = {},
-                )
-                .navigationBarsPadding()
-                .padding(horizontal = 20.dp, vertical = 18.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
             BasicText(
                 text = "Daily Work Window",
                 style = AppTheme.typography.headlineMd.copy(color = colors.textPrimary),
@@ -1402,7 +1370,6 @@ private fun WorkWindowEditorSheet(
                     modifier = Modifier.weight(1f),
                 )
             }
-        }
     }
 }
 
@@ -1449,38 +1416,12 @@ private fun PullTasksPickerSheet(
 ) {
     val colors = AppTheme.colors
     val pinned = openTasks.filter { it.isPinned }
-    TuduOverlayModal(onDismissRequest = onDismiss) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onDismiss,
-                ),
-            contentAlignment = Alignment.BottomCenter,
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .fillMaxHeight(0.70f)
-                    .navigationBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 10.dp)
-                    .liquidGlassSurface(
-                        shape = AppTheme.shapes.sheetOuter,
-                        baseColor = colors.bgSurface1.copy(alpha = 0.86f),
-                        rimColor = colors.borderOutline,
-                        borderWidth = 2.dp,
-                        blurRadius = AppTheme.spacing.dockGlassBlurRadius,
-                    )
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = {},
-                    )
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
+    val listState = rememberLazyListState()
+    TuduFloatingSheetModal(
+        onDismiss = onDismiss,
+        maxHeightFraction = 0.70f,
+        showDragHandle = false,
+    ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -1521,7 +1462,14 @@ private fun PullTasksPickerSheet(
                 }
 
                 LazyColumn(
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    state = listState,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .verticalScrollFadeMask(
+                            fadeTop = { listState.canScrollBackward },
+                            fadeBottom = { listState.canScrollForward },
+                        ),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     if (openTasks.isEmpty()) {
@@ -1567,8 +1515,6 @@ private fun PullTasksPickerSheet(
                         }
                     }
                 }
-            }
-        }
     }
 }
 

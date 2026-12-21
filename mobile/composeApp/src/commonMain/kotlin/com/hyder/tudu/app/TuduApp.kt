@@ -19,14 +19,11 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
@@ -50,22 +47,21 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.navigationevent.NavigationEventInfo
-import androidx.navigationevent.compose.NavigationBackHandler
-import androidx.navigationevent.compose.rememberNavigationEventState
 import com.hyder.tudu.core.designsystem.AppTheme
 import com.hyder.tudu.core.designsystem.FloatingBottomNavBar
 import com.hyder.tudu.core.designsystem.LocalGlassBackdropLayer
 import com.hyder.tudu.core.designsystem.LocalTuduHaptics
-import com.hyder.tudu.core.designsystem.TuduButton
-import com.hyder.tudu.core.designsystem.TuduButtonStyle
+import com.hyder.tudu.core.designsystem.PillAnimationPreset
 import com.hyder.tudu.core.designsystem.TuduChip
+import com.hyder.tudu.core.designsystem.TuduChipFlowRow
 import com.hyder.tudu.core.designsystem.TuduChipStyle
+import com.hyder.tudu.core.designsystem.TuduFloatingSheetModal
 import com.hyder.tudu.core.designsystem.TuduHapticFeedback
 import com.hyder.tudu.core.designsystem.TuduPill
 import com.hyder.tudu.core.designsystem.TuduPillSize
 import com.hyder.tudu.core.designsystem.TuduPillVariant
 import com.hyder.tudu.core.designsystem.TuduTab
+import com.hyder.tudu.core.designsystem.TuduTagChip
 import com.hyder.tudu.core.designsystem.TuduTheme
 import com.hyder.tudu.core.designsystem.liquidGlassSurface
 import com.hyder.tudu.core.designsystem.rememberDockScrollCollapseState
@@ -291,17 +287,7 @@ fun TuduApp(
             val animationEngine = LocalTuduAnimationEngine.current
             val isComposerOpen = activeComposer != ActiveComposer.NONE
             val isOnMenuSubpage = selectedTab == TuduTab.MENU && menuState.currentRoute != MenuRoute.ROOT
-            val hasBlockingOverlay = isComposerOpen ||
-                modalOverlayController.hasDimmedOverlay ||
-                tasksState.showArchiveSheet ||
-                spendState.showInboxSheet ||
-                spendState.selectedTransaction != null ||
-                spendState.showBudgetSheet ||
-                spendState.showSettlementSheet ||
-                spendState.showArchiveSheet ||
-                spendState.selectedStatsMerchantForRuleEdit != null ||
-                menuState.showRawLogSheet ||
-                focusState.showBlockEndSheet
+            val hasBlockingOverlay = isComposerOpen || modalOverlayController.hasDimmedOverlay
 
             val pagerState = rememberPagerState(
                 initialPage = selectedTab.ordinal,
@@ -1248,7 +1234,6 @@ fun TuduApp(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun MerchantCategoryRuleEditorSheet(
     merchantName: String,
@@ -1256,99 +1241,56 @@ private fun MerchantCategoryRuleEditorSheet(
     onClose: () -> Unit,
 ) {
     val colors = AppTheme.colors
-    val backState = rememberNavigationEventState(NavigationEventInfo.None)
-    NavigationBackHandler(
-        state = backState,
-        isBackEnabled = true,
-        onBackCompleted = onClose,
-    )
-
     var selectedCategory by remember(merchantName) { mutableStateOf(CORE_SPEND_CATEGORIES.first()) }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(colors.bgOuter.copy(alpha = 0.72f))
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onClose,
-            ),
-        contentAlignment = Alignment.BottomCenter,
+    TuduFloatingSheetModal(
+        onDismiss = onClose,
+        maxHeightFraction = null,
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .liquidGlassSurface(
-                    shape = AppTheme.shapes.sheetTop,
-                    baseColor = colors.bgSurface1.copy(alpha = 0.96f),
-                    rimColor = colors.borderGlassRim,
-                    blurRadius = AppTheme.spacing.dockGlassBlurRadius,
-                )
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = {},
-                )
-                .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Box(
-                    modifier = Modifier
-                        .width(36.dp)
-                        .height(4.dp)
-                        .clip(CircleShape)
-                        .background(colors.textMuted.copy(alpha = 0.40f), CircleShape),
+            Column(modifier = Modifier.weight(1f)) {
+                BasicText(
+                    text = "Merchant Category Rule",
+                    style = AppTheme.typography.headlineSm.copy(color = colors.textPrimary),
+                )
+                BasicText(
+                    text = "Always classify $merchantName as:",
+                    style = AppTheme.typography.bodySm.copy(color = colors.textSecondary),
                 )
             }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    BasicText(
-                        text = "Merchant Category Rule",
-                        style = AppTheme.typography.headlineSm.copy(color = colors.textPrimary),
-                    )
-                    BasicText(
-                        text = "Always classify $merchantName as:",
-                        style = AppTheme.typography.bodySm.copy(color = colors.textSecondary),
-                    )
-                }
-                TuduButton(
-                    text = "Cancel",
-                    style = TuduButtonStyle.GHOST,
-                    onClick = onClose,
-                )
-            }
-
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                CORE_SPEND_CATEGORIES.forEach { category ->
-                    val isSelected = selectedCategory == category
-                    TuduChip(
-                        text = category,
-                        style = if (isSelected) TuduChipStyle.GLASS_PILL else TuduChipStyle.NEUTRAL,
-                        onClick = { selectedCategory = category },
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(4.dp))
-
-            TuduButton(
-                text = "Save Rule · $selectedCategory",
-                style = TuduButtonStyle.PRIMARY_MONOCHROME,
-                onClick = { onSaveRule(selectedCategory) },
-                modifier = Modifier.fillMaxWidth(),
+            TuduPill(
+                onClick = onClose,
+                size = TuduPillSize.MD,
+                variant = TuduPillVariant.GLASS,
+                label = "Cancel",
+                animationPreset = PillAnimationPreset.POP,
             )
         }
+
+        TuduChipFlowRow {
+            CORE_SPEND_CATEGORIES.forEach { category ->
+                TuduTagChip(
+                    label = category,
+                    selected = selectedCategory == category,
+                    onClick = { selectedCategory = category },
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(4.dp))
+
+        TuduPill(
+            onClick = { onSaveRule(selectedCategory) },
+            size = TuduPillSize.LG,
+            variant = TuduPillVariant.PRIMARY,
+            label = "Save Rule · $selectedCategory",
+            animationPreset = PillAnimationPreset.POP,
+            fillWidth = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
     }
 }

@@ -9,14 +9,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
@@ -33,22 +28,24 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import androidx.navigationevent.NavigationEventInfo
-import androidx.navigationevent.compose.NavigationBackHandler
-import androidx.navigationevent.compose.rememberNavigationEventState
 import com.hyder.tudu.core.designsystem.AppTheme
+import com.hyder.tudu.core.designsystem.PillAnimationPreset
 import com.hyder.tudu.core.designsystem.TuduButton
 import com.hyder.tudu.core.designsystem.TuduButtonStyle
 import com.hyder.tudu.core.designsystem.TuduChip
 import com.hyder.tudu.core.designsystem.TuduChipStyle
+import com.hyder.tudu.core.designsystem.TuduFloatingSheetModal
 import com.hyder.tudu.core.designsystem.TuduIcon
 import com.hyder.tudu.core.designsystem.TuduIconGlyph
 import com.hyder.tudu.core.designsystem.TuduMatteCard
+import com.hyder.tudu.core.designsystem.TuduPill
+import com.hyder.tudu.core.designsystem.TuduPillSize
+import com.hyder.tudu.core.designsystem.TuduPillVariant
 import com.hyder.tudu.core.designsystem.TuduSegmentedSwitcher
 import com.hyder.tudu.core.designsystem.TuduTextField
-import com.hyder.tudu.core.designsystem.liquidGlassSurface
 import com.hyder.tudu.core.designsystem.pillPressFeedback
 import com.hyder.tudu.core.designsystem.tabular
+import com.hyder.tudu.core.designsystem.verticalScrollFadeMask
 import com.hyder.tudu.shared.Temporal
 
 private enum class BudgetModeOption(val wire: String, val label: String) {
@@ -78,12 +75,6 @@ fun BudgetCustomizationSheet(
     onClose: () -> Unit,
 ) {
     val colors = AppTheme.colors
-    val backState = rememberNavigationEventState(NavigationEventInfo.None)
-    NavigationBackHandler(
-        state = backState,
-        isBackEnabled = true,
-        onBackCompleted = onClose,
-    )
 
     var selectedMode by remember(monthKey, currentModeWire) {
         mutableStateOf(
@@ -109,48 +100,11 @@ fun BudgetCustomizationSheet(
     val previewDailyBaseMinor = (parsedBudgetMinor ?: 0L) / activeDayCount.toLong()
     val canSave = parsedBudgetMinor != null && parsedBudgetMinor >= 0L && activeDaysMask != 0
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(colors.bgOuter.copy(alpha = 0.72f))
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onClose,
-            ),
-        contentAlignment = Alignment.BottomCenter,
+    val budgetScrollState = rememberScrollState()
+    TuduFloatingSheetModal(
+        onDismiss = onClose,
+        maxHeightFraction = 0.84f,
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .fillMaxHeight(0.84f)
-                .liquidGlassSurface(
-                    shape = AppTheme.shapes.sheetTop,
-                    baseColor = colors.bgSurface1.copy(alpha = 0.96f),
-                    rimColor = colors.borderGlassRim,
-                )
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = {},
-                )
-                .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Box(
-                modifier = Modifier.fillMaxWidth(),
-                contentAlignment = Alignment.Center,
-            ) {
-                Box(
-                    modifier = Modifier
-                        .width(36.dp)
-                        .height(4.dp)
-                        .clip(CircleShape)
-                        .background(colors.textMuted.copy(alpha = 0.4f), CircleShape),
-                )
-            }
-
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -166,10 +120,12 @@ fun BudgetCustomizationSheet(
                         style = AppTheme.typography.labelMd.copy(color = colors.textMuted),
                     )
                 }
-                TuduButton(
-                    text = "Close",
-                    style = TuduButtonStyle.GHOST,
+                TuduPill(
                     onClick = onClose,
+                    size = TuduPillSize.MD,
+                    variant = TuduPillVariant.GLASS,
+                    label = "Close",
+                    animationPreset = PillAnimationPreset.POP,
                 )
             }
 
@@ -177,7 +133,11 @@ fun BudgetCustomizationSheet(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
+                    .verticalScrollFadeMask(
+                        fadeTop = { budgetScrollState.canScrollBackward },
+                        fadeBottom = { budgetScrollState.canScrollForward },
+                    )
+                    .verticalScroll(budgetScrollState),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 // Weekly | Monthly Segmented Switcher
@@ -378,7 +338,6 @@ fun BudgetCustomizationSheet(
                 },
                 modifier = Modifier.fillMaxWidth(),
             )
-        }
     }
 }
 
@@ -398,12 +357,6 @@ fun MonthEndSettlementSheet(
     onClose: () -> Unit,
 ) {
     val colors = AppTheme.colors
-    val backState = rememberNavigationEventState(NavigationEventInfo.None)
-    NavigationBackHandler(
-        state = backState,
-        isBackEnabled = true,
-        onBackCompleted = onClose,
-    )
 
     val isSurplus = netVarianceMinor >= 0L
     var bankedInput by remember(monthKey, netVarianceMinor) {
@@ -425,48 +378,11 @@ fun MonthEndSettlementSheet(
     }
     val projectedBankedYtd = currentBankedYtdMinor + clampedBankedMinor
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(colors.bgOuter.copy(alpha = 0.72f))
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onClose,
-            ),
-        contentAlignment = Alignment.BottomCenter,
+    val settleScrollState = rememberScrollState()
+    TuduFloatingSheetModal(
+        onDismiss = onClose,
+        maxHeightFraction = 0.78f,
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .fillMaxHeight(0.78f)
-                .liquidGlassSurface(
-                    shape = AppTheme.shapes.sheetTop,
-                    baseColor = colors.bgSurface1.copy(alpha = 0.96f),
-                    rimColor = colors.borderGlassRim,
-                )
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = {},
-                )
-                .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Box(
-                modifier = Modifier.fillMaxWidth(),
-                contentAlignment = Alignment.Center,
-            ) {
-                Box(
-                    modifier = Modifier
-                        .width(36.dp)
-                        .height(4.dp)
-                        .clip(CircleShape)
-                        .background(colors.textMuted.copy(alpha = 0.4f), CircleShape),
-                )
-            }
-
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -482,10 +398,12 @@ fun MonthEndSettlementSheet(
                         style = AppTheme.typography.labelMd.copy(color = colors.textMuted),
                     )
                 }
-                TuduButton(
-                    text = "Later",
-                    style = TuduButtonStyle.GHOST,
+                TuduPill(
                     onClick = onClose,
+                    size = TuduPillSize.MD,
+                    variant = TuduPillVariant.GLASS,
+                    label = "Later",
+                    animationPreset = PillAnimationPreset.POP,
                 )
             }
 
@@ -493,7 +411,11 @@ fun MonthEndSettlementSheet(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
+                    .verticalScrollFadeMask(
+                        fadeTop = { settleScrollState.canScrollBackward },
+                        fadeBottom = { settleScrollState.canScrollForward },
+                    )
+                    .verticalScroll(settleScrollState),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 // Summary Card
@@ -632,7 +554,6 @@ fun MonthEndSettlementSheet(
                 onClick = { onConfirmSettle(rolloverMinor, clampedBankedMinor) },
                 modifier = Modifier.fillMaxWidth(),
             )
-        }
     }
 }
 

@@ -1,22 +1,13 @@
 package com.hyder.tudu.feature.spend
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -28,18 +19,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import androidx.navigationevent.NavigationEventInfo
-import androidx.navigationevent.compose.NavigationBackHandler
-import androidx.navigationevent.compose.rememberNavigationEventState
 import com.hyder.tudu.core.designsystem.AppTheme
 import com.hyder.tudu.core.designsystem.PillAnimationPreset
 import com.hyder.tudu.core.designsystem.TuduButton
 import com.hyder.tudu.core.designsystem.TuduButtonStyle
+import com.hyder.tudu.core.designsystem.TuduDestructivePill
 import com.hyder.tudu.core.designsystem.TuduDropdown
 import com.hyder.tudu.core.designsystem.TuduDropdownPill
+import com.hyder.tudu.core.designsystem.TuduFloatingSheetModal
 import com.hyder.tudu.core.designsystem.TuduIcon
 import com.hyder.tudu.core.designsystem.TuduIconGlyph
 import com.hyder.tudu.core.designsystem.TuduMatteCard
@@ -48,8 +37,8 @@ import com.hyder.tudu.core.designsystem.TuduPillSize
 import com.hyder.tudu.core.designsystem.TuduPillVariant
 import com.hyder.tudu.core.designsystem.TuduSwitch
 import com.hyder.tudu.core.designsystem.TuduTextField
-import com.hyder.tudu.core.designsystem.liquidGlassSurface
 import com.hyder.tudu.core.designsystem.tabular
+import com.hyder.tudu.core.designsystem.verticalScrollFadeMask
 import com.hyder.tudu.data.CORE_SPEND_CATEGORIES
 import com.hyder.tudu.shared.Temporal
 import kotlin.math.abs
@@ -85,12 +74,6 @@ fun TransactionDetailSheet(
     onClose: () -> Unit,
 ) {
     val colors = AppTheme.colors
-    val backState = rememberNavigationEventState(NavigationEventInfo.None)
-    NavigationBackHandler(
-        state = backState,
-        isBackEnabled = true,
-        onBackCompleted = onClose,
-    )
 
     var merchantInput by remember(item.idHex) { mutableStateOf(item.merchantName) }
     var selectedCategory by remember(item.idHex) { mutableStateOf(item.category) }
@@ -122,49 +105,11 @@ fun TransactionDetailSheet(
         remainingMinor == 0L
     val canSaveSplits = (splitRows.isEmpty() && item.splits.isNotEmpty()) || allSplitRowsValid
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(colors.bgOuter.copy(alpha = 0.72f))
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onClose,
-            ),
-        contentAlignment = Alignment.BottomCenter,
+    val bodyScrollState = rememberScrollState()
+    TuduFloatingSheetModal(
+        onDismiss = onClose,
+        maxHeightFraction = 0.88f,
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .fillMaxHeight(0.88f)
-                .liquidGlassSurface(
-                    shape = AppTheme.shapes.sheetTop,
-                    baseColor = colors.bgSurface1.copy(alpha = 0.96f),
-                    rimColor = colors.borderGlassRim,
-                )
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = {},
-                )
-                .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            // Drag Handle
-            Box(
-                modifier = Modifier.fillMaxWidth(),
-                contentAlignment = Alignment.Center,
-            ) {
-                Box(
-                    modifier = Modifier
-                        .width(36.dp)
-                        .height(4.dp)
-                        .clip(CircleShape)
-                        .background(colors.textMuted.copy(alpha = 0.4f), CircleShape),
-                )
-            }
-
             // Header Row
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -202,7 +147,11 @@ fun TransactionDetailSheet(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
+                    .verticalScrollFadeMask(
+                        fadeTop = { bodyScrollState.canScrollBackward },
+                        fadeBottom = { bodyScrollState.canScrollForward },
+                    )
+                    .verticalScroll(bodyScrollState),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 // Merchant Name
@@ -471,22 +420,19 @@ fun TransactionDetailSheet(
                 Spacer(modifier = Modifier.height(4.dp))
             }
 
-            // Bottom Action Row: Delete Ghost + Save Primary
+            // Bottom Action Row: Destructive Delete Pill + Save Primary Pill
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                TuduButton(
-                    text = "Delete",
-                    style = TuduButtonStyle.GHOST,
+                TuduDestructivePill(
+                    label = "Delete",
                     leadingGlyph = TuduIconGlyph.TRASH,
+                    fillWidth = false,
                     onClick = { onDelete(item.idBytes) },
                 )
-                TuduButton(
-                    text = "Save",
-                    style = TuduButtonStyle.PRIMARY_MONOCHROME,
-                    enabled = merchantInput.trim().isNotEmpty(),
+                TuduPill(
                     onClick = {
                         onSaveEdits(
                             item.idBytes,
@@ -497,9 +443,14 @@ fun TransactionDetailSheet(
                             saveMerchantRule,
                         )
                     },
+                    size = TuduPillSize.LG,
+                    variant = TuduPillVariant.PRIMARY,
+                    label = "Save",
+                    animationPreset = PillAnimationPreset.POP,
+                    enabled = merchantInput.trim().isNotEmpty(),
+                    fillWidth = true,
                     modifier = Modifier.weight(1f),
                 )
             }
-        }
     }
 }
