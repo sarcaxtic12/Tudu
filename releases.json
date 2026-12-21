@@ -1,6 +1,17 @@
 {
-  "latest": "0.4.0",
+  "latest": "0.5.0",
   "releases": [
+    {
+      "version": "0.5.0",
+      "tag": "v0.5.0",
+      "date": "2026-12-21",
+      "highlights": [
+        "feat: add swipe tabs, universal pickers, self-hosted setup, server controls, and docs",
+        "feat: add frosted glass dock, universal pickers, and host-helper server controls",
+        "feat: wire dynamic app versioning, Liquid Glass blur foundations, and expanded task presets",
+        "chore(design): archive Affinity Designer source and concentric dock mockups"
+      ]
+    },
     {
       "version": "0.4.0",
       "tag": "v0.4.0",
