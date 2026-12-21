@@ -1,6 +1,6 @@
-# SPEC.md — Tudu Functional & Technical Specification (v1 + Phases 1–6 Upgrade)
+# SPEC.md — Tudu Functional & Technical Specification (v1 + Tactile Engine Overhaul)
 
-> **Scope:** Authoritative contract for Tudu v1 (`com.hyder.tudu`), including the completed Phases 1–6 Obsidian Charcoal & Full-Stack UI/UX Upgrade. **Year Wrapped (v2)** is explicitly out of scope for v1 (see [AI_PROJECT_HANDBOOK.md](AI_PROJECT_HANDBOOK.md)).
+> **Scope:** Authoritative contract for Tudu v1 (`com.hyder.tudu`), including the completed Phases 1–6 Obsidian Charcoal & Full-Stack UI/UX Upgrade, v0.5 Polish, and the **Tactile UI/UX Engine Overhaul** (`mobile/tactile/`). **Year Wrapped (v2)** is explicitly out of scope for v1 (see [AI_PROJECT_HANDBOOK.md](AI_PROJECT_HANDBOOK.md)).
 
 ---
 
@@ -25,7 +25,8 @@
 
 ### 2.1 Data & Fields
 - **Fields:** `title`, **3-tier priority** (`1=High`, `2=Medium`, `3=None`; legacy `4` migrated to `3` in Server Migration v2 & Room Migration v3), `due_local_date`, `due_time_local` (Migration v2/v3), `reminder_at_utc`, `reminder_preset` (default `'off'`), `reminder_custom_value`, `reminder_custom_unit`, `estimated_sec`, `notes`, `subtasks` (ordered checklist items), `tags` (JSON array with default base tags `["Assignment","Exam","Final","Study","Work","Prayer"]` plus user `custom_tags`), `recurrence_rule_id` + expanded RRULE config.
-- **Unscheduled Defaults & Pickers:** New tasks default to **no due date / no time / no reminder** (`dueDateLocal = null`, `dueTimeLocal = null`, `reminderPreset = OFF`) via universal `TaskDraft.toTask(...)`. Toggling the schedule/reminder button off cleanly clears date, time, and reminder fields. Date and time selection uses universal `TuduDatePickerField` & `TuduTimePickerField` modals (no raw date/time text fields).
+- **Unscheduled Defaults & Pickers:** New tasks default to **no due date / no time / no reminder** (`dueDateLocal = null`, `dueTimeLocal = null`, `reminderPreset = OFF`) via universal `TaskDraft.toTask(...)`. Toggling the schedule/reminder button off cleanly clears date, time, and reminder fields. Date and time selection uses universal `TuduDatePickerField`/`TuduDatePickerModal` (directional month slide + `0.97f` depth scale + fade + spring-gliding day selection indicator) and `TuduTimePickerField`/`TuduTimePickerModal` rendered inside the root-scoped `TuduModalOverlayHost`.
+- **Wrapped Chip Rows:** Base/custom tag chip flows use `TuduChipFlowRow` with `compactVerticalApron` to avoid double vertical apron spacing.
 - **12 `ReminderPreset` Options:** `OFF`, `AT_DUE_TIME`, `5m`, `10m`, `15m`, `30m`, `1h`, `2h`, `1d 9am`, `2d 9am`, `1w`, and `CUSTOM`.
 - **Expanded Recurrence Rules (`RecurrenceFrequency` / `RecurrenceEndMode`):**
   - `RecurrenceFrequency`: `NONE`, `DAILY`, `WEEKDAYS`, `WEEKLY` (with optional `BYDAY` day-of-week set), `MONTHLY` (month-end clamping), `YEARLY` (leap-day clamping).
@@ -136,8 +137,8 @@ The 4th tab (`TuduTab.MENU`) centralizes all personal, sync, theme, and domain s
 - **Profile:** Avatar (compressed data URI `<= 160 KB`), display name, and personal profile metadata synced via `user_settings.profile_json`.
 - **Account:** Local Storage (with safe on-demand **Clear Cache**), Backup & Restore (workspace export/import via `GET /api/v1/workspace/export`, `POST /api/v1/workspace/import`, and manual **Backup** trigger via `POST /api/v1/admin/backup`), and Danger Zone (`TuduDestructivePill`, e.g., Spend reset).
 - **Self-Hosted Setup:** Server URL, Keystore-backed Bearer token, Test Connection, Sync Now, and Resync All.
-- **Server Controls** *(visible only when connected)*: Live/24h host telemetry, fan speed control, allowlisted systemd services, top processes, and typed-confirmation power controls (`RESTART` / `REBOOT` / `SHUTDOWN`).
-- **Preferences:** Theme polarity (`Dark Charcoal`, `Light Porcelain`, `System`), High-Contrast toggle, Reduced Motion / Reduced Transparency, `MenuDensityStyle`, logical day cutoff, base/custom task tags, and notification preferences.
+- **Server Controls** *(visible only when connected)*: Live/24h host telemetry with Meridian-style silent auto-polling (`1s | 5s | 10s | Custom`, default `1s`, no `Manual`) in `MenuViewModel`, backed by a 5-minute `SAMPLE_MIN_INTERVAL_MS` throttle (`recordSampleIfDue`) in `server/src/services/hostHealthService.ts` protecting the 24h average ring buffer; fan speed control; allowlisted systemd services (chip flows using `TuduChipFlowRow` + `compactVerticalApron`); top processes; and typed-confirmation power controls (`RESTART` / `REBOOT` / `SHUTDOWN`).
+- **Preferences:** Theme polarity (`Dark Charcoal`, `Light Porcelain`, `System`), **Glass Clarity** (`Regular | Tinted | Solid` — enforcing Light Porcelain APCA `|Lc| >= 75` / WCAG `>= 4.5:1` scrim floors `0.82` / `0.86` adaptive / `0.90` / `0.98`), High-Contrast toggle, Reduced Motion / Reduced Transparency, `MenuDensityStyle`, logical day cutoff, base/custom task tags, and notification preferences.
 - **Settings:** Domain-specific controls including Focus window/breaks/late-start grace window, **Spend Settings (`14` synced fields)**, Android Setup Checklist, and Raw Notification Capture Log.
 
 ---

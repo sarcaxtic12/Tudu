@@ -1,5 +1,16 @@
 package com.hyder.tudu.core.designsystem
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -8,7 +19,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
@@ -19,7 +29,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
@@ -32,14 +41,26 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.hyder.tudu.tactile.compose.glass.LiquidGlassRimProfile
+import com.hyder.tudu.tactile.compose.motion.LocalTactileHaptics
+import com.hyder.tudu.tactile.compose.motion.LocalTactileReducedMotion
+import com.hyder.tudu.tactile.compose.motion.LocalTuduAnimationEngine
+import com.hyder.tudu.tactile.compose.motion.toComposeSpec
+import com.hyder.tudu.tactile.compose.overlay.LocalTuduModalOverlayHost
+import com.hyder.tudu.tactile.compose.overlay.TuduOverlayModal
+import com.hyder.tudu.tactile.compose.shape.ContinuousSquircleShape
+import com.hyder.tudu.tactile.haptics.HapticToken
+import com.hyder.tudu.tactile.tokens.TactileTokens
 import kotlin.time.Clock
 import kotlin.time.ExperimentalTime
 
@@ -345,9 +366,33 @@ fun TuduDatePickerField(
 }
 
 /**
- * Liquid Glass Calendar Dialog (`androidx.compose.ui.window.Dialog`) with month/year navigation,
- * quick chips (`Today`, `Tomorrow`, `Next week`, `Clear`), 7-column calendar grid with circular
- * selected-day pill and today outline ring, and `Cancel` / `Done` pills.
+ * Hosts picker modals inside [LocalTuduModalOverlayHost] when available so live blurred and
+ * refracted Liquid Glass renders behind the modal; falls back to [Dialog] only when no overlay
+ * host is provided.
+ */
+@Composable
+private fun TuduPickerModalHost(
+    onDismiss: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    if (LocalTuduModalOverlayHost.current != null) {
+        TuduOverlayModal(
+            onDismissRequest = onDismiss,
+            content = content,
+        )
+    } else {
+        Dialog(
+            onDismissRequest = onDismiss,
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+            content = content,
+        )
+    }
+}
+
+/**
+ * Liquid Glass Calendar Modal rendered via [TuduOverlayModal] (with [Dialog] fallback) with
+ * directional month slide/scale/fade animations driven by [LocalTuduAnimationEngine.current.calendar],
+ * animated selected-day pill, quick chips, and `Cancel` / `Done` pills.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -359,7 +404,10 @@ fun TuduDatePickerModal(
     allowClear: Boolean = true,
 ) {
     val colors = AppTheme.colors
-    val haptics = LocalTuduHaptics.current
+    val calendarConfig = LocalTuduAnimationEngine.current.calendar
+    val reducedMotion = LocalTactileReducedMotion.current || AppTheme.motion.reducedMotion
+    val tactileHaptics = LocalTactileHaptics.current
+    val legacyHaptics = LocalTuduHaptics.current
     val resolvedToday = remember(todayIso) { parseIsoDate(todayIso) ?: currentUtcCalendarDate() }
     val resolvedTodayIso = remember(resolvedToday) { resolvedToday.toIsoString() }
     val initialDate = remember(initialIso) { parseIsoDate(initialIso) }
@@ -371,28 +419,44 @@ fun TuduDatePickerModal(
     var displayMonth by remember(initialIso, resolvedToday) {
         mutableIntStateOf((initialDate ?: resolvedToday).month)
     }
+    var monthDirection by remember { mutableIntStateOf(1) }
 
-    val totalDays = daysInMonth(displayYear, displayMonth)
-    val startOffset = firstDayOfWeekInMonth(displayYear, displayMonth)
-    val monthHeaderText = "${MONTH_FULL_NAMES[displayMonth - 1]} $displayYear"
+    fun navigateToMonth(targetYear: Int, targetMonth: Int) {
+        val currentKey = displayYear * 12 + displayMonth
+        val targetKey = targetYear * 12 + targetMonth
+        if (targetKey != currentKey) {
+            monthDirection = if (targetKey > currentKey) 1 else -1
+            displayYear = targetYear
+            displayMonth = targetMonth
+        }
+    }
+
     val tomorrowIso = remember(resolvedTodayIso) { addDaysToIsoDate(resolvedTodayIso, 1) }
     val nextWeekIso = remember(resolvedTodayIso) { addDaysToIsoDate(resolvedTodayIso, 7) }
+    val modalShape = ContinuousSquircleShape(
+        radius = TactileTokens.RadiusDp.sheetTop.dp,
+        smoothing = TactileTokens.Shape.cornerSmoothing,
+    )
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-    ) {
+    TuduPickerModalHost(onDismiss = onDismiss) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
                 .widthIn(max = 380.dp)
                 .liquidGlassSurface(
-                    shape = RoundedCornerShape(28.dp),
+                    shape = modalShape,
                     baseColor = colors.bgSurface1.copy(alpha = 0.96f),
                     rimColor = colors.borderGlassRim,
                     borderWidth = 1.dp,
                     blurRadius = AppTheme.spacing.modalBackdropBlurRadius,
+                    rimProfile = LiquidGlassRimProfile.SMOOTH,
+                    cornerRadius = TactileTokens.RadiusDp.sheetTop.dp,
+                )
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {},
                 )
                 .padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -405,6 +469,8 @@ fun TuduDatePickerModal(
             ) {
                 TuduPill(
                     onClick = {
+                        performTactileOrLegacyHaptic(tactileHaptics, legacyHaptics, calendarConfig.selectHaptic)
+                        monthDirection = -1
                         if (displayMonth == 1) {
                             displayMonth = 12
                             displayYear -= 1
@@ -417,13 +483,36 @@ fun TuduDatePickerModal(
                     leadingGlyph = TuduIconGlyph.CHEVRON_LEFT,
                     contentDescription = "Previous month",
                 )
-                BasicText(
-                    text = monthHeaderText,
-                    style = AppTheme.typography.titleLg.tabular().copy(color = colors.textPrimary),
-                    maxLines = 1,
-                )
+                AnimatedContent(
+                    targetState = displayYear to displayMonth,
+                    transitionSpec = {
+                        if (reducedMotion) {
+                            fadeIn(snap()) togetherWith fadeOut(snap())
+                        } else {
+                            val slideSpec = calendarConfig.monthSlideSpring.toComposeSpec<IntOffset>(false)
+                            val scaleSpec = calendarConfig.monthSlideSpring.toComposeSpec<Float>(false)
+                            val fadeSpec = calendarConfig.monthFadeSpring.toComposeSpec<Float>(false)
+                            val dir = monthDirection
+                            (slideInHorizontally(slideSpec) { w -> dir * (w / 3) } +
+                                scaleIn(scaleSpec, initialScale = calendarConfig.monthEnterScale) +
+                                fadeIn(fadeSpec)) togetherWith
+                                (slideOutHorizontally(slideSpec) { w -> -dir * (w / 3) } +
+                                    scaleOut(scaleSpec, targetScale = calendarConfig.monthEnterScale) +
+                                    fadeOut(fadeSpec))
+                        }.using(SizeTransform(clip = false))
+                    },
+                    label = "calendarMonthHeader",
+                ) { (year, month) ->
+                    BasicText(
+                        text = "${MONTH_FULL_NAMES[month - 1]} $year",
+                        style = AppTheme.typography.titleLg.tabular().copy(color = colors.textPrimary),
+                        maxLines = 1,
+                    )
+                }
                 TuduPill(
                     onClick = {
+                        performTactileOrLegacyHaptic(tactileHaptics, legacyHaptics, calendarConfig.selectHaptic)
+                        monthDirection = 1
                         if (displayMonth == 12) {
                             displayMonth = 1
                             displayYear += 1
@@ -439,36 +528,37 @@ fun TuduDatePickerModal(
             }
 
             // Quick chips: Today, Tomorrow, Next week, Clear
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+            TuduChipFlowRow(
+                horizontalSpacing = 6.dp,
+                verticalSpacing = 6.dp,
             ) {
                 TuduPill(
                     onClick = {
+                        performTactileOrLegacyHaptic(tactileHaptics, legacyHaptics, calendarConfig.selectHaptic)
                         selectedDate = resolvedToday
-                        displayYear = resolvedToday.year
-                        displayMonth = resolvedToday.month
+                        navigateToMonth(resolvedToday.year, resolvedToday.month)
                     },
                     size = TuduPillSize.SM,
                     variant = TuduPillVariant.TONAL,
                     label = "Today",
                     selected = selectedDate == resolvedToday,
+                    compactVerticalApron = true,
                 )
                 if (tomorrowIso != null) {
                     val tomorrowDate = parseIsoDate(tomorrowIso)
                     TuduPill(
                         onClick = {
                             if (tomorrowDate != null) {
+                                performTactileOrLegacyHaptic(tactileHaptics, legacyHaptics, calendarConfig.selectHaptic)
                                 selectedDate = tomorrowDate
-                                displayYear = tomorrowDate.year
-                                displayMonth = tomorrowDate.month
+                                navigateToMonth(tomorrowDate.year, tomorrowDate.month)
                             }
                         },
                         size = TuduPillSize.SM,
                         variant = TuduPillVariant.TONAL,
                         label = "Tomorrow",
                         selected = selectedDate == tomorrowDate,
+                        compactVerticalApron = true,
                     )
                 }
                 if (nextWeekIso != null) {
@@ -476,24 +566,29 @@ fun TuduDatePickerModal(
                     TuduPill(
                         onClick = {
                             if (nextWeekDate != null) {
+                                performTactileOrLegacyHaptic(tactileHaptics, legacyHaptics, calendarConfig.selectHaptic)
                                 selectedDate = nextWeekDate
-                                displayYear = nextWeekDate.year
-                                displayMonth = nextWeekDate.month
+                                navigateToMonth(nextWeekDate.year, nextWeekDate.month)
                             }
                         },
                         size = TuduPillSize.SM,
                         variant = TuduPillVariant.TONAL,
                         label = "Next week",
                         selected = selectedDate == nextWeekDate,
+                        compactVerticalApron = true,
                     )
                 }
                 if (allowClear) {
                     TuduPill(
-                        onClick = { selectedDate = null },
+                        onClick = {
+                            performTactileOrLegacyHaptic(tactileHaptics, legacyHaptics, calendarConfig.selectHaptic)
+                            selectedDate = null
+                        },
                         size = TuduPillSize.SM,
                         variant = TuduPillVariant.OUTLINED,
                         label = "Clear",
                         selected = selectedDate == null,
+                        compactVerticalApron = true,
                     )
                 }
             }
@@ -516,72 +611,119 @@ fun TuduDatePickerModal(
                 }
             }
 
-            // 7-column calendar grid
-            val totalCells = startOffset + totalDays
-            val rowCount = (totalCells + 6) / 7
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                for (row in 0 until rowCount) {
-                    Row(modifier = Modifier.fillMaxWidth()) {
-                        for (col in 0 until 7) {
-                            val cellIndex = row * 7 + col
-                            val dayNum = cellIndex - startOffset + 1
-                            if (dayNum in 1..totalDays) {
-                                val cellDate = TuduCalendarDate(displayYear, displayMonth, dayNum)
-                                val isSelected = selectedDate == cellDate
-                                val isToday = resolvedToday == cellDate
-                                val cellInteraction = remember(cellDate) { MutableInteractionSource() }
+            // Animated 7-column calendar grid with directional slide + 0.97f depth scale + fade
+            AnimatedContent(
+                targetState = displayYear to displayMonth,
+                transitionSpec = {
+                    if (reducedMotion) {
+                        fadeIn(snap()) togetherWith fadeOut(snap())
+                    } else {
+                        val slideSpec = calendarConfig.monthSlideSpring.toComposeSpec<IntOffset>(false)
+                        val scaleSpec = calendarConfig.monthSlideSpring.toComposeSpec<Float>(false)
+                        val fadeSpec = calendarConfig.monthFadeSpring.toComposeSpec<Float>(false)
+                        val dir = monthDirection
+                        (slideInHorizontally(slideSpec) { w -> dir * (w / 4) } +
+                            scaleIn(scaleSpec, initialScale = calendarConfig.monthEnterScale) +
+                            fadeIn(fadeSpec)) togetherWith
+                            (slideOutHorizontally(slideSpec) { w -> -dir * (w / 4) } +
+                                scaleOut(scaleSpec, targetScale = calendarConfig.monthEnterScale) +
+                                fadeOut(fadeSpec))
+                    }.using(SizeTransform(clip = true))
+                },
+                label = "calendarMonthGrid",
+            ) { (gridYear, gridMonth) ->
+                val totalDays = daysInMonth(gridYear, gridMonth)
+                val startOffset = firstDayOfWeekInMonth(gridYear, gridMonth)
+                val totalCells = startOffset + totalDays
+                val rowCount = (totalCells + 6) / 7
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    for (row in 0 until rowCount) {
+                        Row(modifier = Modifier.fillMaxWidth()) {
+                            for (col in 0 until 7) {
+                                val cellIndex = row * 7 + col
+                                val dayNum = cellIndex - startOffset + 1
+                                if (dayNum in 1..totalDays) {
+                                    val cellDate = TuduCalendarDate(gridYear, gridMonth, dayNum)
+                                    val isSelected = selectedDate == cellDate
+                                    val isToday = resolvedToday == cellDate
+                                    val cellInteraction = remember(cellDate) { MutableInteractionSource() }
+                                    val selectionScaleState = animateFloatAsState(
+                                        targetValue = if (isSelected) 1f else 0.72f,
+                                        animationSpec = calendarConfig.daySelectionSpring.toComposeSpec(reducedMotion),
+                                        label = "daySelectionScale",
+                                    )
+                                    val selectionAlphaState = animateFloatAsState(
+                                        targetValue = if (isSelected) 1f else 0f,
+                                        animationSpec = calendarConfig.monthFadeSpring.toComposeSpec(reducedMotion),
+                                        label = "daySelectionAlpha",
+                                    )
 
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(42.dp)
-                                        .clickable(
-                                            interactionSource = cellInteraction,
-                                            indication = null,
-                                            role = Role.Button,
-                                            onClick = {
-                                                haptics.lightTick()
-                                                selectedDate = cellDate
-                                            },
-                                        ),
-                                    contentAlignment = Alignment.Center,
-                                ) {
                                     Box(
                                         modifier = Modifier
-                                            .size(36.dp)
-                                            .pillMotionFeedback(
+                                            .weight(1f)
+                                            .height(42.dp)
+                                            .clickable(
                                                 interactionSource = cellInteraction,
-                                                preset = PillAnimationPreset.POP,
-                                                shape = CircleShape,
-                                            )
-                                            .clip(CircleShape)
-                                            .background(
-                                                color = if (isSelected) colors.primaryAction else Color.Transparent,
-                                                shape = CircleShape,
-                                            )
-                                            .then(
-                                                if (isToday && !isSelected) {
-                                                    Modifier.border(1.5.dp, colors.accentPrimary, CircleShape)
-                                                } else {
-                                                    Modifier
+                                                indication = null,
+                                                role = Role.Button,
+                                                onClick = {
+                                                    performTactileOrLegacyHaptic(
+                                                        tactileHaptics,
+                                                        legacyHaptics,
+                                                        calendarConfig.selectHaptic,
+                                                    )
+                                                    selectedDate = cellDate
                                                 },
                                             ),
                                         contentAlignment = Alignment.Center,
                                     ) {
-                                        BasicText(
-                                            text = dayNum.toString(),
-                                            style = AppTheme.typography.labelMd.tabular().copy(
-                                                color = if (isSelected) colors.onPrimaryAction else colors.textPrimary,
-                                            ),
-                                            maxLines = 1,
+                                        // Animated selected day indicator deferred to graphicsLayer
+                                        Box(
+                                            modifier = Modifier
+                                                .size(36.dp)
+                                                .graphicsLayer {
+                                                    val s = selectionScaleState.value
+                                                    scaleX = s
+                                                    scaleY = s
+                                                    alpha = selectionAlphaState.value
+                                                }
+                                                .clip(CircleShape)
+                                                .background(colors.primaryAction, CircleShape),
                                         )
+
+                                        Box(
+                                            modifier = Modifier
+                                                .size(36.dp)
+                                                .pillMotionFeedback(
+                                                    interactionSource = cellInteraction,
+                                                    preset = PillAnimationPreset.POP,
+                                                    shape = CircleShape,
+                                                )
+                                                .clip(CircleShape)
+                                                .then(
+                                                    if (isToday && !isSelected) {
+                                                        Modifier.border(1.5.dp, colors.accentPrimary, CircleShape)
+                                                    } else {
+                                                        Modifier
+                                                    },
+                                                ),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            BasicText(
+                                                text = dayNum.toString(),
+                                                style = AppTheme.typography.labelMd.tabular().copy(
+                                                    color = if (isSelected) colors.onPrimaryAction else colors.textPrimary,
+                                                ),
+                                                maxLines = 1,
+                                            )
+                                        }
                                     }
+                                } else {
+                                    Spacer(modifier = Modifier.weight(1f).height(42.dp))
                                 }
-                            } else {
-                                Spacer(modifier = Modifier.weight(1f).height(42.dp))
                             }
                         }
                     }
@@ -733,22 +875,30 @@ fun TuduTimePickerModal(
     val currentHour24 = toHour24(hour12, isPm)
     val currentTime24h = formatTime24h(currentHour24, minute)
     val currentTime12h = formatTime12h(currentHour24, minute)
+    val modalShape = ContinuousSquircleShape(
+        radius = TactileTokens.RadiusDp.sheetTop.dp,
+        smoothing = TactileTokens.Shape.cornerSmoothing,
+    )
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-    ) {
+    TuduPickerModalHost(onDismiss = onDismiss) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
                 .widthIn(max = 380.dp)
                 .liquidGlassSurface(
-                    shape = RoundedCornerShape(28.dp),
+                    shape = modalShape,
                     baseColor = colors.bgSurface1.copy(alpha = 0.96f),
                     rimColor = colors.borderGlassRim,
                     borderWidth = 1.dp,
                     blurRadius = AppTheme.spacing.modalBackdropBlurRadius,
+                    rimProfile = LiquidGlassRimProfile.SMOOTH,
+                    cornerRadius = TactileTokens.RadiusDp.sheetTop.dp,
+                )
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {},
                 )
                 .padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -771,10 +921,9 @@ fun TuduTimePickerModal(
             }
 
             // Quick presets
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+            TuduChipFlowRow(
+                horizontalSpacing = 6.dp,
+                verticalSpacing = 6.dp,
             ) {
                 TIME_QUICK_PRESETS.forEach { (presetLabel, presetTime) ->
                     val isSelected = currentHour24 == presetTime.hour24 && minute == presetTime.minute
@@ -789,6 +938,7 @@ fun TuduTimePickerModal(
                         variant = TuduPillVariant.TONAL,
                         label = presetLabel,
                         selected = isSelected,
+                        compactVerticalApron = true,
                     )
                 }
             }

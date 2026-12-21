@@ -63,6 +63,7 @@ import com.hyder.tudu.shared.MoneyFormatter
 import com.hyder.tudu.shared.OverspendHandling
 import com.hyder.tudu.shared.SpendSettingsConfig
 import com.hyder.tudu.shared.Temporal
+import com.hyder.tudu.tactile.compose.overlay.TuduOverlayModal
 
 private val DAILY_ALLOWANCE_PRESETS: List<Long?> = listOf(2_000L, 2_500L, 3_000L, 4_000L, 5_000L, null)
 private val MONTHLY_CAP_PRESETS: List<Long?> = listOf(45_000L, 55_000L, 65_000L, 80_000L, 100_000L, null)
@@ -820,27 +821,20 @@ fun SpendSettingsScreen(
             }
         }
 
-        // Explicit Reset Confirmation Dialog Overlay
+        // Explicit Reset Confirmation Dialog Overlay (rendered via root TuduOverlayModal for live glass backdrop)
         if (showResetConfirm) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(colors.bgOuter.copy(alpha = 0.76f))
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = { showResetConfirm = false },
-                    )
-                    .padding(horizontal = 20.dp),
-                contentAlignment = Alignment.Center,
+            TuduOverlayModal(
+                onDismissRequest = { showResetConfirm = false },
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .padding(horizontal = 20.dp)
                         .liquidGlassSurface(
                             shape = AppTheme.shapes.card,
-                            baseColor = colors.bgSurface1.copy(alpha = 0.98f),
+                            baseColor = colors.bgSurface1.copy(alpha = 0.96f),
                             rimColor = colors.alertAccent.copy(alpha = 0.45f),
+                            blurRadius = AppTheme.spacing.dockGlassBlurRadius,
                         )
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },

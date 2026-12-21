@@ -30,6 +30,7 @@ import com.hyder.tudu.shared.UuidV7
 import com.hyder.tudu.shared.WorkspaceSnapshotBridge
 import com.hyder.tudu.shared.sync.MutableServerEndpointProvider
 import com.hyder.tudu.shared.sync.TuduSyncApiClient
+import com.hyder.tudu.tactile.compose.glass.GlassClarity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -93,6 +94,7 @@ data class MenuUiState(
     val serverHealthError: String? = null,
     val serverControlBusy: Boolean = false,
     val serverControlMessage: String? = null,
+    val serverRefreshIntervalSeconds: Int = 1,
     // Preferences (17)
     val defaultReminderPreset: ReminderPreset = ReminderPreset.OFF,
     val autoOrderByPriority: Boolean = true,
@@ -111,6 +113,7 @@ data class MenuUiState(
     val highContrast: Boolean = false,
     val reducedMotion: Boolean = false,
     val reducedTransparency: Boolean = false,
+    val glassClarity: GlassClarity = GlassClarity.REGULAR,
     val hapticsAndChimes: Boolean = true,
     val dockBadgeCounts: Boolean = true,
     val permissions: OsPermissionsStatus = OsPermissionsStatus(),
@@ -210,6 +213,7 @@ class MenuViewModel(
 ) {
     private var explicitReducedMotionOverride: Boolean? = preferencesStore?.load()?.reducedMotionOverride
     private val settingsWriteMutex = Mutex()
+    private var isHealthPollInFlight: Boolean = false
 
     private val _uiState = MutableStateFlow(loadInitialState())
     val uiState: StateFlow<MenuUiState> = _uiState.asStateFlow()
@@ -240,6 +244,8 @@ class MenuViewModel(
             highContrast = prefs.highContrast,
             reducedMotion = prefs.reducedMotionOverride ?: systemReducedMotion,
             reducedTransparency = prefs.reducedTransparency,
+            glassClarity = parseGlassClarity(prefs.glassClarity),
+            serverRefreshIntervalSeconds = prefs.serverRefreshIntervalSeconds.coerceIn(1, 300),
             permissions = permissionsBridge?.getStatus() ?: OsPermissionsStatus(),
             ignoreKeywords = prefs.ignoreKeywords,
             paymentInstruments = PaymentInstrumentConfig.parseList(prefs.paymentInstrumentsJson),
@@ -275,6 +281,8 @@ class MenuViewModel(
                         highContrast = doc.appSettings.highContrast,
                         reducedMotion = doc.appSettings.reducedMotionOverride ?: systemReducedMotion,
                         reducedTransparency = doc.appSettings.reducedTransparency,
+                        glassClarity = parseGlassClarity(doc.appSettings.glassClarity),
+                        serverRefreshIntervalSeconds = doc.appSettings.serverRefreshIntervalSeconds.coerceIn(1, 300),
                         hapticsAndChimes = doc.appSettings.hapticsEnabled,
                         dockBadgeCounts = doc.appSettings.dockBadgeCounts,
                         lastBackupAtUtc = doc.appSettings.lastBackupAtUtc ?: state.lastBackupAtUtc,
@@ -722,31 +730,44 @@ class MenuViewModel(
 
     // --- Server Controls ---
 
-    fun refreshServerHealth() {
-        if (_uiState.value.serverHealthLoading) return
-        _uiState.update { it.copy(serverHealthLoading = true, serverHealthError = null) }
+    fun setServerRefreshIntervalSeconds(seconds: Int) {
+        val clamped = seconds.coerceIn(1, 300)
+        updateLocalPrefs { it.copy(serverRefreshIntervalSeconds = clamped) }
+        persistAppSettings { it.copy(serverRefreshIntervalSeconds = clamped) }
+    }
+
+    fun refreshServerHealth(silent: Boolean = false) {
+        if (isHealthPollInFlight) return
+        isHealthPollInFlight = true
+        if (!silent) {
+            _uiState.update { it.copy(serverHealthLoading = true, serverHealthError = null) }
+        }
         scope.launch {
-            val res = serverControlBridge.fetchServerHealth()
-            res.fold(
-                onSuccess = { report ->
-                    _uiState.update {
-                        it.copy(
-                            serverHealthReport = report,
-                            serverHealthLoading = false,
-                            serverHealthError = null,
-                            isServerConnected = true,
-                        )
-                    }
-                },
-                onFailure = { err ->
-                    _uiState.update {
-                        it.copy(
-                            serverHealthLoading = false,
-                            serverHealthError = err.message ?: "Failed to load server health",
-                        )
-                    }
-                },
-            )
+            try {
+                val res = serverControlBridge.fetchServerHealth()
+                res.fold(
+                    onSuccess = { report ->
+                        _uiState.update { cur ->
+                            cur.copy(
+                                serverHealthReport = report,
+                                serverHealthLoading = if (silent) cur.serverHealthLoading else false,
+                                serverHealthError = null,
+                                isServerConnected = true,
+                            )
+                        }
+                    },
+                    onFailure = { err ->
+                        _uiState.update { cur ->
+                            cur.copy(
+                                serverHealthLoading = if (silent) cur.serverHealthLoading else false,
+                                serverHealthError = err.message ?: "Failed to load server health",
+                            )
+                        }
+                    },
+                )
+            } finally {
+                isHealthPollInFlight = false
+            }
         }
     }
 
@@ -1072,6 +1093,8 @@ class MenuViewModel(
                     highContrast = false,
                     reducedMotion = systemReducedMotion,
                     reducedTransparency = false,
+                    glassClarity = GlassClarity.REGULAR,
+                    serverRefreshIntervalSeconds = 1,
                     hapticsAndChimes = true,
                     dockBadgeCounts = true,
                     ignoreKeywords = emptyList(),
@@ -1178,6 +1201,11 @@ class MenuViewModel(
     fun setReducedTransparency(enabled: Boolean) {
         updateLocalPrefs { it.copy(reducedTransparency = enabled) }
         persistAppSettings { it.copy(reducedTransparency = enabled) }
+    }
+
+    fun setGlassClarity(clarity: GlassClarity) {
+        updateLocalPrefs { it.copy(glassClarity = clarity) }
+        persistAppSettings { it.copy(glassClarity = clarity.name) }
     }
 
     fun setHapticsAndChimes(enabled: Boolean) {
@@ -1367,6 +1395,8 @@ class MenuViewModel(
             highContrast = next.highContrast,
             reducedMotionOverride = explicitReducedMotionOverride,
             reducedTransparency = next.reducedTransparency,
+            glassClarity = next.glassClarity.name,
+            serverRefreshIntervalSeconds = next.serverRefreshIntervalSeconds.coerceIn(1, 300),
             logicalDayCutoffHour = next.logicalDayCutoffHour,
             lateStartSilentThresholdMinutes = next.lateStartSilentThresholdMinutes,
             lateStartDefaultAction = next.lateStartDefaultAction,
@@ -1409,5 +1439,11 @@ class MenuViewModel(
     private fun parseScheduleMode(raw: String): ScheduleMode = when (raw.trim().uppercase()) {
         "FOCUS", "CONSECUTIVE" -> ScheduleMode.FOCUS
         else -> ScheduleMode.ROUND_ROBIN
+    }
+
+    private fun parseGlassClarity(raw: String?): GlassClarity = when (raw?.trim()?.uppercase()) {
+        "TINTED" -> GlassClarity.TINTED
+        "SOLID" -> GlassClarity.SOLID
+        else -> GlassClarity.REGULAR
     }
 }

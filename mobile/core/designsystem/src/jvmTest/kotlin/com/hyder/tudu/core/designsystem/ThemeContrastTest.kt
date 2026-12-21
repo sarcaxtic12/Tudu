@@ -1,6 +1,10 @@
 package com.hyder.tudu.core.designsystem
 
 import androidx.compose.ui.graphics.Color
+import com.hyder.tudu.tactile.compose.glass.GlassClarity
+import com.hyder.tudu.tactile.compose.glass.GlassRenderTier
+import com.hyder.tudu.tactile.compose.glass.resolveGlassScrimAlpha
+import com.hyder.tudu.tactile.tokens.TactileTokens
 import kotlin.math.abs
 import kotlin.math.cbrt
 import kotlin.math.max
@@ -150,6 +154,65 @@ class ThemeContrastTest {
             val sat = hslSaturation(color)
             assertTrue(sat <= 0.55, "DarkCharcoal $name saturation $sat exceeds calm anti-neon ceiling 0.55")
         }
+    }
+
+    @Test
+    fun liquidGlassWorstCaseCompositedScrimMeetsApcaAndWcagThresholds() {
+        // Light Porcelain 0.82 regular & 0.86 adaptive scrim over dark #1F1F23 backdrop
+        val darkBackdrop = Color(0xFF1F1F23)
+        val lightRegularAlpha = resolveGlassScrimAlpha(
+            isDarkTheme = false,
+            clarity = GlassClarity.REGULAR,
+            tier = GlassRenderTier.HIGH,
+            hasDarkBackdropBleed = false,
+        )
+        val lightAdaptiveAlpha = resolveGlassScrimAlpha(
+            isDarkTheme = false,
+            clarity = GlassClarity.REGULAR,
+            tier = GlassRenderTier.HIGH,
+            hasDarkBackdropBleed = true,
+        )
+        assertTrue(lightRegularAlpha >= 0.82f, "Light Porcelain regular scrim alpha must be >= 0.82, was $lightRegularAlpha")
+        assertTrue(lightAdaptiveAlpha >= 0.86f, "Light Porcelain adaptive scrim alpha must be >= 0.86, was $lightAdaptiveAlpha")
+
+        for ((label, alpha) in listOf("regular (0.82)" to lightRegularAlpha, "adaptive (0.86)" to lightAdaptiveAlpha)) {
+            val compositedBg = compositeOver(LightPorcelainColors.bgSurface1, alpha, darkBackdrop)
+            val apca = abs(apcaLc(LightPorcelainColors.textPrimary, compositedBg))
+            val wcag = wcagContrastRatio(LightPorcelainColors.textPrimary, compositedBg)
+            assertTrue(apca >= 75.0, "Light Porcelain $label over #1F1F23 APCA |Lc| expected >= 75, was $apca")
+            assertTrue(wcag >= 4.5, "Light Porcelain $label over #1F1F23 WCAG expected >= 4.5, was $wcag")
+        }
+
+        // Dark Charcoal 0.68 regular scrim over brightest accents #C4D0E0 and #C2A6BC
+        val darkRegularAlpha = resolveGlassScrimAlpha(
+            isDarkTheme = true,
+            clarity = GlassClarity.REGULAR,
+            tier = GlassRenderTier.HIGH,
+        )
+        assertTrue(darkRegularAlpha >= TactileTokens.Glass.darkRegularAlpha)
+
+        val brightBackdrops = listOf(
+            "#C4D0E0" to Color(0xFFC4D0E0),
+            "#C2A6BC" to Color(0xFFC2A6BC),
+        )
+        for ((backdropName, backdropColor) in brightBackdrops) {
+            val compositedBg = compositeOver(DarkCharcoalColors.bgSurface1, darkRegularAlpha, backdropColor)
+            val apca = abs(apcaLc(DarkCharcoalColors.textPrimary, compositedBg))
+            val wcag = wcagContrastRatio(DarkCharcoalColors.textPrimary, compositedBg)
+            assertTrue(apca >= 75.0, "Dark Charcoal 0.68 over $backdropName APCA |Lc| expected >= 75, was $apca")
+            assertTrue(wcag >= 4.5, "Dark Charcoal 0.68 over $backdropName WCAG expected >= 4.5, was $wcag")
+        }
+    }
+
+    private fun compositeOver(fg: Color, alpha: Float, bg: Color): Color {
+        val a = alpha.coerceIn(0f, 1f)
+        val inv = 1f - a
+        return Color(
+            red = (fg.red * a + bg.red * inv).coerceIn(0f, 1f),
+            green = (fg.green * a + bg.green * inv).coerceIn(0f, 1f),
+            blue = (fg.blue * a + bg.blue * inv).coerceIn(0f, 1f),
+            alpha = 1f,
+        )
     }
 
     // --- Pure-Kotlin Color Science Helpers ---

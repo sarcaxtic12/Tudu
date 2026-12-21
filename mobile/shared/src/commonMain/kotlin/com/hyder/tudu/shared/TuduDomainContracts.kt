@@ -209,6 +209,8 @@ data class UserPreferencesSnapshot(
     val bankedSavingsYtdMinor: Long = 0L,
     val settledMonths: Set<String> = emptySet(),
     val redactedNotificationCount: Int = 0,
+    val glassClarity: String = "REGULAR", // REGULAR | TINTED | SOLID
+    val serverRefreshIntervalSeconds: Int = 1, // clamped 1..300
 )
 
 interface AppPreferencesStore {
@@ -326,6 +328,8 @@ data class AppUiSettings(
     @SerialName("haptics_enabled") val hapticsEnabled: Boolean = true,
     @SerialName("dock_badge_counts") val dockBadgeCounts: Boolean = true,
     @SerialName("last_backup_at_utc") val lastBackupAtUtc: Long? = null,
+    @SerialName("glass_clarity") val glassClarity: String = "REGULAR",
+    @SerialName("server_refresh_interval_seconds") val serverRefreshIntervalSeconds: Int = 1,
 ) {
     val resolvedMenuStyle: MenuStyleWire get() = MenuStyleWire.fromWire(menuStyle)
 }

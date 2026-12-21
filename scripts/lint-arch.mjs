@@ -3,11 +3,10 @@
  * Deterministic architectural & boundary fitness gate for Tudu.
  * Checks:
  *  (a) Material 3 boundary:
- *      - material-icons-extended / compose.materialIconsExtended are forbidden in ALL mobile UI modules
- *        (including mobile/core/designsystem).
- *      - Material 3 imports/deps are allowed strictly internally inside mobile/core/designsystem/
- *        and forbidden in mobile/composeApp/ and mobile/feature* modules.
- *      - mobile/core/designsystem/build.gradle.kts must NEVER expose Material 3 via api(...).
+ *      - androidx.compose.material3, compose.material3, compose-material3, and
+ *        material-icons-extended / compose.materialIconsExtended are forbidden in ALL mobile
+ *        modules (mobile/tactile/, mobile/core/designsystem/, mobile/composeApp/,
+ *        mobile/androidApp/, mobile/feature*).
  *  (b) Zero hardcoded secrets or personal local host paths across tracked repo files.
  *  (c) Zero process.env reads in server/src outside server/src/config.ts and server/src/index.ts.
  */
@@ -106,30 +105,21 @@ walk(ROOT, (fullPath) => {
   const content = fs.readFileSync(fullPath, 'utf8');
   const lines = content.split(/\r?\n/);
 
-  // Rule (a): Material 3 boundary across mobile UI modules
-  const isDesignSystem = rel.startsWith('mobile/core/designsystem/');
-  const isConsumerMobileUi =
+  // Rule (a): Material 3 forbidden across ALL mobile modules
+  const isMobileModule =
+    rel.startsWith('mobile/tactile/') ||
+    rel.startsWith('mobile/core/designsystem/') ||
     rel.startsWith('mobile/composeApp/') ||
+    rel.startsWith('mobile/androidApp/') ||
     rel.startsWith('mobile/feature');
 
-  if ((isDesignSystem || isConsumerMobileUi) && (rel.endsWith('.kt') || rel.endsWith('.kts'))) {
+  if (isMobileModule && (rel.endsWith('.kt') || rel.endsWith('.kts'))) {
     lines.forEach((line, idx) => {
       const trimmed = line.trim();
       if (trimmed.startsWith('//') || trimmed.startsWith('*')) return;
-      if (isDesignSystem) {
-        for (const pattern of MATERIAL_ICONS_EXTENDED_PATTERNS) {
-          if (pattern.test(line)) {
-            report('NO-MATERIAL-ICONS', rel, idx + 1, `Forbidden material-icons-extended reference: ${trimmed}`);
-          }
-        }
-        if (rel === 'mobile/core/designsystem/build.gradle.kts' && MATERIAL3_API_LEAK_PATTERN.test(line)) {
-          report('NO-MATERIAL3-API-LEAK', rel, idx + 1, `Material 3 must use implementation(), never api(): ${trimmed}`);
-        }
-      } else {
-        for (const pattern of MATERIAL3_PATTERNS) {
-          if (pattern.test(line)) {
-            report('NO-MATERIAL3', rel, idx + 1, `Forbidden Material 3 reference: ${trimmed}`);
-          }
+      for (const pattern of MATERIAL3_PATTERNS) {
+        if (pattern.test(line)) {
+          report('NO-MATERIAL3', rel, idx + 1, `Forbidden Material 3 reference: ${trimmed}`);
         }
       }
     });

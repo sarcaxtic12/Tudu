@@ -24,7 +24,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -54,6 +56,7 @@ import com.hyder.tudu.data.CORE_SPEND_CATEGORIES
 import com.hyder.tudu.shared.CurrencyCode
 import com.hyder.tudu.shared.MoneyFormatter
 import com.hyder.tudu.shared.Temporal
+import com.hyder.tudu.tactile.compose.motion.TuduRollingNumberText
 import kotlin.math.roundToInt
 
 /**
@@ -127,16 +130,31 @@ fun PendingInboxSheet(
             }
 
             // Header Row: "Pending Review (N)" + 1-tap "Approve All" + Close
+            var previousPendingCount by remember { mutableIntStateOf(pendingCount) }
+            val pendingRollDirection = pendingCount.compareTo(previousPendingCount)
+            SideEffect { previousPendingCount = pendingCount }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    BasicText(
-                        text = "Pending Review ($pendingCount)",
-                        style = AppTheme.typography.headlineMd.tabular().copy(color = colors.textPrimary),
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        BasicText(
+                            text = "Pending Review (",
+                            style = AppTheme.typography.headlineMd.tabular().copy(color = colors.textPrimary),
+                        )
+                        TuduRollingNumberText(
+                            value = pendingCount.toString(),
+                            numericDirection = pendingRollDirection,
+                            style = AppTheme.typography.headlineMd,
+                            color = colors.textPrimary,
+                        )
+                        BasicText(
+                            text = ")",
+                            style = AppTheme.typography.headlineMd.tabular().copy(color = colors.textPrimary),
+                        )
+                    }
                     BasicText(
                         text = "Review captures & duplicate pairs before posting",
                         style = AppTheme.typography.labelMd.copy(color = colors.textMuted),

@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -13,6 +14,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.FlowRowScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -34,13 +38,10 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.SliderState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -62,9 +63,12 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
@@ -73,10 +77,19 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
+import com.hyder.tudu.tactile.compose.motion.LocalTactileHaptics
+import com.hyder.tudu.tactile.compose.motion.LocalTactileReducedMotion
+import com.hyder.tudu.tactile.compose.motion.LocalTuduAnimationEngine
+import com.hyder.tudu.tactile.compose.motion.toComposeSpec
+import com.hyder.tudu.tactile.compose.shape.ContinuousSquircleShape
+import com.hyder.tudu.tactile.haptics.HapticDebounceGate
+import com.hyder.tudu.tactile.haptics.HapticToken
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.floor
+import kotlin.math.round
 import kotlin.math.roundToInt
+import kotlin.time.TimeSource
 
 /**
  * Standardized pill size scale shared by all interactive and status pills.
@@ -192,6 +205,7 @@ fun TuduPill(
     contentDescription: String? = null,
     spreadContent: Boolean = false,
     fillWidth: Boolean = false,
+    compactVerticalApron: Boolean = false,
 ) {
     TuduPillCore(
         onClick = onClick,
@@ -217,6 +231,7 @@ fun TuduPill(
         role = Role.Button,
         spreadContent = spreadContent,
         fillWidth = fillWidth,
+        compactVerticalApron = compactVerticalApron,
     )
 }
 
@@ -245,9 +260,12 @@ private fun TuduPillCore(
     role: Role,
     spreadContent: Boolean = false,
     fillWidth: Boolean = false,
+    compactVerticalApron: Boolean = false,
 ) {
     val colors = AppTheme.colors
-    val haptics = LocalTuduHaptics.current
+    val tactileHaptics = LocalTactileHaptics.current
+    val legacyHaptics = LocalTuduHaptics.current
+    val buttonConfig = LocalTuduAnimationEngine.current.buttons
     val interactionSource = remember { MutableInteractionSource() }
     val isIconOnly = label == null && prefixLabel == null
     val isInteractive = onClick != null
@@ -347,10 +365,11 @@ private fun TuduPillCore(
             role = role,
             onClick = {
                 if (enableHaptics) {
-                    when (animationPreset) {
-                        PillAnimationPreset.SETTLE -> haptics.lightTick()
-                        PillAnimationPreset.POP, PillAnimationPreset.BOUNCE -> haptics.crispClick()
+                    val token = when (animationPreset) {
+                        PillAnimationPreset.SETTLE -> buttonConfig.pressHaptic
+                        PillAnimationPreset.POP, PillAnimationPreset.BOUNCE -> HapticToken.DETENT_TICK
                     }
+                    performTactileOrLegacyHaptic(tactileHaptics, legacyHaptics, token)
                 }
                 onClick()
             },
@@ -362,7 +381,7 @@ private fun TuduPillCore(
     val minTouch = size.touchTargetSize(AppTheme.spacing.minTouchTarget)
 
     if (isIconOnly) {
-        val touchSizeMod = if (isInteractive) {
+        val touchSizeMod = if (isInteractive && !compactVerticalApron) {
             Modifier.defaultMinSize(minWidth = minTouch, minHeight = minTouch)
         } else {
             Modifier
@@ -417,7 +436,7 @@ private fun TuduPillCore(
             }
         }
     } else {
-        val apronV = if (isInteractive && size.visualHeight < minTouch) {
+        val apronV = if (isInteractive && !compactVerticalApron && size.visualHeight < minTouch) {
             (minTouch - size.visualHeight) / 2
         } else {
             0.dp
@@ -732,14 +751,18 @@ fun <T> TuduSegmentedSwitcher(
     require(options.isNotEmpty()) { "TuduSegmentedSwitcher requires at least one option" }
     val colors = AppTheme.colors
     val motion = AppTheme.motion
-    val haptics = LocalTuduHaptics.current
+    val pagesConfig = LocalTuduAnimationEngine.current.pages
+    val reducedMotion = LocalTactileReducedMotion.current || motion.reducedMotion
+    val tactileHaptics = LocalTactileHaptics.current
+    val legacyHaptics = LocalTuduHaptics.current
     val scope = rememberCoroutineScope()
     val selectedIndex = options.indexOf(selectedOption).coerceAtLeast(0)
 
     val currentOptions by rememberUpdatedState(options)
     val currentSelectedOption by rememberUpdatedState(selectedOption)
     val currentOnSelect by rememberUpdatedState(onSelect)
-    val currentMotion by rememberUpdatedState(motion)
+    val currentPagesConfig by rememberUpdatedState(pagesConfig)
+    val currentReducedMotion by rememberUpdatedState(reducedMotion)
 
     val outerShape = if (compactRectangular) AppTheme.shapes.subCard else AppTheme.shapes.pill
     val innerShape = if (compactRectangular) AppTheme.shapes.segment else AppTheme.shapes.pill
@@ -749,11 +772,11 @@ fun <T> TuduSegmentedSwitcher(
     val lensIndex = remember { Animatable(selectedIndex.toFloat()) }
     var isDragging by remember { mutableStateOf(false) }
 
-    LaunchedEffect(selectedIndex, isDragging) {
+    LaunchedEffect(selectedIndex, isDragging, currentPagesConfig, currentReducedMotion) {
         if (!isDragging) {
             lensIndex.animateTo(
                 targetValue = selectedIndex.toFloat(),
-                animationSpec = currentMotion.resolve(currentMotion.spatialFast),
+                animationSpec = currentPagesConfig.navLensSpring.toComposeSpec(currentReducedMotion),
             )
         }
     }
@@ -811,7 +834,11 @@ fun <T> TuduSegmentedSwitcher(
                                 val nearest = next.roundToInt().coerceIn(0, currentOptions.lastIndex)
                                 if (nearest != lastCrossedIndex) {
                                     lastCrossedIndex = nearest
-                                    haptics.lightTick()
+                                    performTactileOrLegacyHaptic(
+                                        tactileHaptics,
+                                        legacyHaptics,
+                                        currentPagesConfig.tabChangeHaptic,
+                                    )
                                 }
                             }
                         },
@@ -826,7 +853,7 @@ fun <T> TuduSegmentedSwitcher(
                             scope.launch {
                                 lensIndex.animateTo(
                                     targetValue = targetIndex.toFloat(),
-                                    animationSpec = currentMotion.resolve(currentMotion.spatialFast),
+                                    animationSpec = currentPagesConfig.navLensSpring.toComposeSpec(currentReducedMotion),
                                 )
                                 isDragging = false
                             }
@@ -836,7 +863,7 @@ fun <T> TuduSegmentedSwitcher(
                             scope.launch {
                                 lensIndex.animateTo(
                                     targetValue = fallbackIndex.toFloat(),
-                                    animationSpec = currentMotion.resolve(currentMotion.spatialFast),
+                                    animationSpec = currentPagesConfig.navLensSpring.toComposeSpec(currentReducedMotion),
                                 )
                                 isDragging = false
                             }
@@ -857,7 +884,13 @@ fun <T> TuduSegmentedSwitcher(
                             indication = null,
                             role = Role.Tab,
                             onClick = {
-                                if (!isSelected) haptics.lightTick()
+                                if (!isSelected) {
+                                    performTactileOrLegacyHaptic(
+                                        tactileHaptics,
+                                        legacyHaptics,
+                                        pagesConfig.tabChangeHaptic,
+                                    )
+                                }
                                 onSelect(option)
                             },
                         ),
@@ -892,30 +925,34 @@ fun TuduSwitch(
 ) {
     val colors = AppTheme.colors
     val motion = AppTheme.motion
-    val haptics = LocalTuduHaptics.current
+    val buttonsConfig = LocalTuduAnimationEngine.current.buttons
+    val reducedMotion = LocalTactileReducedMotion.current || motion.reducedMotion
+    val tactileHaptics = LocalTactileHaptics.current
+    val legacyHaptics = LocalTuduHaptics.current
     val scope = rememberCoroutineScope()
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
 
     val currentChecked by rememberUpdatedState(checked)
     val currentOnCheckedChange by rememberUpdatedState(onCheckedChange)
-    val currentMotion by rememberUpdatedState(motion)
+    val currentButtonsConfig by rememberUpdatedState(buttonsConfig)
+    val currentReducedMotion by rememberUpdatedState(reducedMotion)
 
     val thumbProgress = remember { Animatable(if (checked) 1f else 0f) }
     var isDragging by remember { mutableStateOf(false) }
 
-    LaunchedEffect(checked, isDragging) {
+    LaunchedEffect(checked, isDragging, currentButtonsConfig, currentReducedMotion) {
         if (!isDragging) {
             thumbProgress.animateTo(
                 targetValue = if (checked) 1f else 0f,
-                animationSpec = currentMotion.resolve(currentMotion.spatialFast),
+                animationSpec = currentButtonsConfig.releaseSpring.toComposeSpec(currentReducedMotion),
             )
         }
     }
 
     val pressStretchState = animateFloatAsState(
         targetValue = if ((isPressed || isDragging) && enabled) 1f else 0f,
-        animationSpec = motion.resolve(motion.spatialFast),
+        animationSpec = buttonsConfig.releaseSpring.toComposeSpec(reducedMotion),
         label = "switchThumbPressStretch",
     )
 
@@ -947,15 +984,15 @@ fun TuduSwitch(
                 onDragEnd = {
                     val targetChecked = thumbProgress.value >= 0.5f
                     if (targetChecked != currentChecked) {
-                        haptics.crispClick()
+                        performTactileOrLegacyHaptic(tactileHaptics, legacyHaptics, HapticToken.DETENT_TICK)
                         currentOnCheckedChange(targetChecked)
                     } else if (didDrag) {
-                        haptics.crispClick()
+                        performTactileOrLegacyHaptic(tactileHaptics, legacyHaptics, HapticToken.DETENT_TICK)
                     }
                     scope.launch {
                         thumbProgress.animateTo(
                             targetValue = if (targetChecked) 1f else 0f,
-                            animationSpec = currentMotion.resolve(currentMotion.spatialFast),
+                            animationSpec = currentButtonsConfig.releaseSpring.toComposeSpec(currentReducedMotion),
                         )
                         isDragging = false
                     }
@@ -964,7 +1001,7 @@ fun TuduSwitch(
                     scope.launch {
                         thumbProgress.animateTo(
                             targetValue = if (currentChecked) 1f else 0f,
-                            animationSpec = currentMotion.resolve(currentMotion.spatialFast),
+                            animationSpec = currentButtonsConfig.releaseSpring.toComposeSpec(currentReducedMotion),
                         )
                         isDragging = false
                     }
@@ -986,7 +1023,7 @@ fun TuduSwitch(
                 enabled = enabled,
                 role = Role.Switch,
                 onValueChange = { next ->
-                    haptics.crispClick()
+                    performTactileOrLegacyHaptic(tactileHaptics, legacyHaptics, HapticToken.DETENT_TICK)
                     onCheckedChange(next)
                 },
             ),
@@ -1036,10 +1073,10 @@ fun TuduSwitch(
 }
 
 /**
- * Continuous or stepped numeric slider wrapping internal Material 3 [Slider], styled strictly
- * to [AppTheme.colors] with zero Material 3 types in the public API.
+ * Pure Compose Foundation continuous or stepped numeric slider with G² continuous track,
+ * tactile thumb scale physics, 30ms debounced [HapticToken.SCRUB_MICRO] ticks via
+ * [LocalTactileHaptics], and full accessibility semantics. Zero Material 3 dependency.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TuduSlider(
     value: Float,
@@ -1053,15 +1090,72 @@ fun TuduSlider(
     onValueChangeFinished: (() -> Unit)? = null,
 ) {
     val colors = AppTheme.colors
-    val haptics = LocalTuduHaptics.current
-    var lastStepIndex by remember(steps, valueRange) { mutableIntStateOf(-1) }
+    val buttonsConfig = LocalTuduAnimationEngine.current.buttons
+    val reducedMotion = LocalTactileReducedMotion.current || AppTheme.motion.reducedMotion
+    val tactileHaptics = LocalTactileHaptics.current
+    val legacyHaptics = LocalTuduHaptics.current
+
+    val startMark = remember { TimeSource.Monotonic.markNow() }
+    val scrubDebounceGate = remember(startMark) {
+        HapticDebounceGate(clockMs = { startMark.elapsedNow().inWholeMilliseconds })
+    }
+
+    val span = (valueRange.endInclusive - valueRange.start).coerceAtLeast(0f)
     val clampedValue = value.coerceIn(valueRange.start, valueRange.endInclusive)
-    val sliderState = remember(steps, valueRange) {
-        SliderState(clampedValue, steps, valueRange)
+    val valueFraction = if (span > 0f) {
+        ((clampedValue - valueRange.start) / span).coerceIn(0f, 1f)
+    } else {
+        0f
     }
-    if (sliderState.value != clampedValue) {
-        sliderState.value = clampedValue
+
+    val currentOnValueChange by rememberUpdatedState(onValueChange)
+    val currentOnValueChangeFinished by rememberUpdatedState(onValueChangeFinished)
+    val currentValueRange by rememberUpdatedState(valueRange)
+    val currentSteps by rememberUpdatedState(steps)
+    val currentTactileHaptics by rememberUpdatedState(tactileHaptics)
+    val currentLegacyHaptics by rememberUpdatedState(legacyHaptics)
+
+    var isDragging by remember { mutableStateOf(false) }
+    var dragFraction by remember { mutableFloatStateOf(valueFraction) }
+    var lastStepIndex by remember(steps, valueRange) { mutableIntStateOf(-1) }
+
+    val displayFraction = if (isDragging) dragFraction else valueFraction
+    val thumbScaleState = animateFloatAsState(
+        targetValue = if (isDragging && enabled) 1.14f else 1f,
+        animationSpec = buttonsConfig.releaseSpring.toComposeSpec(reducedMotion),
+        label = "sliderThumbScale",
+    )
+
+    fun fractionToSnappedValue(rawFraction: Float): Pair<Float, Float> {
+        val clamped = rawFraction.coerceIn(0f, 1f)
+        val snappedFraction = if (currentSteps > 0) {
+            val segments = currentSteps + 1
+            round(clamped * segments) / segments
+        } else {
+            clamped
+        }
+        val rangeSpan = currentValueRange.endInclusive - currentValueRange.start
+        val snappedValue = (currentValueRange.start + snappedFraction * rangeSpan)
+            .coerceIn(currentValueRange.start, currentValueRange.endInclusive)
+        return snappedFraction to snappedValue
     }
+
+    fun emitSliderHaptic(snappedFraction: Float) {
+        if (currentSteps > 0) {
+            val stepIdx = (snappedFraction * (currentSteps + 1)).roundToInt()
+            if (lastStepIndex != -1 && stepIdx != lastStepIndex) {
+                performTactileOrLegacyHaptic(currentTactileHaptics, currentLegacyHaptics, HapticToken.DETENT_TICK)
+            }
+            lastStepIndex = stepIdx
+        } else if (scrubDebounceGate.shouldEmit(HapticToken.SCRUB_MICRO)) {
+            performTactileOrLegacyHaptic(currentTactileHaptics, currentLegacyHaptics, HapticToken.SCRUB_MICRO)
+        }
+    }
+
+    val trackHeight = 6.dp
+    val thumbDiameter = 22.dp
+    val trackShape = ContinuousSquircleShape(3.dp)
+    val thumbShape = ContinuousSquircleShape(11.dp)
 
     Column(modifier = modifier.fillMaxWidth()) {
         if (label != null || valueText != null) {
@@ -1091,39 +1185,170 @@ fun TuduSlider(
             }
         }
 
-        Slider(
-            state = sliderState,
-            onValueChange = { next ->
-                if (steps > 0) {
-                    val span = valueRange.endInclusive - valueRange.start
-                    if (span > 0f) {
-                        val stepIdx = (((next - valueRange.start) / span) * (steps + 1)).roundToInt()
-                        if (lastStepIndex != -1 && stepIdx != lastStepIndex) {
-                            haptics.lightTick()
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = AppTheme.spacing.minTouchTarget)
+                .semantics(mergeDescendants = true) {
+                    if (label != null) {
+                        contentDescription = if (valueText != null) "$label: $valueText" else label
+                    }
+                    progressBarRangeInfo = ProgressBarRangeInfo(
+                        current = clampedValue,
+                        range = valueRange,
+                        steps = steps,
+                    )
+                    if (enabled) {
+                        setProgress { target ->
+                            val targetClamped = target.coerceIn(valueRange.start, valueRange.endInclusive)
+                            val targetFrac = if (span > 0f) (targetClamped - valueRange.start) / span else 0f
+                            val (_, snapped) = fractionToSnappedValue(targetFrac)
+                            if (snapped != clampedValue) {
+                                currentOnValueChange(snapped)
+                                currentOnValueChangeFinished?.invoke()
+                                true
+                            } else {
+                                false
+                            }
                         }
-                        lastStepIndex = stepIdx
+                    }
+                },
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            val density = LocalDensity.current
+            val thumbPx = with(density) { thumbDiameter.toPx() }
+            val totalWidthPx = with(density) { maxWidth.toPx() }
+            val travelPx = (totalWidthPx - thumbPx).coerceAtLeast(1f)
+
+            val tapMod = if (enabled) {
+                Modifier.pointerInput(travelPx, thumbPx, valueRange, steps) {
+                    detectTapGestures { offset ->
+                        val rawFrac = ((offset.x - thumbPx / 2f) / travelPx).coerceIn(0f, 1f)
+                        val (snappedFrac, snappedVal) = fractionToSnappedValue(rawFrac)
+                        dragFraction = snappedFrac
+                        performTactileOrLegacyHaptic(
+                            currentTactileHaptics,
+                            currentLegacyHaptics,
+                            HapticToken.DETENT_TICK,
+                        )
+                        currentOnValueChange(snappedVal)
+                        currentOnValueChangeFinished?.invoke()
                     }
                 }
-                sliderState.value = next
-                onValueChange(next)
-            },
-            onValueChangeFinished = {
-                lastStepIndex = -1
-                onValueChangeFinished?.invoke()
-            },
-            modifier = Modifier.fillMaxWidth(),
-            enabled = enabled,
-            colors = SliderDefaults.colors(
-                thumbColor = colors.primaryAction,
-                activeTrackColor = colors.primaryAction,
-                inactiveTrackColor = colors.bgSurface3,
-                activeTickColor = colors.onPrimaryAction.copy(alpha = 0.55f),
-                inactiveTickColor = colors.textMuted.copy(alpha = 0.55f),
-                disabledThumbColor = colors.textMuted,
-                disabledActiveTrackColor = colors.bgSurface3,
-                disabledInactiveTrackColor = colors.bgSurface2,
-            ),
-        )
+            } else {
+                Modifier
+            }
+
+            val dragMod = if (enabled) {
+                Modifier.pointerInput(travelPx, thumbPx, valueRange, steps) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { startOffset ->
+                            isDragging = true
+                            val rawFrac = ((startOffset.x - thumbPx / 2f) / travelPx).coerceIn(0f, 1f)
+                            val (snappedFrac, snappedVal) = fractionToSnappedValue(rawFrac)
+                            dragFraction = snappedFrac
+                            lastStepIndex = if (currentSteps > 0) {
+                                (snappedFrac * (currentSteps + 1)).roundToInt()
+                            } else {
+                                -1
+                            }
+                            performTactileOrLegacyHaptic(
+                                currentTactileHaptics,
+                                currentLegacyHaptics,
+                                HapticToken.PRESS_GLASS,
+                            )
+                            currentOnValueChange(snappedVal)
+                        },
+                        onHorizontalDrag = { change, _ ->
+                            change.consume()
+                            val rawFrac = ((change.position.x - thumbPx / 2f) / travelPx).coerceIn(0f, 1f)
+                            val (snappedFrac, snappedVal) = fractionToSnappedValue(rawFrac)
+                            if (snappedFrac != dragFraction) {
+                                dragFraction = snappedFrac
+                                emitSliderHaptic(snappedFrac)
+                                currentOnValueChange(snappedVal)
+                            }
+                        },
+                        onDragEnd = {
+                            isDragging = false
+                            lastStepIndex = -1
+                            currentOnValueChangeFinished?.invoke()
+                        },
+                        onDragCancel = {
+                            isDragging = false
+                            lastStepIndex = -1
+                            currentOnValueChangeFinished?.invoke()
+                        },
+                    )
+                }
+            } else {
+                Modifier
+            }
+
+            val activeTrackColor = if (enabled) colors.primaryAction else colors.bgSurface3
+            val inactiveTrackColor = if (enabled) colors.bgSurface3 else colors.bgSurface2
+            val activeTickColor = colors.onPrimaryAction.copy(alpha = 0.55f)
+            val inactiveTickColor = colors.textMuted.copy(alpha = 0.55f)
+            val thumbFillColor = if (enabled) colors.primaryAction else colors.textMuted
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(AppTheme.spacing.minTouchTarget)
+                    .then(tapMod)
+                    .then(dragMod),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                // G² continuous track + active fill + optional step ticks
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = thumbDiameter / 2)
+                        .height(trackHeight)
+                        .clip(trackShape)
+                        .background(inactiveTrackColor, trackShape)
+                        .drawBehind {
+                            val activeW = (size.width * displayFraction).coerceIn(0f, size.width)
+                            if (activeW > 0f) {
+                                drawRoundRect(
+                                    color = activeTrackColor,
+                                    topLeft = Offset.Zero,
+                                    size = Size(activeW, size.height),
+                                    cornerRadius = CornerRadius(size.height / 2f, size.height / 2f),
+                                )
+                            }
+                            if (steps > 0) {
+                                val segments = steps + 1
+                                val tickRadius = 1.5.dp.toPx()
+                                for (i in 1 until segments) {
+                                    val frac = i.toFloat() / segments.toFloat()
+                                    val cx = size.width * frac
+                                    drawCircle(
+                                        color = if (frac <= displayFraction) activeTickColor else inactiveTickColor,
+                                        radius = tickRadius,
+                                        center = Offset(cx, size.height / 2f),
+                                    )
+                                }
+                            }
+                        },
+                )
+
+                // Tactile thumb positioned strictly in Draw/Layout phase via graphicsLayer
+                Box(
+                    modifier = Modifier
+                        .size(thumbDiameter)
+                        .graphicsLayer {
+                            translationX = displayFraction * travelPx
+                            val s = thumbScaleState.value
+                            scaleX = s
+                            scaleY = s
+                        }
+                        .clip(thumbShape)
+                        .background(thumbFillColor, thumbShape)
+                        .border(1.dp, colors.borderOutline, thumbShape),
+                )
+            }
+        }
     }
 }
 
@@ -1312,19 +1537,26 @@ private fun <T> TuduDropdownInternal(
     footerContent: (@Composable ColumnScope.() -> Unit)?,
 ) {
     val colors = AppTheme.colors
-    val motion = AppTheme.motion
-    val haptics = LocalTuduHaptics.current
+    val popupsConfig = LocalTuduAnimationEngine.current.popups
+    val reducedMotion = LocalTactileReducedMotion.current || AppTheme.motion.reducedMotion
+    val tactileHaptics = LocalTactileHaptics.current
+    val legacyHaptics = LocalTuduHaptics.current
     var expanded by remember { mutableStateOf(false) }
 
     val chevronRotationState = animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
-        animationSpec = motion.resolve(motion.standardFast),
+        animationSpec = popupsConfig.enterSpatialSpring.toComposeSpec(reducedMotion),
         label = "dropdownChevron",
     )
 
     Box(modifier = modifier) {
         TuduPillCore(
-            onClick = { expanded = !expanded },
+            onClick = {
+                expanded = !expanded
+                if (expanded) {
+                    performTactileOrLegacyHaptic(tactileHaptics, legacyHaptics, popupsConfig.openHaptic)
+                }
+            },
             modifier = if (fillWidth) Modifier.fillMaxWidth() else Modifier,
             size = size,
             variant = variant,
@@ -1376,7 +1608,7 @@ private fun <T> TuduDropdownInternal(
                             text = noneLabel,
                             isSelected = selected == null,
                             onClick = {
-                                haptics.lightTick()
+                                performTactileOrLegacyHaptic(tactileHaptics, legacyHaptics, HapticToken.DETENT_TICK)
                                 expanded = false
                                 onSelectNone()
                             },
@@ -1387,7 +1619,7 @@ private fun <T> TuduDropdownInternal(
                             text = optionLabel(option),
                             isSelected = selected != null && option == selected,
                             onClick = {
-                                haptics.lightTick()
+                                performTactileOrLegacyHaptic(tactileHaptics, legacyHaptics, HapticToken.DETENT_TICK)
                                 expanded = false
                                 onSelectOption(option)
                             },
@@ -1478,11 +1710,19 @@ fun TuduHelpPopover(
     contentDescription: String = "Help: $title",
 ) {
     val colors = AppTheme.colors
+    val popupsConfig = LocalTuduAnimationEngine.current.popups
+    val tactileHaptics = LocalTactileHaptics.current
+    val legacyHaptics = LocalTuduHaptics.current
     var expanded by remember { mutableStateOf(false) }
 
     Box(modifier = modifier) {
         TuduPill(
-            onClick = { expanded = !expanded },
+            onClick = {
+                expanded = !expanded
+                if (expanded) {
+                    performTactileOrLegacyHaptic(tactileHaptics, legacyHaptics, popupsConfig.openHaptic)
+                }
+            },
             size = TuduPillSize.SM,
             variant = TuduPillVariant.GLASS,
             leadingGlyph = TuduIconGlyph.HELP_QUESTION,
@@ -2057,6 +2297,27 @@ fun TuduDestructivePill(
 }
 
 /**
+ * Compact wrapping chip row with uniform horizontal and vertical spacing.
+ * Pair with `TuduPill(..., compactVerticalApron = true)` or [TuduTagChip] to avoid inflated
+ * vertical touch-apron gaps across wrapped rows.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun TuduChipFlowRow(
+    modifier: Modifier = Modifier,
+    horizontalSpacing: Dp = 8.dp,
+    verticalSpacing: Dp = 8.dp,
+    content: @Composable FlowRowScope.() -> Unit,
+) {
+    FlowRow(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(horizontalSpacing),
+        verticalArrangement = Arrangement.spacedBy(verticalSpacing),
+        content = content,
+    )
+}
+
+/**
  * Selectable context tag pill chip (`slateContainer`/`slateFocus` when active, `bgSurface2`/
  * `textSecondary` when idle) with an optional `+ Tag` trigger variant ([isAddTrigger]).
  */
@@ -2068,6 +2329,7 @@ fun TuduTagChip(
     modifier: Modifier = Modifier,
     isAddTrigger: Boolean = false,
     enabled: Boolean = true,
+    compactVerticalApron: Boolean = true,
 ) {
     val colors = AppTheme.colors
     val containerColor = when {
@@ -2099,5 +2361,6 @@ fun TuduTagChip(
         animationPreset = PillAnimationPreset.SETTLE,
         enabled = enabled,
         selected = selected,
+        compactVerticalApron = compactVerticalApron,
     )
 }

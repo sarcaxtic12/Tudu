@@ -15,7 +15,6 @@ import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
 import android.util.Base64
-import android.view.HapticFeedbackConstants
 import android.view.View
 import com.hyder.tudu.data.local.RoomSyncLocalStore
 import com.hyder.tudu.service.FocusTimerActionBus
@@ -43,6 +42,9 @@ import com.hyder.tudu.shared.WorkspaceSnapshotBridge
 import com.hyder.tudu.shared.sync.SyncOrchestrator
 import com.hyder.tudu.shared.sync.TuduSyncApiClient
 import com.hyder.tudu.sync.TuduWorkScheduler
+import com.hyder.tudu.tactile.haptics.AndroidTactileHapticsEngine
+import com.hyder.tudu.tactile.haptics.HapticToken
+import com.hyder.tudu.tactile.haptics.TactileHapticsEngine
 import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -60,23 +62,35 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
- * Android 17 (API 29-37) tactile haptics wired directly to View.performHapticFeedback.
+ * Android tactile haptics adapter delegating every legacy [HapticCue] to [AndroidTactileHapticsEngine].
  */
 class AndroidPlatformHaptics(
-    private val hostViewProvider: () -> View?,
+    val tactileEngine: TactileHapticsEngine,
 ) : AppHaptics {
+    constructor(
+        context: Context,
+        hostViewProvider: () -> View?,
+        enabledProvider: () -> Boolean = { true },
+    ) : this(
+        tactileEngine = AndroidTactileHapticsEngine(
+            context = context,
+            viewProvider = hostViewProvider,
+            enabledProvider = enabledProvider,
+        ),
+    )
+
     override fun perform(cue: HapticCue) {
-        val view = hostViewProvider() ?: return
-        val constant = when (cue) {
-            HapticCue.CONFIRM -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.VIRTUAL_KEY
-            HapticCue.REJECT -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) HapticFeedbackConstants.REJECT else HapticFeedbackConstants.LONG_PRESS
-            HapticCue.SEGMENT_TICK -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) HapticFeedbackConstants.SEGMENT_TICK else HapticFeedbackConstants.CLOCK_TICK
-            HapticCue.GESTURE_THRESHOLD -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) HapticFeedbackConstants.GESTURE_THRESHOLD_ACTIVATE else HapticFeedbackConstants.VIRTUAL_KEY
-            HapticCue.TOGGLE_ON -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) HapticFeedbackConstants.TOGGLE_ON else HapticFeedbackConstants.VIRTUAL_KEY
-            HapticCue.TOGGLE_OFF -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) HapticFeedbackConstants.TOGGLE_OFF else HapticFeedbackConstants.VIRTUAL_KEY
-            HapticCue.LONG_PRESS -> HapticFeedbackConstants.LONG_PRESS
+        val token = when (cue) {
+            HapticCue.CONFIRM -> HapticToken.CONFIRM_CALM
+            HapticCue.REJECT -> HapticToken.REJECT_ERROR
+            HapticCue.SEGMENT_TICK -> HapticToken.DETENT_TICK
+            HapticCue.GESTURE_THRESHOLD -> HapticToken.THRESHOLD_ARM
+            HapticCue.TOGGLE_ON,
+            HapticCue.TOGGLE_OFF,
+            -> HapticToken.PRESS_GLASS
+            HapticCue.LONG_PRESS -> HapticToken.THRESHOLD_ARM
         }
-        view.performHapticFeedback(constant)
+        tactileEngine.perform(token)
     }
 }
 
@@ -190,6 +204,8 @@ class AndroidPreferencesStore(
             bankedSavingsYtdMinor = prefs.getLong(KEY_BANKED_SAVINGS_YTD_MINOR, 0L),
             settledMonths = settledMonths,
             redactedNotificationCount = prefs.getInt(KEY_REDACTED_NOTIFICATION_COUNT, 0),
+            glassClarity = prefs.getString(KEY_GLASS_CLARITY, "REGULAR") ?: "REGULAR",
+            serverRefreshIntervalSeconds = prefs.getInt(KEY_SERVER_REFRESH_INTERVAL_SECONDS, 1).coerceIn(1, 300),
         )
     }
 
@@ -224,6 +240,8 @@ class AndroidPreferencesStore(
                 putLong(KEY_BANKED_SAVINGS_YTD_MINOR, snapshot.bankedSavingsYtdMinor)
                 putStringSet(KEY_SETTLED_MONTHS, snapshot.settledMonths.toSet())
                 putInt(KEY_REDACTED_NOTIFICATION_COUNT, snapshot.redactedNotificationCount)
+                putString(KEY_GLASS_CLARITY, snapshot.glassClarity)
+                putInt(KEY_SERVER_REFRESH_INTERVAL_SECONDS, snapshot.serverRefreshIntervalSeconds.coerceIn(1, 300))
                 apply()
             }
         }
@@ -267,6 +285,8 @@ class AndroidPreferencesStore(
         const val KEY_BANKED_SAVINGS_YTD_MINOR = "banked_savings_ytd_minor"
         const val KEY_SETTLED_MONTHS = "settled_months"
         const val KEY_REDACTED_NOTIFICATION_COUNT = "redacted_notification_count"
+        const val KEY_GLASS_CLARITY = "glass_clarity"
+        const val KEY_SERVER_REFRESH_INTERVAL_SECONDS = "server_refresh_interval_seconds"
     }
 }
 

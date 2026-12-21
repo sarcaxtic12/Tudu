@@ -6,26 +6,29 @@ Concise operational contract for every mobile screen in `mobile/composeApp` and 
 
 ## 1. Universal Primitive Contract
 
-Always call `:core:designsystem` primitives — never hand-craft ad-hoc pill borders, toggles, dropdowns, sliders, or settings rows in `composeApp` or feature modules:
+Always call `:tactile:*` and `:core:designsystem` primitives — never hand-craft ad-hoc pill borders, toggles, dropdowns, sliders, modals, chip rows, or settings rows in `composeApp` or feature modules:
 
 - `TuduPill` — interactive or status pill surface (`SM=32dp`, `MD=40dp`, `LG=48dp`, `FAB=56dp`; variants `GLASS`, `PRIMARY`, `TONAL`, `OUTLINED`, `DANGER`, `GHOST`).
 - `TuduDropdown` / `TuduDropdownPill` — option selector backed by a translucent tinted menu (`popover` `16dp`); full-width dropdowns use `spreadContent` for left-label / right-chevron alignment.
-- `TuduDatePickerField` / `TuduDatePickerModal` — universal date selection field and modal picker (no raw date text fields).
+- `TuduDatePickerField` / `TuduDatePickerModal` — universal date selection field and modal picker (no raw date text fields), with directional month slide, `0.97f` depth scale, fade, and spring-gliding day selection indicator.
 - `TuduTimePickerField` / `TuduTimePickerModal` — universal time selection field and modal picker (no raw time text fields).
-- `TuduFrostedGlassSurface` — live frosted glass backdrop surface backed by `LocalGlassBackdropLayer` and `BlurEffect`.
+- `TuduFrostedGlassSurface` — live frosted glass backdrop surface powered by the `:tactile:compose` 4-tier AGSL/SkSL pipeline (`HIGH` → `BALANCED` → `FROSTED_BLUR` → `STATIC_MATTE`), `LiquidGlassBackdropState`, `AndroidGlassEnvironment`, and Light Porcelain APCA scrim floors (`0.82` regular / `0.86` adaptive / `0.90` tinted / `0.98` solid).
+- `TuduModalOverlayHost` / `TuduOverlayModal` (`LocalTuduModalOverlayHost`) — root-scoped glass modal/picker/dialog host rendering overlays as siblings above the live glass backdrop with `NavigationBackHandler` predictive back.
+- `TuduAnimationEngine` (`LocalTuduAnimationEngine`) — centralized single-source-of-truth motion engine with 8 categories (`buttons`, `pages`, `popups`, `dockComposer`, `calendar`, `lists`, `numerics`, `feedback`).
+- `ContinuousSquircleShape` / `ConcentricShape` (`LocalConcentricContainerRadius`) — exact G² 60% smoothing and concentric inner radii.
 - `TuduModeTogglePill` — direct two-state mode switcher (`⇄` `MODE_SWAP` glyph).
 - `TuduSwitch` — immediate-effect magnetic spring boolean toggle (supports tap & 1:1 horizontal drag scrub).
-- `TuduSlider` — continuous/stepped numeric control (wraps internal M3 `Slider` with zero M3 types exposed).
+- `TuduSlider` — continuous/stepped numeric control rebuilt purely on `compose.foundation` (100% zero Material 3).
 - `TuduHelpPopover` — inline `?` explanation beside complex headers.
 - `TuduDoublePillSelector` — outer `CircleShape` housing with left label and nested inner outlined value pill (`CHEVRON_DOWN` for dropdowns or `CHEVRONS_UP_DOWN` when `isCycle = true`).
 - `TuduGroupedCard` — grouped settings/menu container adapting to `MenuDensityStyle` (`GROUPED_CARDS`, `COMPACT_LIST`, `MINIMAL`).
 - `TuduSettingsRow` — settings/menu row supporting leading icon, title, optional subtitle (hidden in `COMPACT_LIST`), top hairline divider (omitted in `MINIMAL`), tap action, and trailing slot across all 3 `MenuDensityStyle` modes.
 - `TuduSubtaskConnectorRow` — indented `↳` (`SUBDIRECTORY_ARROW`) full-pill subtask row (both toggleable view-mode overload and editable composer overload with circular `×` remove pill).
 - `TuduDestructivePill` — isolated destructive full-pill action using institutional mauve-ash `alertContainer` fill, `alertAccent` foreground, and `1dp` `alertAccent` (`40%` alpha) outline.
-- `TuduTagChip` — selectable context tag pill chip (`slateContainer`/`slateFocus` when active, `bgSurface2`/`textSecondary` when idle) with optional `+ Tag` trigger (`isAddTrigger = true`).
-- `FloatingBottomNavBar` — 4-tab concentric dock (`Tasks | Focus | Spend | Menu`) with resting contextual FAB (`Tasks`/`Spend`), centered dock (`Focus`/`Menu`), `36dp` frosted `D1`/`D2` composer housing, and circular progress ring Active Focus Timer mini-bar.
+- `TuduTagChip` & `TuduChipFlowRow` — selectable context tag pill chip (`slateContainer`/`slateFocus` when active, `bgSurface2`/`textSecondary` when idle) with optional `+ Tag` trigger (`isAddTrigger = true`). Wrap chip rows with `TuduChipFlowRow` + `compactVerticalApron` to avoid double vertical apron spacing (e.g., Base Tags, Server Controls).
+- `FloatingBottomNavBar` / `FloatingNavPill` — single-instance 4-tab concentric dock (`Tasks | Focus | Spend | Menu`) continuously morphing between resting `56dp` (`4dp` padding) and compressed `48dp` composer states via `dockComposer`, paired with resting contextual FAB (`Tasks`/`Spend`), centered dock (`Focus`/`Menu`), `36dp` frosted `D1`/`D2` composer housing, and circular progress ring Active Focus Timer mini-bar.
 
-- **Material 3 Boundary:** Material 3 is allowed strictly as an `implementation` dependency inside `mobile/core/designsystem` (never `api`). `composeApp` and feature modules must never import Material 3. `material-icons-extended` is forbidden everywhere — use custom Canvas `TuduIcons`.
+- **100% Zero Material 3 Boundary:** Material 3 and `material-icons-extended` are completely removed from `:core:designsystem` and forbidden across **ALL** `mobile/` modules (`:tactile:*`, `:core:designsystem`, `:composeApp`, `:androidApp`, `:feature*`). Use custom Canvas `TuduIcons`.
 
 ---
 
@@ -69,5 +72,5 @@ Before completing any UI change, verify:
 
 - **Tabular numerals:** Every timer, stopwatch, currency figure, count, and numeric readout sets `fontFeatureSettings = "tnum"`.
 - **Phase-deferred animations:** Read animated offsets, scales, rotations, alpha, and drag/scrub deltas inside Layout/Draw phases (`Modifier.offset { }`, `Modifier.graphicsLayer { }`, `Modifier.drawWithCache { }`).
-- **Theme parity:** Check **Obsidian Charcoal (Dark)**, **Light Porcelain (Light)**, and **High-Contrast** modes for legibility, outline visibility, and WCAG contrast.
-- **Zero M3 leakage:** Run `npm run lint:arch` to confirm `composeApp` / feature modules remain Material-3-free and `:core:designsystem` exposes zero `api` M3 deps.
+- **Theme parity & Glass Clarity:** Check **Obsidian Charcoal (Dark)**, **Light Porcelain (Light)** (verifying APCA `|Lc| >= 75` / WCAG `>= 4.5:1` scrim floors across `Regular | Tinted | Solid` clarity presets), and **High-Contrast** modes for legibility and outline visibility.
+- **Zero M3 & Token Drift Check:** Run `npm run tokens:check` and `npm run lint:arch` to confirm `TactileTokens.kt` is in sync with `tokens/tudu.tokens.json` and ALL `mobile/` modules remain 100% Material-3-free.

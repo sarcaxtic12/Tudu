@@ -3,7 +3,6 @@ package com.hyder.tudu.app
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
@@ -41,7 +40,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.dp
 import androidx.navigationevent.NavigationEventInfo
@@ -58,7 +56,6 @@ import com.hyder.tudu.core.designsystem.TuduChipStyle
 import com.hyder.tudu.core.designsystem.TuduHapticFeedback
 import com.hyder.tudu.core.designsystem.TuduTab
 import com.hyder.tudu.core.designsystem.TuduTheme
-import com.hyder.tudu.core.designsystem.glassBackdropSource
 import com.hyder.tudu.core.designsystem.liquidGlassSurface
 import com.hyder.tudu.core.designsystem.rememberDockScrollCollapseState
 import com.hyder.tudu.core.designsystem.resolveIsDarkTheme
@@ -97,6 +94,18 @@ import com.hyder.tudu.shared.AppHaptics
 import com.hyder.tudu.shared.BlockEndAction
 import com.hyder.tudu.shared.HapticCue
 import com.hyder.tudu.shared.TaskPriority
+import com.hyder.tudu.tactile.compose.glass.GlassClarity
+import com.hyder.tudu.tactile.compose.glass.GlassRenderTier
+import com.hyder.tudu.tactile.compose.glass.LocalLiquidGlassBackdropState
+import com.hyder.tudu.tactile.compose.glass.liquidGlassBackdrop
+import com.hyder.tudu.tactile.compose.glass.rememberLiquidGlassBackdropState
+import com.hyder.tudu.tactile.compose.motion.LocalTuduAnimationEngine
+import com.hyder.tudu.tactile.compose.motion.toComposeSpec
+import com.hyder.tudu.tactile.compose.overlay.LocalTuduModalOverlayHost
+import com.hyder.tudu.tactile.compose.overlay.TuduModalOverlayHost
+import com.hyder.tudu.tactile.compose.overlay.rememberTuduModalOverlayController
+import com.hyder.tudu.tactile.haptics.NoOpTactileHapticsEngine
+import com.hyder.tudu.tactile.haptics.TactileHapticsEngine
 import kotlinx.coroutines.delay
 
 private enum class ActiveComposer {
@@ -111,6 +120,16 @@ fun TuduApp(
     haptics: AppHaptics? = controller.dependencies.haptics,
     supportsGlassBlur: Boolean = true,
     onResolvedDarkThemeChanged: (Boolean) -> Unit = {},
+    tactileHaptics: TactileHapticsEngine = NoOpTactileHapticsEngine,
+    resolveGlassRenderTier: @Composable (GlassClarity, Boolean) -> GlassRenderTier = { clarity, reduced ->
+        if (reduced || clarity == GlassClarity.SOLID) {
+            GlassRenderTier.STATIC_MATTE
+        } else if (supportsGlassBlur) {
+            GlassRenderTier.HIGH
+        } else {
+            GlassRenderTier.STATIC_MATTE
+        }
+    },
 ) {
     val tasksViewModel = controller.tasksViewModel
     val focusViewModel = controller.focusViewModel
@@ -143,6 +162,8 @@ fun TuduApp(
     }
 
     val effectiveHaptics = if (menuState.hapticsAndChimes) haptics else null
+    val effectiveTactileHaptics = if (menuState.hapticsAndChimes) tactileHaptics else NoOpTactileHapticsEngine
+    val resolvedTier = resolveGlassRenderTier(menuState.glassClarity, menuState.reducedTransparency)
 
     val tuduHaptics = remember(effectiveHaptics) {
         object : TuduHapticFeedback {
@@ -235,13 +256,26 @@ fun TuduApp(
         reducedMotion = menuState.reducedMotion,
         reducedTransparency = menuState.reducedTransparency,
         supportsGlassBlur = supportsGlassBlur,
+        glassClarity = menuState.glassClarity,
+        glassRenderTier = resolvedTier,
+        tactileHaptics = effectiveTactileHaptics,
     ) {
-        CompositionLocalProvider(LocalTuduHaptics provides tuduHaptics) {
+        val backdropState = rememberLiquidGlassBackdropState()
+        val modalOverlayController = rememberTuduModalOverlayController()
+
+        CompositionLocalProvider(
+            LocalTuduHaptics provides tuduHaptics,
+            LocalLiquidGlassBackdropState provides backdropState,
+            LocalTuduModalOverlayHost provides modalOverlayController,
+            LocalGlassBackdropLayer provides backdropState.layer,
+        ) {
             val colors = AppTheme.colors
             val motion = AppTheme.motion
+            val animationEngine = LocalTuduAnimationEngine.current
             val isComposerOpen = activeComposer != ActiveComposer.NONE
             val isOnMenuSubpage = selectedTab == TuduTab.MENU && menuState.currentRoute != MenuRoute.ROOT
             val hasBlockingOverlay = isComposerOpen ||
+                modalOverlayController.hasActiveOverlay ||
                 tasksState.showArchiveSheet ||
                 spendState.showInboxSheet ||
                 spendState.selectedTransaction != null ||
@@ -269,7 +303,6 @@ fun TuduApp(
                 }
             }
 
-            val backdropLayer = rememberGraphicsLayer()
             val modalBlurTarget = AppTheme.spacing.modalBackdropBlurRadius
 
             val backdropBlurRadius by animateDpAsState(
@@ -278,12 +311,7 @@ fun TuduApp(
                 } else {
                     0.dp
                 },
-                animationSpec = motion.resolve(
-                    spring(
-                        dampingRatio = motion.effectsDefault.dampingRatio,
-                        stiffness = motion.effectsDefault.stiffness,
-                    ),
-                ),
+                animationSpec = animationEngine.popups.scrimAlphaSpring.toComposeSpec(menuState.reducedMotion),
                 label = "backdropBlurRadius",
             )
             val backdropBlurMod = if (backdropBlurRadius > 0.dp) {
@@ -298,11 +326,11 @@ fun TuduApp(
                     .background(colors.bgCanvas)
                     .nestedScroll(scrollCollapse.nestedScrollConnection),
             ) {
-            // Active Tab Viewport (recorded into backdropLayer for live frosted glass dock & blurred behind modals)
+            // Active Tab Viewport (recorded into backdropState for live frosted glass dock & blurred behind modals)
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .glassBackdropSource(backdropLayer)
+                    .liquidGlassBackdrop(backdropState)
                     .then(backdropBlurMod),
             ) {
             HorizontalPager(
@@ -520,6 +548,8 @@ fun TuduApp(
                     MenuRoute.SERVER_CONTROLS -> MenuServerControlsScreen(
                         state = menuState,
                         onRefresh = { menuViewModel.refreshServerHealth() },
+                        onRefreshServerHealth = { silent -> menuViewModel.refreshServerHealth(silent = silent) },
+                        onSetRefreshIntervalSeconds = { menuViewModel.setServerRefreshIntervalSeconds(it) },
                         onSetFanSpeed = { menuViewModel.setServerFanSpeed(it) },
                         onControlService = { unit, action -> menuViewModel.controlServerService(unit, action) },
                         onTriggerServerBackup = { menuViewModel.triggerServerBackup() },
@@ -547,6 +577,7 @@ fun TuduApp(
                         state = menuState,
                         onSelectMenuStyle = { menuViewModel.setMenuStyle(it) },
                         onSelectPolarity = { menuViewModel.setPolarity(it) },
+                        onSetGlassClarity = { menuViewModel.setGlassClarity(it) },
                         onToggleHighContrast = { menuViewModel.setHighContrast(it) },
                         onToggleReducedMotion = { menuViewModel.setReducedMotion(it) },
                         onToggleReducedTransparency = { menuViewModel.setReducedTransparency(it) },
@@ -706,14 +737,13 @@ fun TuduApp(
             }
 
             val showFloatingDock = !(isOnMenuSubpage && !isComposerOpen)
-            CompositionLocalProvider(LocalGlassBackdropLayer provides backdropLayer) {
-                AnimatedVisibility(
-                    visible = showFloatingDock,
-                    enter = fadeIn(animationSpec = composerScrimFadeSpec),
-                    exit = fadeOut(animationSpec = composerScrimFadeSpec),
-                    modifier = Modifier.align(Alignment.BottomCenter),
-                ) {
-                    FloatingBottomNavBar(
+            AnimatedVisibility(
+                visible = showFloatingDock,
+                enter = fadeIn(animationSpec = composerScrimFadeSpec),
+                exit = fadeOut(animationSpec = composerScrimFadeSpec),
+                modifier = Modifier.align(Alignment.BottomCenter),
+            ) {
+                FloatingBottomNavBar(
                         selectedTab = selectedTab,
                         onSelectTab = { tab ->
                             selectedTab = tab
@@ -793,7 +823,6 @@ fun TuduApp(
                         },
                     )
                 }
-            }
 
             // Block-End Decision Sheet Overlay (automatically rises at 00:00 while overtime counts up)
             if (focusState.showBlockEndSheet) {
@@ -1032,6 +1061,12 @@ fun TuduApp(
                     onClose = { menuViewModel.closeRawNotificationLog() },
                 )
             }
+
+            // Root-scoped Modal Overlay Host (renders DatePicker, TimePicker & dialogs above viewport & dock)
+            TuduModalOverlayHost(
+                controller = modalOverlayController,
+                modifier = Modifier.fillMaxSize(),
+            )
             }
         }
     }

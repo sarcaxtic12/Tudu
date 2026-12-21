@@ -2,9 +2,11 @@ package com.hyder.tudu.core.designsystem
 
 import androidx.compose.animation.core.SnapSpec
 import androidx.compose.animation.core.SpringSpec
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import com.hyder.tudu.tactile.compose.motion.TuduAnimationEngine
+import com.hyder.tudu.tactile.compose.shape.ContinuousSquircleShape
+import com.hyder.tudu.tactile.tokens.TactileTokens
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -44,23 +46,56 @@ class MotionAndGeometryTest {
     }
 
     @Test
+    fun appMotionSchemeMatchesTactileTokensSpringOneToOne() {
+        val motion = AppMotionScheme(reducedMotion = false)
+
+        assertEquals(TactileTokens.Spring.spatialExpressiveFast.dampingRatio, motion.spatialFast.dampingRatio)
+        assertEquals(TactileTokens.Spring.spatialExpressiveFast.stiffness, motion.spatialFast.stiffness)
+
+        assertEquals(TactileTokens.Spring.spatialExpressiveDefault.dampingRatio, motion.spatialDefault.dampingRatio)
+        assertEquals(TactileTokens.Spring.spatialExpressiveDefault.stiffness, motion.spatialDefault.stiffness)
+
+        assertEquals(TactileTokens.Spring.spatialExpressiveSlow.dampingRatio, motion.spatialSlow.dampingRatio)
+        assertEquals(TactileTokens.Spring.spatialExpressiveSlow.stiffness, motion.spatialSlow.stiffness)
+
+        assertEquals(TactileTokens.Spring.spatialStandardFast.dampingRatio, motion.standardFast.dampingRatio)
+        assertEquals(TactileTokens.Spring.spatialStandardFast.stiffness, motion.standardFast.stiffness)
+
+        assertEquals(TactileTokens.Spring.spatialStandardDefault.dampingRatio, motion.standardDefault.dampingRatio)
+        assertEquals(TactileTokens.Spring.spatialStandardDefault.stiffness, motion.standardDefault.stiffness)
+
+        assertEquals(TactileTokens.Spring.effectsFast.dampingRatio, motion.effectsFast.dampingRatio)
+        assertEquals(TactileTokens.Spring.effectsFast.stiffness, motion.effectsFast.stiffness)
+
+        assertEquals(TactileTokens.Spring.effectsDefault.dampingRatio, motion.effectsDefault.dampingRatio)
+        assertEquals(TactileTokens.Spring.effectsDefault.stiffness, motion.effectsDefault.stiffness)
+
+        assertEquals(TactileTokens.Spring.effectsSlow.dampingRatio, motion.effectsSlow.dampingRatio)
+        assertEquals(TactileTokens.Spring.effectsSlow.stiffness, motion.effectsSlow.stiffness)
+
+        assertEquals(TactileTokens.Spring.overdragMaxDp, AppMotionScheme.OVERDRAG_MAX_DP)
+        assertEquals(TactileTokens.Spring.overdragResistance, AppMotionScheme.OVERDRAG_RESISTANCE)
+    }
+
+    @Test
     fun pillAnimationPresetsMatchVerifiedSpringSpecs() {
         val motion = AppMotionScheme(reducedMotion = false)
+        val buttonRelease = TuduAnimationEngine.Default.buttons.releaseSpring
 
         assertEquals(0.93f, PillAnimationPreset.POP.pressedScale)
         val popSpec = PillAnimationPreset.POP.springSpec(motion)
-        assertEquals(0.6f, popSpec.dampingRatio)
-        assertEquals(800f, popSpec.stiffness)
+        assertEquals(TactileTokens.Spring.spatialExpressiveFast.dampingRatio, popSpec.dampingRatio)
+        assertEquals(TactileTokens.Spring.spatialExpressiveFast.stiffness, popSpec.stiffness)
 
         assertEquals(0.92f, PillAnimationPreset.BOUNCE.pressedScale)
         val bounceSpec = PillAnimationPreset.BOUNCE.springSpec(motion)
-        assertEquals(0.55f, bounceSpec.dampingRatio)
-        assertEquals(700f, bounceSpec.stiffness)
+        assertEquals(buttonRelease.dampingRatio, bounceSpec.dampingRatio)
+        assertEquals(buttonRelease.stiffness, bounceSpec.stiffness)
 
         assertEquals(0.97f, PillAnimationPreset.SETTLE.pressedScale)
         val settleSpec = PillAnimationPreset.SETTLE.springSpec(motion)
-        assertEquals(0.9f, settleSpec.dampingRatio)
-        assertEquals(1400f, settleSpec.stiffness)
+        assertEquals(TactileTokens.Spring.spatialStandardFast.dampingRatio, settleSpec.dampingRatio)
+        assertEquals(TactileTokens.Spring.spatialStandardFast.stiffness, settleSpec.stiffness)
     }
 
     @Test
@@ -136,10 +171,22 @@ class MotionAndGeometryTest {
         assertEquals(TuduIconGlyph.MENU, TuduTab.MENU.glyph)
 
         val shapes = AppShapes()
-        assertEquals(RoundedCornerShape(36.dp), shapes.sheetOuter)
-        assertEquals(RoundedCornerShape(24.dp), shapes.nestedStrip)
-        assertEquals(RoundedCornerShape(14.dp), shapes.subRow)
-        assertEquals(RoundedCornerShape(6.dp), shapes.checkbox)
+        assertEquals(
+            ContinuousSquircleShape(36.dp, TactileTokens.Shape.cornerSmoothing),
+            shapes.sheetOuter,
+        )
+        assertEquals(
+            ContinuousSquircleShape(24.dp, TactileTokens.Shape.cornerSmoothing),
+            shapes.nestedStrip,
+        )
+        assertEquals(
+            ContinuousSquircleShape(14.dp, TactileTokens.Shape.cornerSmoothing),
+            shapes.subRow,
+        )
+        assertEquals(
+            ContinuousSquircleShape(6.dp, TactileTokens.Shape.cornerSmoothing),
+            shapes.checkbox,
+        )
 
         assertEquals(
             listOf(

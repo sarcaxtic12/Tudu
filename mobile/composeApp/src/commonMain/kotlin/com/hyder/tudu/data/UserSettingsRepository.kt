@@ -167,6 +167,8 @@ class UserSettingsRepository(
                 highContrast = snapshot.highContrast,
                 reducedMotionOverride = snapshot.reducedMotionOverride,
                 reducedTransparency = snapshot.reducedTransparency,
+                glassClarity = snapshot.glassClarity,
+                serverRefreshIntervalSeconds = snapshot.serverRefreshIntervalSeconds.coerceIn(1, 300),
             ),
         )
     }
@@ -184,6 +186,8 @@ class UserSettingsRepository(
                 highContrast = document.appSettings.highContrast,
                 reducedMotionOverride = document.appSettings.reducedMotionOverride,
                 reducedTransparency = document.appSettings.reducedTransparency,
+                glassClarity = document.appSettings.glassClarity,
+                serverRefreshIntervalSeconds = document.appSettings.serverRefreshIntervalSeconds.coerceIn(1, 300),
                 logicalDayCutoffHour = document.preferences.logicalDayCutoffHour,
                 lateStartSilentThresholdMinutes = document.preferences.lateStartSilentThresholdMinutes,
                 lateStartDefaultAction = LateStartDefaultAction.fromWire(document.preferences.lateStartDefaultAction),
@@ -220,6 +224,8 @@ class UserSettingsRepository(
                 highContrast = snap.highContrast,
                 reducedMotionOverride = snap.reducedMotionOverride,
                 reducedTransparency = snap.reducedTransparency,
+                glassClarity = snap.glassClarity,
+                serverRefreshIntervalSeconds = snap.serverRefreshIntervalSeconds.coerceIn(1, 300),
             ),
         )
     }

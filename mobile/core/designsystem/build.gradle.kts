@@ -26,13 +26,15 @@ kotlin {
 
     sourceSets {
         commonMain.dependencies {
-            // Material 3 is allowed strictly internally inside :core:designsystem (never exposed via api).
-            // composeApp and feature modules remain 100% Material-3-free.
+            // Zero Material 3 across all mobile modules; :core:designsystem builds on the :tactile:* engines.
+            api(project(":tactile:tokens"))
+            api(project(":tactile:physics"))
+            api(project(":tactile:haptics"))
+            api(project(":tactile:compose"))
             implementation(libs.compose.runtime)
             implementation(libs.compose.ui)
             implementation(libs.compose.foundation)
             implementation(libs.compose.animation)
-            implementation(libs.compose.material3)
             implementation(libs.compose.components.resources)
             implementation(libs.navigationevent.compose)
         }

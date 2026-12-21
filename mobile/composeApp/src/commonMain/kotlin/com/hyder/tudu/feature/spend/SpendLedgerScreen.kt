@@ -29,7 +29,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -64,6 +67,7 @@ import com.hyder.tudu.shared.CurrencyCode
 import com.hyder.tudu.shared.HapticCue
 import com.hyder.tudu.shared.MoneyFormatter
 import com.hyder.tudu.shared.Temporal
+import com.hyder.tudu.tactile.compose.motion.TuduRollingNumberText
 
 /**
  * Unified sticky Spend Header (`08_spend_overview`):
@@ -535,16 +539,33 @@ fun SpendPendingScreen(
         ) {
             // Header: Pending Captures (N) + Approve All primary pill
             item(key = "pending_header") {
+                var previousPendingCount by remember { mutableIntStateOf(state.pendingCount) }
+                val pendingRollDirection = state.pendingCount.compareTo(previousPendingCount)
+                SideEffect { previousPendingCount = state.pendingCount }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    BasicText(
-                        text = "Pending Captures (${state.pendingCount})",
-                        style = AppTheme.typography.headlineMd.tabular().copy(color = colors.textPrimary),
+                    Row(
                         modifier = Modifier.weight(1f),
-                    )
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        BasicText(
+                            text = "Pending Captures (",
+                            style = AppTheme.typography.headlineMd.tabular().copy(color = colors.textPrimary),
+                        )
+                        TuduRollingNumberText(
+                            value = state.pendingCount.toString(),
+                            numericDirection = pendingRollDirection,
+                            style = AppTheme.typography.headlineMd,
+                            color = colors.textPrimary,
+                        )
+                        BasicText(
+                            text = ")",
+                            style = AppTheme.typography.headlineMd.tabular().copy(color = colors.textPrimary),
+                        )
+                    }
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -720,12 +741,15 @@ private fun RolloverHeroCard(
 
         Spacer(modifier = Modifier.height(8.dp))
 
-        // Hero Amount (displayLg, tnum)
-        BasicText(
-            text = MoneyFormatter.format(state.safeToSpendMinor, currency),
-            style = AppTheme.typography.displayLg.tabular().copy(color = safeColor),
-            maxLines = 1,
-            softWrap = false,
+        // Hero Amount (displayLg, tnum, directional rolling transitions)
+        var previousSafeMinor by remember { mutableLongStateOf(state.safeToSpendMinor) }
+        val safeRollDirection = state.safeToSpendMinor.compareTo(previousSafeMinor)
+        SideEffect { previousSafeMinor = state.safeToSpendMinor }
+        TuduRollingNumberText(
+            value = MoneyFormatter.format(state.safeToSpendMinor, currency),
+            numericDirection = safeRollDirection,
+            style = AppTheme.typography.displayLg,
+            color = safeColor,
         )
 
         Spacer(modifier = Modifier.height(4.dp))

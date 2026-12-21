@@ -21,16 +21,16 @@ class DockGeometryAndPickersTest {
         assertEquals(40.dp, composerSize)
         assertEquals(resolveNavTabHeight(navHeight = 48.dp, internalPadding = 4.dp), composerSize)
 
-        // Blur radius tokens exist on AppSpacing with expected defaults
+        // Blur radius tokens exist on AppSpacing with expected TactileTokens defaults
         val spacing = AppSpacing()
-        assertEquals(7.dp, spacing.modalBackdropBlurRadius)
+        assertEquals(10.dp, spacing.modalBackdropBlurRadius)
         assertEquals(18.dp, spacing.dockGlassBlurRadius)
     }
 
     @Test
     fun liquidGlassTintAlphaDegradesCleanlyAcrossModes() {
         assertEquals(
-            0.58f,
+            0.68f,
             resolveLiquidGlassTintAlpha(
                 baseAlpha = 0.95f,
                 isDark = true,
@@ -41,7 +41,7 @@ class DockGeometryAndPickersTest {
             ),
         )
         assertEquals(
-            0.66f,
+            0.82f,
             resolveLiquidGlassTintAlpha(
                 baseAlpha = 0.95f,
                 isDark = false,
@@ -52,7 +52,7 @@ class DockGeometryAndPickersTest {
             ),
         )
         assertEquals(
-            0.94f,
+            0.98f,
             resolveLiquidGlassTintAlpha(
                 baseAlpha = 0.95f,
                 isDark = true,

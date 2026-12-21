@@ -6,6 +6,7 @@ import {
   HostHealthService,
   HostHelperError,
   MAX_SAMPLES_24H,
+  SAMPLE_MIN_INTERVAL_MS,
   isProtectedServiceUnit,
   normalizeServiceUnit,
 } from './hostHealthService.js';
@@ -175,6 +176,30 @@ describe('HostHealthService unit tests', () => {
       expect(avg.sampleCount).toBe(1);
       expect(avg.avgCpuUsagePercent).toBe(10);
       expect(avg.avgCpuTempC).toBe(40);
+    });
+
+    it('throttles rapid 1s polls via recordSampleIfDue so 24h averages stay intact', () => {
+      let fakeNow = 1_700_000_000_000;
+      const service = new HostHealthService({
+        hostHelperSocket: '/run/tudu-host/control.sock',
+        allowedServices: ['tudu.service'],
+        now: () => fakeNow,
+      });
+
+      expect(service.recordSampleIfDue({ cpuUsagePercent: 20, memoryUsedPercent: 40, cpuTempC: 50, fanRpm: 1500 })).toBe(true);
+      // Rapid 1s polls within the 5-minute window must not append duplicate samples.
+      for (let i = 0; i < 60; i += 1) {
+        fakeNow += 1000;
+        expect(service.recordSampleIfDue({ cpuUsagePercent: 99, memoryUsedPercent: 99, cpuTempC: 90, fanRpm: 4000 })).toBe(false);
+      }
+      expect(service.getAverages24h().sampleCount).toBe(1);
+      expect(service.getAverages24h().avgCpuUsagePercent).toBe(20);
+
+      // Once SAMPLE_MIN_INTERVAL_MS elapses, the next sample is recorded.
+      fakeNow += SAMPLE_MIN_INTERVAL_MS;
+      expect(service.recordSampleIfDue({ cpuUsagePercent: 40, memoryUsedPercent: 60, cpuTempC: 60, fanRpm: 2500 })).toBe(true);
+      expect(service.getAverages24h().sampleCount).toBe(2);
+      expect(service.getAverages24h().avgCpuUsagePercent).toBe(30);
     });
   });
 

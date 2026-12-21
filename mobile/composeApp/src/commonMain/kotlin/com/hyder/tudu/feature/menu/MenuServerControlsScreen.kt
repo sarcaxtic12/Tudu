@@ -1,11 +1,15 @@
 package com.hyder.tudu.feature.menu
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -16,23 +20,28 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
 import com.hyder.tudu.core.designsystem.AppTheme
 import com.hyder.tudu.core.designsystem.PillAnimationPreset
+import com.hyder.tudu.core.designsystem.TuduChipFlowRow
 import com.hyder.tudu.core.designsystem.TuduDestructivePill
 import com.hyder.tudu.core.designsystem.TuduGroupedCard
 import com.hyder.tudu.core.designsystem.TuduIconGlyph
@@ -46,11 +55,22 @@ import com.hyder.tudu.core.designsystem.TuduTextField
 import com.hyder.tudu.core.designsystem.tabular
 import com.hyder.tudu.shared.HostServiceStatus
 import com.hyder.tudu.shared.ServerHealthReport
+import com.hyder.tudu.tactile.compose.motion.LocalTactileReducedMotion
+import com.hyder.tudu.tactile.compose.motion.LocalTuduAnimationEngine
+import com.hyder.tudu.tactile.compose.motion.toComposeSpec
+import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
 private enum class TelemetryViewMode(val label: String) {
     LIVE("Live"),
     AVG_24H("24h Avg"),
+}
+
+private enum class RefreshIntervalPreset(val label: String, val seconds: Int?) {
+    SEC_1("1s", 1),
+    SEC_5("5s", 5),
+    SEC_10("10s", 10),
+    CUSTOM("Custom", null),
 }
 
 private enum class PowerActionKind(
@@ -116,9 +136,19 @@ fun MenuServerControlsScreen(
     onShutdownServer: (confirmation: String) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    onRefreshServerHealth: (silent: Boolean) -> Unit = { onRefresh() },
+    onSetRefreshIntervalSeconds: (Int) -> Unit = {},
 ) {
     val colors = AppTheme.colors
+    val popups = LocalTuduAnimationEngine.current.popups
+    val reducedMotion = LocalTactileReducedMotion.current || AppTheme.motion.reducedMotion
     var viewMode by remember { mutableStateOf(TelemetryViewMode.LIVE) }
+    var customRefreshExpanded by remember {
+        mutableStateOf(state.serverRefreshIntervalSeconds !in setOf(1, 5, 10))
+    }
+    var customSecondsDraft by remember(state.serverRefreshIntervalSeconds) {
+        mutableStateOf(state.serverRefreshIntervalSeconds.coerceIn(1, 300).toString())
+    }
     var pendingServiceConfirm by remember { mutableStateOf<PendingServiceConfirm?>(null) }
     var pendingPowerAction by remember { mutableStateOf<PowerActionKind?>(null) }
     var powerConfirmText by remember { mutableStateOf("") }
@@ -139,9 +169,19 @@ fun MenuServerControlsScreen(
         },
     )
 
+    val latestRefreshServerHealth by rememberUpdatedState(onRefreshServerHealth)
+
     LaunchedEffect(Unit) {
         if (state.serverHealthReport == null && !state.serverHealthLoading) {
-            onRefresh()
+            latestRefreshServerHealth(false)
+        }
+    }
+
+    LaunchedEffect(state.serverRefreshIntervalSeconds) {
+        val intervalMs = state.serverRefreshIntervalSeconds.coerceIn(1, 300) * 1000L
+        while (true) {
+            delay(intervalMs)
+            latestRefreshServerHealth(true)
         }
     }
 
@@ -150,16 +190,20 @@ fun MenuServerControlsScreen(
             MenuSubScreenHeader(
                 title = "Server Controls",
                 onBack = onBack,
-                trailing = {
-                    TuduPill(
-                        onClick = onRefresh,
-                        size = TuduPillSize.SM,
-                        variant = TuduPillVariant.GLASS,
-                        leadingGlyph = TuduIconGlyph.SYNC,
-                        label = if (state.serverHealthLoading) "Loading..." else "Refresh",
-                        enabled = !state.serverHealthLoading,
-                        animationPreset = PillAnimationPreset.POP,
-                    )
+                trailing = if (state.serverHealthReport == null) {
+                    {
+                        TuduPill(
+                            onClick = { onRefreshServerHealth(false) },
+                            size = TuduPillSize.SM,
+                            variant = TuduPillVariant.GLASS,
+                            leadingGlyph = TuduIconGlyph.SYNC,
+                            label = if (state.serverHealthLoading) "Loading..." else "Refresh",
+                            enabled = !state.serverHealthLoading,
+                            animationPreset = PillAnimationPreset.POP,
+                        )
+                    }
+                } else {
+                    null
                 },
             )
 
@@ -244,6 +288,94 @@ fun MenuServerControlsScreen(
                                 labelFor = { it.label },
                                 modifier = Modifier.fillMaxWidth(),
                             )
+
+                            val selectedRefreshPreset = when {
+                                customRefreshExpanded -> RefreshIntervalPreset.CUSTOM
+                                state.serverRefreshIntervalSeconds == 1 -> RefreshIntervalPreset.SEC_1
+                                state.serverRefreshIntervalSeconds == 5 -> RefreshIntervalPreset.SEC_5
+                                state.serverRefreshIntervalSeconds == 10 -> RefreshIntervalPreset.SEC_10
+                                else -> RefreshIntervalPreset.CUSTOM
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                TuduSegmentedSwitcher(
+                                    options = RefreshIntervalPreset.entries,
+                                    selectedOption = selectedRefreshPreset,
+                                    onSelect = { preset ->
+                                        val presetSec = preset.seconds
+                                        if (presetSec != null) {
+                                            customRefreshExpanded = false
+                                            onSetRefreshIntervalSeconds(presetSec)
+                                        } else {
+                                            customRefreshExpanded = true
+                                        }
+                                    },
+                                    labelFor = { it.label },
+                                    compactRectangular = true,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                TuduPill(
+                                    onClick = { onRefreshServerHealth(false) },
+                                    size = TuduPillSize.SM,
+                                    variant = TuduPillVariant.GLASS,
+                                    leadingGlyph = TuduIconGlyph.SYNC,
+                                    label = if (state.serverHealthLoading) "Loading..." else "Refresh",
+                                    enabled = !state.serverHealthLoading,
+                                    animationPreset = PillAnimationPreset.POP,
+                                )
+                            }
+
+                            AnimatedVisibility(
+                                visible = selectedRefreshPreset == RefreshIntervalPreset.CUSTOM,
+                                enter = fadeIn(
+                                    animationSpec = popups.enterFadeSpring.toComposeSpec(reducedMotion),
+                                ) + expandVertically(
+                                    animationSpec = popups.enterSpatialSpring.toComposeSpec<IntSize>(reducedMotion),
+                                ),
+                                exit = fadeOut(
+                                    animationSpec = popups.exitFadeSpring.toComposeSpec(reducedMotion),
+                                ) + shrinkVertically(
+                                    animationSpec = popups.exitSpatialSpring.toComposeSpec<IntSize>(reducedMotion),
+                                ),
+                            ) {
+                                val parsedSeconds = customSecondsDraft.toIntOrNull()
+                                val isValidCustom = parsedSeconds != null && parsedSeconds in 1..300
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    TuduTextField(
+                                        value = customSecondsDraft,
+                                        onValueChange = { raw ->
+                                            customSecondsDraft = raw.filter { it.isDigit() }.take(3)
+                                        },
+                                        placeholder = "1–300s",
+                                        singleLine = true,
+                                        tabularNumerals = true,
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    TuduPill(
+                                        onClick = {
+                                            if (parsedSeconds != null && parsedSeconds in 1..300) {
+                                                onSetRefreshIntervalSeconds(parsedSeconds)
+                                                if (parsedSeconds in setOf(1, 5, 10)) {
+                                                    customRefreshExpanded = false
+                                                }
+                                            }
+                                        },
+                                        size = TuduPillSize.SM,
+                                        variant = TuduPillVariant.PRIMARY,
+                                        label = "Apply",
+                                        enabled = isValidCustom,
+                                        animationPreset = PillAnimationPreset.POP,
+                                    )
+                                }
+                            }
                         }
                     }
 
@@ -278,10 +410,10 @@ fun MenuServerControlsScreen(
                                     )
                                 }
 
-                                FlowRow(
+                                TuduChipFlowRow(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    horizontalSpacing = 8.dp,
+                                    verticalSpacing = 8.dp,
                                 ) {
                                     FAN_LEVEL_OPTIONS.forEach { (level, label) ->
                                         val isActive = report.currentFanMode.equals(level, ignoreCase = true)
@@ -293,6 +425,7 @@ fun MenuServerControlsScreen(
                                             selected = isActive,
                                             enabled = caps.fanControlSupported && !state.serverControlBusy,
                                             animationPreset = PillAnimationPreset.POP,
+                                            compactVerticalApron = true,
                                         )
                                     }
                                 }
@@ -755,9 +888,9 @@ private fun ServiceRowItem(
         }
 
         if (!service.protected && service.controllable && hostControlAvailable) {
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+            TuduChipFlowRow(
+                horizontalSpacing = 6.dp,
+                verticalSpacing = 6.dp,
             ) {
                 TuduPill(
                     onClick = onRestart,
@@ -765,6 +898,7 @@ private fun ServiceRowItem(
                     variant = TuduPillVariant.TONAL,
                     label = "Restart",
                     enabled = !busy,
+                    compactVerticalApron = true,
                 )
                 TuduPill(
                     onClick = onRequestStop,
@@ -772,6 +906,7 @@ private fun ServiceRowItem(
                     variant = TuduPillVariant.OUTLINED,
                     label = "Stop",
                     enabled = !busy,
+                    compactVerticalApron = true,
                 )
                 TuduPill(
                     onClick = onRequestKill,
@@ -779,6 +914,7 @@ private fun ServiceRowItem(
                     variant = TuduPillVariant.DANGER,
                     label = "Kill",
                     enabled = !busy,
+                    compactVerticalApron = true,
                 )
             }
         }

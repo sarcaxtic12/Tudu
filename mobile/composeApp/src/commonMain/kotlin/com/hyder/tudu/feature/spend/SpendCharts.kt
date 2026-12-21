@@ -63,6 +63,8 @@ import com.hyder.tudu.shared.CurrencyCode
 import com.hyder.tudu.shared.DailyBudgetRow
 import com.hyder.tudu.shared.MoneyFormatter
 import com.hyder.tudu.shared.SixMonthColumnItem
+import com.hyder.tudu.tactile.compose.motion.LocalTactileHaptics
+import com.hyder.tudu.tactile.haptics.HapticToken
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -457,6 +459,7 @@ fun CumulativeSpendPaceChart(
 
         // Interactive Canvas with drawWithCache and deferred scrub index draw-phase reads
         val dayCount = dailyPace.size
+        val tactileHaptics = LocalTactileHaptics.current
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -468,6 +471,7 @@ fun CumulativeSpendPaceChart(
                         CustomAccessibilityAction("Previous day") {
                             if (scrubIndexState.intValue > 0) {
                                 scrubIndexState.intValue -= 1
+                                tactileHaptics.perform(HapticToken.SCRUB_MICRO)
                                 true
                             } else {
                                 false
@@ -476,6 +480,7 @@ fun CumulativeSpendPaceChart(
                         CustomAccessibilityAction("Next day") {
                             if (scrubIndexState.intValue < dayCount - 1) {
                                 scrubIndexState.intValue += 1
+                                tactileHaptics.perform(HapticToken.SCRUB_MICRO)
                                 true
                             } else {
                                 false
@@ -483,25 +488,37 @@ fun CumulativeSpendPaceChart(
                         },
                     )
                 }
-                .pointerInput(dayCount, scrubIndexState) {
+                .pointerInput(dayCount, scrubIndexState, tactileHaptics) {
                     detectTapGestures { offset ->
                         if (dayCount <= 1 || size.width <= 0) return@detectTapGestures
                         val fraction = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
-                        scrubIndexState.intValue = (fraction * (dayCount - 1)).roundToInt().coerceIn(0, dayCount - 1)
+                        val nextIdx = (fraction * (dayCount - 1)).roundToInt().coerceIn(0, dayCount - 1)
+                        if (nextIdx != scrubIndexState.intValue) {
+                            scrubIndexState.intValue = nextIdx
+                            tactileHaptics.perform(HapticToken.SCRUB_MICRO)
+                        }
                     }
                 }
-                .pointerInput(dayCount, scrubIndexState) {
+                .pointerInput(dayCount, scrubIndexState, tactileHaptics) {
                     detectHorizontalDragGestures(
                         onDragStart = { offset ->
                             if (dayCount <= 1 || size.width <= 0) return@detectHorizontalDragGestures
                             val fraction = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
-                            scrubIndexState.intValue = (fraction * (dayCount - 1)).roundToInt().coerceIn(0, dayCount - 1)
+                            val nextIdx = (fraction * (dayCount - 1)).roundToInt().coerceIn(0, dayCount - 1)
+                            if (nextIdx != scrubIndexState.intValue) {
+                                scrubIndexState.intValue = nextIdx
+                                tactileHaptics.perform(HapticToken.SCRUB_MICRO)
+                            }
                         },
                         onHorizontalDrag = { change, _ ->
                             if (dayCount <= 1 || size.width <= 0) return@detectHorizontalDragGestures
                             change.consume()
                             val fraction = (change.position.x / size.width.toFloat()).coerceIn(0f, 1f)
-                            scrubIndexState.intValue = (fraction * (dayCount - 1)).roundToInt().coerceIn(0, dayCount - 1)
+                            val nextIdx = (fraction * (dayCount - 1)).roundToInt().coerceIn(0, dayCount - 1)
+                            if (nextIdx != scrubIndexState.intValue) {
+                                scrubIndexState.intValue = nextIdx
+                                tactileHaptics.perform(HapticToken.SCRUB_MICRO)
+                            }
                         },
                     )
                 }

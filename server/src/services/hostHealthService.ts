@@ -8,6 +8,7 @@ import { promisify } from 'node:util';
 const execFileAsync = promisify(execFile);
 
 export const MAX_SAMPLES_24H = 288;
+export const SAMPLE_MIN_INTERVAL_MS = 5 * 60 * 1000;
 export const HELPER_CLIENT_TIMEOUT_MS = 8000;
 
 export const VALID_FAN_LEVELS = ['auto', 'off', 'low', 'medium', 'high'] as const;
@@ -468,6 +469,18 @@ export class HostHealthService {
     }
   }
 
+  recordSampleIfDue(
+    snapshot: Pick<HardwareSnapshot, 'cpuUsagePercent' | 'memoryUsedPercent' | 'cpuTempC' | 'fanRpm'>,
+    minIntervalMs: number = SAMPLE_MIN_INTERVAL_MS,
+  ): boolean {
+    const lastCapturedAtMs = this.samples24h[this.samples24h.length - 1]?.capturedAtMs;
+    if (lastCapturedAtMs !== undefined && this.now() - lastCapturedAtMs < minIntervalMs) {
+      return false;
+    }
+    this.recordSample(snapshot);
+    return true;
+  }
+
   getAverages24h(): Averages24h {
     const count = this.samples24h.length;
     if (count === 0) {
@@ -884,7 +897,7 @@ export class HostHealthService {
       this.checkCapabilities(),
     ]);
 
-    this.recordSample(host);
+    this.recordSampleIfDue(host);
     const averages24h = this.getAverages24h();
     const runningServicesCount = services.filter((s) => s.activeState === 'active').length;
 

@@ -16,6 +16,8 @@ import com.hyder.tudu.app.AndroidCsvFilePickerBridge
 import com.hyder.tudu.app.AndroidPlatformHaptics
 import com.hyder.tudu.app.TuduApp
 import com.hyder.tudu.core.designsystem.resolveIsDarkTheme
+import com.hyder.tudu.tactile.compose.glass.rememberAndroidGlassRenderTier
+import com.hyder.tudu.tactile.haptics.AndroidTactileHapticsEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
@@ -111,13 +113,24 @@ class MainActivity : ComponentActivity() {
         }
 
         val supportsGlassBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-        val haptics = AndroidPlatformHaptics { window?.decorView }
+        val tactileHapticsEngine = AndroidTactileHapticsEngine(
+            context = applicationContext,
+            viewProvider = { window?.decorView },
+        )
+        val haptics = AndroidPlatformHaptics(tactileHapticsEngine)
 
         setContent {
             TuduApp(
                 controller = controller,
                 haptics = haptics,
                 supportsGlassBlur = supportsGlassBlur,
+                tactileHaptics = haptics.tactileEngine,
+                resolveGlassRenderTier = { clarity, reducedTransparency ->
+                    rememberAndroidGlassRenderTier(
+                        clarity = clarity,
+                        reducedTransparency = reducedTransparency,
+                    )
+                },
                 onResolvedDarkThemeChanged = { isDark ->
                     applySystemBarStyle(isDark)
                 },

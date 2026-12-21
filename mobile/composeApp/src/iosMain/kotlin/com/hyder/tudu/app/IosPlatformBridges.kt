@@ -21,6 +21,9 @@ import com.hyder.tudu.shared.TaskReminderBridge
 import com.hyder.tudu.shared.TransactionIngestSource
 import com.hyder.tudu.shared.WorkspaceSnapshotBridge
 import com.hyder.tudu.shared.sync.MutableServerEndpointProvider
+import com.hyder.tudu.tactile.haptics.HapticToken
+import com.hyder.tudu.tactile.haptics.IosTactileHapticsEngine
+import com.hyder.tudu.tactile.haptics.TactileHapticsEngine
 import platform.Foundation.NSDate
 import platform.Foundation.timeIntervalSince1970
 import platform.UIKit.UIViewController
@@ -71,12 +74,30 @@ fun MainViewController(): UIViewController {
     )
     val controller = TuduAppController(dependencies = dependencies)
     return ComposeUIViewController {
-        TuduApp(controller = controller, haptics = haptics)
+        TuduApp(
+            controller = controller,
+            haptics = haptics,
+            tactileHaptics = haptics.tactileEngine,
+        )
     }
 }
 
-class IosPlatformHapticsStub : AppHaptics {
-    override fun perform(cue: HapticCue) = Unit
+class IosPlatformHapticsStub(
+    val tactileEngine: TactileHapticsEngine = IosTactileHapticsEngine(),
+) : AppHaptics {
+    override fun perform(cue: HapticCue) {
+        val token = when (cue) {
+            HapticCue.CONFIRM -> HapticToken.CONFIRM_CALM
+            HapticCue.REJECT -> HapticToken.REJECT_ERROR
+            HapticCue.SEGMENT_TICK -> HapticToken.DETENT_TICK
+            HapticCue.GESTURE_THRESHOLD -> HapticToken.THRESHOLD_ARM
+            HapticCue.TOGGLE_ON,
+            HapticCue.TOGGLE_OFF,
+            -> HapticToken.PRESS_GLASS
+            HapticCue.LONG_PRESS -> HapticToken.THRESHOLD_ARM
+        }
+        tactileEngine.perform(token)
+    }
 }
 
 class IosLiveTimerBridgeStub : LiveTimerBridge {

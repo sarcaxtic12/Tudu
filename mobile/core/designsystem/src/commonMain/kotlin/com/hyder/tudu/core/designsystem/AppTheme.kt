@@ -6,7 +6,6 @@ import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
@@ -25,9 +24,20 @@ import com.hyder.tudu.core.designsystem.resources.inter_bold
 import com.hyder.tudu.core.designsystem.resources.inter_medium
 import com.hyder.tudu.core.designsystem.resources.inter_regular
 import com.hyder.tudu.core.designsystem.resources.inter_semibold
+import com.hyder.tudu.tactile.compose.glass.GlassClarity
+import com.hyder.tudu.tactile.compose.glass.GlassRenderTier
+import com.hyder.tudu.tactile.compose.glass.LocalGlassClarity
+import com.hyder.tudu.tactile.compose.glass.LocalGlassRenderTier
+import com.hyder.tudu.tactile.compose.motion.LocalTactileHaptics
+import com.hyder.tudu.tactile.compose.motion.LocalTactileReducedMotion
+import com.hyder.tudu.tactile.compose.motion.LocalTuduAnimationEngine
+import com.hyder.tudu.tactile.compose.motion.TuduAnimationEngine
+import com.hyder.tudu.tactile.compose.shape.ContinuousSquircleShape
+import com.hyder.tudu.tactile.haptics.NoOpTactileHapticsEngine
+import com.hyder.tudu.tactile.haptics.TactileHapticsEngine
+import com.hyder.tudu.tactile.physics.HyperbolicRubberBand
+import com.hyder.tudu.tactile.tokens.TactileTokens
 import org.jetbrains.compose.resources.Font
-import kotlin.math.abs
-import kotlin.math.sign
 
 enum class ThemePolarity {
     DARK,
@@ -78,42 +88,42 @@ data class AppColors(
 
 val DarkCharcoalColors = AppColors(
     isDark = true,
-    bgOuter = Color(0xFF0B0B0D),
-    bgCanvas = Color(0xFF0B0B0D),
-    bgSurfaceLow = Color(0xFF121316),
-    bgSurface1 = Color(0xFF18191C),
-    bgSurface2 = Color(0xFF232429),
-    bgSurface3 = Color(0xFF2C2E35),
-    borderHairline = Color(0xFF2C2E35),
-    borderOutline = Color(0xFF5C5D65),
-    borderOutlineVariant = Color(0xFF5C5D65),
-    borderGlassRim = Color(0xFF5C5D65),
-    textPrimary = Color(0xFFF4F5F7),
-    textHero = Color(0xFFFFFFFF),
-    textSecondary = Color(0xFFC4C7CE),
-    textMuted = Color(0xFF9B9EA6),
-    primaryAction = Color(0xFFECEEF2),
-    onPrimaryAction = Color(0xFF0B0B0D),
-    accentPrimary = Color(0xFFC4D0E0),
-    priorityAccent = Color(0xFFC4D0E0),
-    priorityContainer = Color(0xFF20252E),
-    sagePositive = Color(0xFF74B490),
-    sageContainer = Color(0xFF16261E),
-    alertAccent = Color(0xFFC2A6BC),
-    alertContainer = Color(0xFF261F25),
-    slateFocus = Color(0xFF849EC4),
-    slateContainer = Color(0xFF19212C),
-    priorityPin = Color(0xFFC4D0E0),
-    priorityUrgent = Color(0xFFC2A6BC),
-    priorityUrgentContainer = Color(0xFF261F25),
-    timerActive = Color(0xFF849EC4),
-    financeSafe = Color(0xFF74B490),
-    financeWarn = Color(0xFFC4D0E0),
-    financeOver = Color(0xFFC2A6BC),
-    financeOverHatch = Color(0x40C2A6BC),
-    financeBanked = Color(0xFF849EC4),
-    glassDockBase = Color(0xF218191C),
-    glassActiveLens = Color(0xFF232429),
+    bgOuter = Color(TactileTokens.DarkColors.bgOuter),
+    bgCanvas = Color(TactileTokens.DarkColors.bgCanvas),
+    bgSurfaceLow = Color(TactileTokens.DarkColors.bgSurfaceLow),
+    bgSurface1 = Color(TactileTokens.DarkColors.bgSurface1),
+    bgSurface2 = Color(TactileTokens.DarkColors.bgSurface2),
+    bgSurface3 = Color(TactileTokens.DarkColors.bgSurface3),
+    borderHairline = Color(TactileTokens.DarkColors.borderHairline),
+    borderOutline = Color(TactileTokens.DarkColors.borderOutline),
+    borderOutlineVariant = Color(TactileTokens.DarkColors.borderOutlineVariant),
+    borderGlassRim = Color(TactileTokens.DarkColors.borderGlassRim),
+    textPrimary = Color(TactileTokens.DarkColors.textPrimary),
+    textHero = Color(TactileTokens.DarkColors.textHero),
+    textSecondary = Color(TactileTokens.DarkColors.textSecondary),
+    textMuted = Color(TactileTokens.DarkColors.textMuted),
+    primaryAction = Color(TactileTokens.DarkColors.primaryAction),
+    onPrimaryAction = Color(TactileTokens.DarkColors.onPrimaryAction),
+    accentPrimary = Color(TactileTokens.DarkColors.accentPrimary),
+    priorityAccent = Color(TactileTokens.DarkColors.priorityAccent),
+    priorityContainer = Color(TactileTokens.DarkColors.priorityContainer),
+    sagePositive = Color(TactileTokens.DarkColors.sagePositive),
+    sageContainer = Color(TactileTokens.DarkColors.sageContainer),
+    alertAccent = Color(TactileTokens.DarkColors.alertAccent),
+    alertContainer = Color(TactileTokens.DarkColors.alertContainer),
+    slateFocus = Color(TactileTokens.DarkColors.slateFocus),
+    slateContainer = Color(TactileTokens.DarkColors.slateContainer),
+    priorityPin = Color(TactileTokens.DarkColors.priorityPin),
+    priorityUrgent = Color(TactileTokens.DarkColors.priorityUrgent),
+    priorityUrgentContainer = Color(TactileTokens.DarkColors.priorityUrgentContainer),
+    timerActive = Color(TactileTokens.DarkColors.timerActive),
+    financeSafe = Color(TactileTokens.DarkColors.financeSafe),
+    financeWarn = Color(TactileTokens.DarkColors.financeWarn),
+    financeOver = Color(TactileTokens.DarkColors.financeOver),
+    financeOverHatch = Color(TactileTokens.DarkColors.financeOverHatch),
+    financeBanked = Color(TactileTokens.DarkColors.financeBanked),
+    glassDockBase = Color(TactileTokens.DarkColors.glassDockBase),
+    glassActiveLens = Color(TactileTokens.DarkColors.glassActiveLens),
 )
 
 val DarkHighContrastColors = DarkCharcoalColors.copy(
@@ -130,42 +140,42 @@ val DarkHighContrastColors = DarkCharcoalColors.copy(
 
 val LightPorcelainColors = AppColors(
     isDark = false,
-    bgOuter = Color(0xFFF1F0F5),
-    bgCanvas = Color(0xFFF9F9FF),
-    bgSurfaceLow = Color(0xFFF4F4FA),
-    bgSurface1 = Color(0xFFFFFFFF),
-    bgSurface2 = Color(0xFFF1F0F5),
-    bgSurface3 = Color(0xFFE6E4EC),
-    borderHairline = Color(0xFFE6E4EC),
-    borderOutline = Color(0xFFD5D3DA),
-    borderOutlineVariant = Color(0xFFD5D3DA),
-    borderGlassRim = Color(0xFFD5D3DA),
-    textPrimary = Color(0xFF1B1B1F),
-    textHero = Color(0xFF000000),
-    textSecondary = Color(0xFF444348),
-    textMuted = Color(0xFF5F5E62),
-    primaryAction = Color(0xFF1B1B1F),
-    onPrimaryAction = Color(0xFFFFFFFF),
-    accentPrimary = Color(0xFF566370),
-    priorityAccent = Color(0xFF566370),
-    priorityContainer = Color(0xFFEAEEF2),
-    sagePositive = Color(0xFF1F6B4C),
-    sageContainer = Color(0xFFE3F2EC),
-    alertAccent = Color(0xFF6C2847),
-    alertContainer = Color(0xFFF6E9EF),
-    slateFocus = Color(0xFF1F4D8F),
-    slateContainer = Color(0xFFE5EEFA),
-    priorityPin = Color(0xFF566370),
-    priorityUrgent = Color(0xFF6C2847),
-    priorityUrgentContainer = Color(0xFFF6E9EF),
-    timerActive = Color(0xFF1F4D8F),
-    financeSafe = Color(0xFF1F6B4C),
-    financeWarn = Color(0xFF566370),
-    financeOver = Color(0xFF6C2847),
-    financeOverHatch = Color(0x336C2847),
-    financeBanked = Color(0xFF1F4D8F),
-    glassDockBase = Color(0xF2FFFFFF),
-    glassActiveLens = Color(0xFFF1F0F5),
+    bgOuter = Color(TactileTokens.LightColors.bgOuter),
+    bgCanvas = Color(TactileTokens.LightColors.bgCanvas),
+    bgSurfaceLow = Color(TactileTokens.LightColors.bgSurfaceLow),
+    bgSurface1 = Color(TactileTokens.LightColors.bgSurface1),
+    bgSurface2 = Color(TactileTokens.LightColors.bgSurface2),
+    bgSurface3 = Color(TactileTokens.LightColors.bgSurface3),
+    borderHairline = Color(TactileTokens.LightColors.borderHairline),
+    borderOutline = Color(TactileTokens.LightColors.borderOutline),
+    borderOutlineVariant = Color(TactileTokens.LightColors.borderOutlineVariant),
+    borderGlassRim = Color(TactileTokens.LightColors.borderGlassRim),
+    textPrimary = Color(TactileTokens.LightColors.textPrimary),
+    textHero = Color(TactileTokens.LightColors.textHero),
+    textSecondary = Color(TactileTokens.LightColors.textSecondary),
+    textMuted = Color(TactileTokens.LightColors.textMuted),
+    primaryAction = Color(TactileTokens.LightColors.primaryAction),
+    onPrimaryAction = Color(TactileTokens.LightColors.onPrimaryAction),
+    accentPrimary = Color(TactileTokens.LightColors.accentPrimary),
+    priorityAccent = Color(TactileTokens.LightColors.priorityAccent),
+    priorityContainer = Color(TactileTokens.LightColors.priorityContainer),
+    sagePositive = Color(TactileTokens.LightColors.sagePositive),
+    sageContainer = Color(TactileTokens.LightColors.sageContainer),
+    alertAccent = Color(TactileTokens.LightColors.alertAccent),
+    alertContainer = Color(TactileTokens.LightColors.alertContainer),
+    slateFocus = Color(TactileTokens.LightColors.slateFocus),
+    slateContainer = Color(TactileTokens.LightColors.slateContainer),
+    priorityPin = Color(TactileTokens.LightColors.priorityPin),
+    priorityUrgent = Color(TactileTokens.LightColors.priorityUrgent),
+    priorityUrgentContainer = Color(TactileTokens.LightColors.priorityUrgentContainer),
+    timerActive = Color(TactileTokens.LightColors.timerActive),
+    financeSafe = Color(TactileTokens.LightColors.financeSafe),
+    financeWarn = Color(TactileTokens.LightColors.financeWarn),
+    financeOver = Color(TactileTokens.LightColors.financeOver),
+    financeOverHatch = Color(TactileTokens.LightColors.financeOverHatch),
+    financeBanked = Color(TactileTokens.LightColors.financeBanked),
+    glassDockBase = Color(TactileTokens.LightColors.glassDockBase),
+    glassActiveLens = Color(TactileTokens.LightColors.glassActiveLens),
 )
 
 val LightHighContrastColors = LightPorcelainColors.copy(
@@ -212,7 +222,7 @@ data class AppTypography(
             timerHero = TextStyle(
                 fontFamily = fontFamily,
                 fontWeight = FontWeight.SemiBold,
-                fontSize = 44.sp,
+                fontSize = TactileTokens.TypographySp.timerHero.sp,
                 lineHeight = 48.sp,
                 letterSpacing = (-0.8).sp,
                 fontFeatureSettings = "tnum",
@@ -220,7 +230,7 @@ data class AppTypography(
             displayLg = TextStyle(
                 fontFamily = fontFamily,
                 fontWeight = FontWeight.SemiBold,
-                fontSize = 32.sp,
+                fontSize = TactileTokens.TypographySp.displayLg.sp,
                 lineHeight = 38.sp,
                 letterSpacing = (-0.6).sp,
                 fontFeatureSettings = "tnum",
@@ -228,58 +238,58 @@ data class AppTypography(
             headlineLg = TextStyle(
                 fontFamily = fontFamily,
                 fontWeight = FontWeight.SemiBold,
-                fontSize = 24.sp,
+                fontSize = TactileTokens.TypographySp.headlineLg.sp,
                 lineHeight = 30.sp,
                 letterSpacing = (-0.35).sp,
             ),
             headlineMd = TextStyle(
                 fontFamily = fontFamily,
                 fontWeight = FontWeight.SemiBold,
-                fontSize = 20.sp,
+                fontSize = TactileTokens.TypographySp.headlineMd.sp,
                 lineHeight = 26.sp,
                 letterSpacing = (-0.2).sp,
             ),
             headlineSm = TextStyle(
                 fontFamily = fontFamily,
                 fontWeight = FontWeight.Medium,
-                fontSize = 18.sp,
+                fontSize = TactileTokens.TypographySp.headlineSm.sp,
                 lineHeight = 24.sp,
                 letterSpacing = (-0.15).sp,
             ),
             titleLg = TextStyle(
                 fontFamily = fontFamily,
                 fontWeight = FontWeight.SemiBold,
-                fontSize = 16.sp,
+                fontSize = TactileTokens.TypographySp.titleLg.sp,
                 lineHeight = 22.sp,
             ),
             titleMd = TextStyle(
                 fontFamily = fontFamily,
                 fontWeight = FontWeight.Medium,
-                fontSize = 15.sp,
+                fontSize = TactileTokens.TypographySp.titleMd.sp,
                 lineHeight = 20.sp,
             ),
             bodyLg = TextStyle(
                 fontFamily = fontFamily,
                 fontWeight = FontWeight.Normal,
-                fontSize = 16.sp,
+                fontSize = TactileTokens.TypographySp.bodyLg.sp,
                 lineHeight = 24.sp,
             ),
             bodyMd = TextStyle(
                 fontFamily = fontFamily,
                 fontWeight = FontWeight.Normal,
-                fontSize = 14.sp,
+                fontSize = TactileTokens.TypographySp.bodyMd.sp,
                 lineHeight = 20.sp,
             ),
             bodySm = TextStyle(
                 fontFamily = fontFamily,
                 fontWeight = FontWeight.Normal,
-                fontSize = 13.sp,
+                fontSize = TactileTokens.TypographySp.bodySm.sp,
                 lineHeight = 18.sp,
             ),
             labelLg = TextStyle(
                 fontFamily = fontFamily,
                 fontWeight = FontWeight.Medium,
-                fontSize = 13.sp,
+                fontSize = TactileTokens.TypographySp.labelLg.sp,
                 lineHeight = 18.sp,
                 letterSpacing = 0.1.sp,
                 fontFeatureSettings = "tnum",
@@ -287,7 +297,7 @@ data class AppTypography(
             labelMd = TextStyle(
                 fontFamily = fontFamily,
                 fontWeight = FontWeight.Medium,
-                fontSize = 12.sp,
+                fontSize = TactileTokens.TypographySp.labelMd.sp,
                 lineHeight = 16.sp,
                 letterSpacing = 0.2.sp,
                 fontFeatureSettings = "tnum",
@@ -295,7 +305,7 @@ data class AppTypography(
             labelSm = TextStyle(
                 fontFamily = fontFamily,
                 fontWeight = FontWeight.Medium,
-                fontSize = 11.sp,
+                fontSize = TactileTokens.TypographySp.labelSm.sp,
                 lineHeight = 14.sp,
                 letterSpacing = 0.25.sp,
                 fontFeatureSettings = "tnum",
@@ -303,7 +313,7 @@ data class AppTypography(
             monoSm = TextStyle(
                 fontFamily = FontFamily.Monospace,
                 fontWeight = FontWeight.Medium,
-                fontSize = 12.sp,
+                fontSize = TactileTokens.TypographySp.monoSm.sp,
                 lineHeight = 16.sp,
                 fontFeatureSettings = "tnum",
             ),
@@ -313,61 +323,120 @@ data class AppTypography(
 
 @Immutable
 data class AppShapes(
-    val card: Shape = RoundedCornerShape(20.dp),
-    val sheetOuter: Shape = RoundedCornerShape(36.dp),
-    val sheetTop: Shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-    val nestedStrip: Shape = RoundedCornerShape(24.dp),
-    val popover: Shape = RoundedCornerShape(16.dp),
-    val subRow: Shape = RoundedCornerShape(14.dp),
-    val subCard: Shape = RoundedCornerShape(12.dp),
-    val segment: Shape = RoundedCornerShape(8.dp),
-    val checkbox: Shape = RoundedCornerShape(6.dp),
-    val dockOuter: Shape = RoundedCornerShape(30.dp),
-    val dockInnerTab: Shape = RoundedCornerShape(24.dp),
+    val card: Shape = ContinuousSquircleShape(
+        radius = TactileTokens.RadiusDp.card.dp,
+        smoothing = TactileTokens.Shape.cornerSmoothing,
+    ),
+    val sheetOuter: Shape = ContinuousSquircleShape(
+        radius = TactileTokens.RadiusDp.sheetOuter.dp,
+        smoothing = TactileTokens.Shape.cornerSmoothing,
+    ),
+    val sheetTop: Shape = ContinuousSquircleShape(
+        topStart = TactileTokens.RadiusDp.sheetTop.dp,
+        topEnd = TactileTokens.RadiusDp.sheetTop.dp,
+        bottomEnd = 0.dp,
+        bottomStart = 0.dp,
+        smoothing = TactileTokens.Shape.cornerSmoothing,
+    ),
+    val nestedStrip: Shape = ContinuousSquircleShape(
+        radius = TactileTokens.RadiusDp.nestedStrip.dp,
+        smoothing = TactileTokens.Shape.cornerSmoothing,
+    ),
+    val popover: Shape = ContinuousSquircleShape(
+        radius = TactileTokens.RadiusDp.popover.dp,
+        smoothing = TactileTokens.Shape.cornerSmoothing,
+    ),
+    val subRow: Shape = ContinuousSquircleShape(
+        radius = TactileTokens.RadiusDp.subRow.dp,
+        smoothing = TactileTokens.Shape.cornerSmoothing,
+    ),
+    val subCard: Shape = ContinuousSquircleShape(
+        radius = TactileTokens.RadiusDp.subCard.dp,
+        smoothing = TactileTokens.Shape.cornerSmoothing,
+    ),
+    val segment: Shape = ContinuousSquircleShape(
+        radius = TactileTokens.RadiusDp.segment.dp,
+        smoothing = TactileTokens.Shape.cornerSmoothing,
+    ),
+    val checkbox: Shape = ContinuousSquircleShape(
+        radius = TactileTokens.RadiusDp.checkbox.dp,
+        smoothing = TactileTokens.Shape.cornerSmoothing,
+    ),
+    val dockOuter: Shape = ContinuousSquircleShape(
+        radius = TactileTokens.RadiusDp.dockOuter.dp,
+        smoothing = TactileTokens.Shape.cornerSmoothing,
+    ),
+    val dockInnerTab: Shape = ContinuousSquircleShape(
+        radius = TactileTokens.RadiusDp.dockInnerTab.dp,
+        smoothing = TactileTokens.Shape.cornerSmoothing,
+    ),
     val pill: Shape = CircleShape,
 )
 
 @Immutable
 data class AppSpacing(
-    val pageHorizontal: Dp = 16.dp,
-    val cardPadding: Dp = 16.dp,
-    val cardPaddingLarge: Dp = 20.dp,
-    val sectionGap: Dp = 16.dp,
-    val dockInternalPadding: Dp = 6.dp,
-    val dockNavHeight: Dp = 60.dp,
-    val dockTrayHeight: Dp = 44.dp,
-    val timelineGutter: Dp = 48.dp,
-    val minTouchTarget: Dp = 48.dp,
-    val modalBackdropBlurRadius: Dp = 7.dp,
-    val dockGlassBlurRadius: Dp = 18.dp,
+    val pageHorizontal: Dp = TactileTokens.SpacingDp.pageHorizontal.dp,
+    val cardPadding: Dp = TactileTokens.SpacingDp.cardPadding.dp,
+    val cardPaddingLarge: Dp = TactileTokens.SpacingDp.cardPaddingLarge.dp,
+    val sectionGap: Dp = TactileTokens.SpacingDp.sectionGap.dp,
+    val dockInternalPadding: Dp = TactileTokens.SpacingDp.dockInternalPadding.dp,
+    val dockNavHeight: Dp = TactileTokens.SpacingDp.dockNavHeight.dp,
+    val dockTrayHeight: Dp = TactileTokens.SpacingDp.dockTrayHeight.dp,
+    val timelineGutter: Dp = TactileTokens.SpacingDp.timelineGutter.dp,
+    val minTouchTarget: Dp = TactileTokens.SpacingDp.minTouchTarget.dp,
+    val modalBackdropBlurRadius: Dp = TactileTokens.Glass.modalBackdropBlurRadiusDp.dp,
+    val dockGlassBlurRadius: Dp = TactileTokens.Glass.dockGlassBlurRadiusDp.dp,
 )
 
 /**
- * Verified Material 3 Expressive & Standard unit-mass (m = 1.0) spring physics,
- * defined directly in Compose Animation without any Material 3 dependency.
+ * Unit-mass (m = 1.0) spring physics bound 1:1 to [TactileTokens.Spring].
  * Honors [reducedMotion] by degrading spatial & effects springs to instant snaps.
  */
 @Immutable
 data class AppMotionScheme(
     val reducedMotion: Boolean = false,
-    val spatialFast: SpringSpec<Float> = spring(dampingRatio = 0.6f, stiffness = 800f),
-    val spatialDefault: SpringSpec<Float> = spring(dampingRatio = 0.8f, stiffness = 380f),
-    val spatialSlow: SpringSpec<Float> = spring(dampingRatio = 0.8f, stiffness = 200f),
-    val standardFast: SpringSpec<Float> = spring(dampingRatio = 0.9f, stiffness = 1400f),
-    val standardDefault: SpringSpec<Float> = spring(dampingRatio = 0.9f, stiffness = 700f),
-    val effectsFast: SpringSpec<Float> = spring(dampingRatio = 1.0f, stiffness = 3800f),
-    val effectsDefault: SpringSpec<Float> = spring(dampingRatio = 1.0f, stiffness = 1600f),
-    val effectsSlow: SpringSpec<Float> = spring(dampingRatio = 1.0f, stiffness = 800f),
+    val spatialFast: SpringSpec<Float> = spring(
+        dampingRatio = TactileTokens.Spring.spatialExpressiveFast.dampingRatio,
+        stiffness = TactileTokens.Spring.spatialExpressiveFast.stiffness,
+    ),
+    val spatialDefault: SpringSpec<Float> = spring(
+        dampingRatio = TactileTokens.Spring.spatialExpressiveDefault.dampingRatio,
+        stiffness = TactileTokens.Spring.spatialExpressiveDefault.stiffness,
+    ),
+    val spatialSlow: SpringSpec<Float> = spring(
+        dampingRatio = TactileTokens.Spring.spatialExpressiveSlow.dampingRatio,
+        stiffness = TactileTokens.Spring.spatialExpressiveSlow.stiffness,
+    ),
+    val standardFast: SpringSpec<Float> = spring(
+        dampingRatio = TactileTokens.Spring.spatialStandardFast.dampingRatio,
+        stiffness = TactileTokens.Spring.spatialStandardFast.stiffness,
+    ),
+    val standardDefault: SpringSpec<Float> = spring(
+        dampingRatio = TactileTokens.Spring.spatialStandardDefault.dampingRatio,
+        stiffness = TactileTokens.Spring.spatialStandardDefault.stiffness,
+    ),
+    val effectsFast: SpringSpec<Float> = spring(
+        dampingRatio = TactileTokens.Spring.effectsFast.dampingRatio,
+        stiffness = TactileTokens.Spring.effectsFast.stiffness,
+    ),
+    val effectsDefault: SpringSpec<Float> = spring(
+        dampingRatio = TactileTokens.Spring.effectsDefault.dampingRatio,
+        stiffness = TactileTokens.Spring.effectsDefault.stiffness,
+    ),
+    val effectsSlow: SpringSpec<Float> = spring(
+        dampingRatio = TactileTokens.Spring.effectsSlow.dampingRatio,
+        stiffness = TactileTokens.Spring.effectsSlow.stiffness,
+    ),
 ) {
     fun <T> resolve(spec: SpringSpec<T>): AnimationSpec<T> =
         if (reducedMotion) snap() else spec
 
     companion object {
-        const val OVERDRAG_MAX_DP = 48f
-        const val OVERDRAG_RESISTANCE = 0.55f
+        const val OVERDRAG_MAX_DP = TactileTokens.Spring.overdragMaxDp
+        const val OVERDRAG_RESISTANCE = TactileTokens.Spring.overdragResistance
 
         /**
-         * Hyperbolic overdrag resistance:
+         * Hyperbolic overdrag resistance delegating to [HyperbolicRubberBand.clamp]:
          * y(Δ) = dMax * (1 - 1 / (k * |Δ| / dMax + 1)) * sign(Δ)
          */
         fun hyperbolicOverdrag(
@@ -375,10 +444,12 @@ data class AppMotionScheme(
             dMaxDp: Float = OVERDRAG_MAX_DP,
             kResist: Float = OVERDRAG_RESISTANCE,
         ): Float {
-            if (deltaDp == 0f || dMaxDp <= 0f) return 0f
-            val absDelta = abs(deltaDp)
-            val resisted = dMaxDp * (1f - 1f / (kResist * absDelta / dMaxDp + 1f))
-            return resisted * sign(deltaDp)
+            if (deltaDp == 0f || dMaxDp <= 0f || kResist <= 0f) return 0f
+            return HyperbolicRubberBand.clamp(
+                offset = deltaDp.toDouble(),
+                dimension = dMaxDp.toDouble(),
+                coefficient = kResist.toDouble(),
+            ).toFloat()
         }
     }
 }
@@ -440,6 +511,10 @@ fun TuduTheme(
     reducedTransparency: Boolean = false,
     supportsGlassBlur: Boolean = true,
     useBundledFonts: Boolean = true,
+    glassClarity: GlassClarity = GlassClarity.REGULAR,
+    glassRenderTier: GlassRenderTier? = null,
+    tactileHaptics: TactileHapticsEngine = NoOpTactileHapticsEngine,
+    animationEngine: TuduAnimationEngine = TuduAnimationEngine.Default,
     content: @Composable () -> Unit,
 ) {
     val systemDark = isSystemInDarkTheme()
@@ -451,6 +526,11 @@ fun TuduTheme(
     val fontFamily = if (useBundledFonts) rememberInterFontFamily() else FontFamily.SansSerif
     val typography = AppTypography.create(fontFamily)
     val motion = AppMotionScheme(reducedMotion = reducedMotion)
+    val resolvedGlassTier = glassRenderTier ?: when {
+        reducedTransparency || !supportsGlassBlur || highContrast || glassClarity == GlassClarity.SOLID ->
+            GlassRenderTier.STATIC_MATTE
+        else -> GlassRenderTier.HIGH
+    }
 
     CompositionLocalProvider(
         LocalAppColors provides colors,
@@ -461,6 +541,11 @@ fun TuduTheme(
         LocalReducedMotion provides reducedMotion,
         LocalReducedTransparency provides reducedTransparency,
         LocalSupportsGlassBlur provides supportsGlassBlur,
+        LocalGlassClarity provides glassClarity,
+        LocalGlassRenderTier provides resolvedGlassTier,
+        LocalTactileHaptics provides tactileHaptics,
+        LocalTactileReducedMotion provides reducedMotion,
+        LocalTuduAnimationEngine provides animationEngine,
         content = content,
     )
 }

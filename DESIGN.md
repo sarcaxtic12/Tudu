@@ -1,13 +1,13 @@
 # DESIGN.md — Tudu Liquid Glass Design System Contract
 
-> **Visual Reference:** Grounded directly in the read-only HTML baseline at `Design html baseline/` and the Obsidian Charcoal & Full-Stack UI/UX Upgrade (Phases 1–6).
-> **Machine-Readable Tokens:** [tokens/tudu.tokens.json](tokens/tudu.tokens.json) (W3C DTCG 2025.10).
+> **Visual Reference:** Grounded directly in the read-only HTML baseline at `Design html baseline/`, the Obsidian Charcoal & Full-Stack UI/UX Upgrade (Phases 1–6), and the Tactile UI/UX Engine Overhaul (`mobile/tactile/`).
+> **Machine-Readable Tokens:** [tokens/tudu.tokens.json](tokens/tudu.tokens.json) (W3C DTCG 2025.10 with `com.hyder.tudu.spring`, `shape`, `glass`, `haptic` `$extensions`), compiled to immutable Kotlin constants (`TactileTokens.kt`) in `:tactile:tokens` via `scripts/generate-tokens.mjs` (`npm run tokens:generate` / `npm run tokens:check`). Zero runtime JSON parsing.
 
 ---
 
 ## 1. Visual Philosophy & Non-Negotiables
 - **Calm, Institutional, Zero-Neon:** Matte 2D content cards with `20dp` rounded corners and crisp `1dp` hairline borders (`#2C2E35` dark / `#E6E4EC` light). **Zero drop shadows** on content cards; elevation comes strictly from surface stepping and hairline rims.
-- **Material 3 Boundary:** Material 3 is allowed strictly internally (`implementation` only, never `api`) inside `mobile/core/designsystem` to power vetted interaction mechanics (`TuduSlider`). `mobile/composeApp` and all feature UI modules remain 100% Material-3-free, and `material-icons-extended` is forbidden everywhere (use custom Canvas `TuduIcons`). See [docs/UI_UX_GUIDELINES.md](docs/UI_UX_GUIDELINES.md) for the universal primitive contract.
+- **100% Zero Material 3 Everywhere:** Material 3 (`androidx.compose.material3`, `compose.material3`, `compose-material3`) and `material-icons-extended` are completely removed from `:core:designsystem` (`TuduSlider` is rebuilt purely on `compose.foundation`) and forbidden across ALL `mobile/` modules (`:tactile:*`, `:core:designsystem`, `:composeApp`, `:androidApp`, `:feature*`), enforced by `scripts/lint-arch.mjs`. Use custom Canvas `TuduIcons`. See [docs/UI_UX_GUIDELINES.md](docs/UI_UX_GUIDELINES.md) for the universal primitive contract.
 - **Typography (`Inter` + Tabular Numerals + `monoSm`):** Bundle `Inter` (`400, 500, 600, 700`) via Compose Resources. Every countdown timer, overtime stopwatch, CAD currency figure, date count, badge count, and chart axis MUST enforce `fontFeatureSettings = "tnum"`. `monoSm` (`FontFamily.Monospace`, `12sp`, `FontWeight.Medium`, `tnum`) is used for structured readouts and IDs/metrics.
 - **Theme Polarity & Accessibility:** Ship **Obsidian Charcoal (Dark)**, **Light Porcelain (Light)**, and **System** polarity modes, plus **High-Contrast** variants (`DarkHighContrastColors`, `LightHighContrastColors`).
 - **Zero Pie/Donut Charts:** Spend Stats strictly uses Cleveland–McGill-ranked linear bullet bars, cumulative pace lines, 100% horizontal pill strips, and aligned horizontal/vertical bars with CVD-safe hues and 45° diagonal hatching.
@@ -118,33 +118,40 @@
 
 ---
 
-## 4. Liquid Glass, 4-Tab Concentric Dock & Component Patterns
-- **Surface Recipe (Zero Top Specular Line, Zero Drop Shadows):**
+## 4. 4-Tier Liquid Glass, 4-Tab Concentric Dock & Component Patterns
+- **Surface Recipe & Real AGSL/SkSL 4-Tier Liquid Glass (`:tactile:compose`):**
   - Every pill and dock surface uses a **pure translucent tinted backdrop** paired with a **crisp `1dp` outer outline** (`borderOutline` / `borderGlassRim`). Do **not** draw top-of-pill specular highlight lines.
   - Glass blur tokens: `darkBlurRadius = 22dp`, `lightBlurRadius = 20dp`, `sheetBlurRadius = 40dp`, `dockGlassBlurRadius = 18dp`, `modalBackdropBlurRadius = 7dp`, `hairlineWidth = 1dp` (honoring `LocalReducedTransparency` / `LocalSupportsGlassBlur`).
-  - Live frosted glass dock backdrop: `LocalGlassBackdropLayer` + `Modifier.glassBackdropSource` capture underlying scroll content and render it through `TuduFrostedGlassSurface` with `BlurEffect` (`dockGlassBlurRadius = 18dp` on floating dock surfaces, `modalBackdropBlurRadius = 7dp` behind modal scrims).
+  - **4-Tier Runtime Pipeline:** `HIGH` (API 33+ lens-after-blur AGSL/SkSL `RuntimeShader` with `TORIC`/`SMOOTH`/`DROPLET` rim profiles + motion-gated dispersion) → `BALANCED` → `FROSTED_BLUR` (API 31–32) → `STATIC_MATTE` (API 29–30, High Contrast, `Solid` clarity, or severe thermal throttling), coordinated by `LiquidGlassBackdropState` and `AndroidGlassEnvironment` (`PowerManager` thermal headroom + `WindowManager.isCrossWindowBlurEnabled` + `AccessibilityManager.isHighContrastTextEnabled`).
+  - **Light Porcelain APCA Scrim Floor & Glass Clarity:** Light Porcelain glass surfaces enforce strict contrast scrim floors (`0.82` regular / `0.86` adaptive / `0.90` tinted / `0.98` solid) clearing **APCA `|Lc| >= 75`** and **WCAG `>= 4.5:1`** over worst-case dark scrolling backdrops. Users can select **Glass Clarity** (`Regular | Tinted | Solid`) in `Menu → Settings`.
+  - **Continuous G² Geometry:** `ContinuousSquircleShape` renders exact G² curvature-continuous 60% smoothing, and `ConcentricShape` derives inner corner radii dynamically from `LocalConcentricContainerRadius`.
+  - **Root-Scoped Glass Overlays (`TuduModalOverlayHost`):** All modals, pickers, and dialogs render through `LocalTuduModalOverlayHost` / `TuduOverlayModal` as siblings above the live glass backdrop with `NavigationBackHandler` predictive back support.
 - **4-Tab Concentric Floating Dock (`Tasks | Focus | Spend | Menu`):**
   - `TuduTab` defines 4 tabs: `TASKS`, `FOCUS`, `SPEND`, `MENU`, with horizontal top-level tab swipe via `HorizontalPager`.
-  - **Resting state:** Floating translucent `56dp` 4-tab navbar pill (`4dp` internal padding, `48dp` tab capsules clearing the `48×48dp` minimum touch target; active tab reveals icon + label while inactive tabs stay icon-only, with optional tabular badge counts). Token constants in `AppSpacing` reserve `dockNavHeight = 60dp`, `dockInternalPadding = 6dp`.
+  - **Continuous `FloatingNavPill` Morph:** A single `FloatingNavPill` instance continuously morphs between the resting `56dp` 4-tab nav bar (`4dp` internal padding, `48dp` tab capsules clearing the `48×48dp` minimum touch target; active tab reveals icon + label while inactive tabs stay icon-only, with optional tabular badge counts) and the compressed `48dp` composer nav bar, driven by the `dockComposer` category in `TuduAnimationEngine`. Token constants in `AppSpacing` reserve `dockNavHeight = 60dp`, `dockInternalPadding = 6dp`.
   - **`1:1` Circular Icon-Only Tab Invariant:** `resolveIconOnlyTabSize` enforces strict square/circular icon-only tabs (`48dp` resting, `40dp` compressed composer).
   - **Menu Subpages:** Hide the floating bottom dock when navigating inside Menu subpages.
   - **Centered vs. Contextual FAB:** On **Focus** and **Menu**, the 4-tab nav pill rests centered alone. On **Tasks** (`ADD_GEOMETRIC`) and **Spend** (`ADD_CARD`), it pairs with a separate circular contextual FAB (`TuduPillSize.FAB` `56dp` diameter in `ConcentricLiquidGlassDock.kt`; design baseline `60dp`).
 - **Frosted `D1`/`D2` Concentric Composer Sheets (`36dp` `sheetOuter`):**
-  - When `isComposerOpen && composerContent != null`, a single concentric `36dp` frosted housing (`bgSurface1` at `86%` alpha, `2dp` `borderOutline` rim) wraps BOTH the composer content (up to `92%` height with scroll when `composerIsFullHeight`) AND an embedded footer row containing: compressed icon-only 4-tab nav pill, optional contextual `composerFooterAction` pill, animated primary submit pill, and circular `×` close pill.
+  - When `isComposerOpen && composerContent != null`, a single concentric `36dp` frosted housing (`bgSurface1` at `86%` alpha, `2dp` `borderOutline` rim) wraps BOTH the composer content (up to `92%` height with scroll when `composerIsFullHeight`) AND an embedded footer row containing: the morphed compressed icon-only `FloatingNavPill`, optional contextual `composerFooterAction` pill, animated primary submit pill, and circular `×` close pill.
   - Predictive back via `NavigationBackHandler` cleanly closes the open composer.
 - **Active Focus Timer Mini-Bar:**
   - Floating full-width pill above the resting dock when a Focus block is active off-tab, featuring the block title, tabular `MM:SS` readout, and a **`36dp` circular Canvas progress ring** (`2.5dp` stroke in `slateFocus`, shifting to `alertAccent` on overtime) wrapping the inline Pause/Play button inside a `48dp` hit target.
-- **Pill-Shaped Task Rows, Dropdowns, Icons & Pickers:**
+- **Pill-Shaped Task Rows, Chip Flow, Dropdowns, Icons & Pickers:**
   - Task rows render as rounded full pills (`CircleShape` / `9999dp`) with tightened `8dp` vertical list spacing; tasks with subtasks support two-tap expansion revealing indented `TuduSubtaskConnectorRow` pill rows with `↳` (`SUBDIRECTORY_ARROW`) connectors.
+  - Wrapped chip groups (Base Tags, Server Controls) use `TuduChipFlowRow` with `compactVerticalApron` to eliminate double vertical apron spacing.
   - Full-width `TuduDropdown` rows use `spreadContent` for left-aligned labels and right-aligned chevrons.
   - The custom Canvas `SYNC` icon uses symmetric dual arcs.
-  - Date and time inputs use `TuduDatePickerModal` and `TuduTimePickerModal` (zero raw text entry).
+  - Date and time inputs use `TuduDatePickerModal` and `TuduTimePickerModal` (zero raw text entry). `TuduDatePickerModal` features unique Calendar animations: directional month slide + `0.97f` depth scale + fade + spring-gliding day selection indicator.
 
 ---
 
-## 5. `AppMotionScheme` — Verified Unit-Mass Spring Physics (`m = 1.0`)
+## 5. `TuduAnimationEngine`, Physics Kernel & Haptics (`:tactile:*`)
 
-Defined directly in `mobile/core/designsystem` using `androidx.compose.animation.core.spring(dampingRatio, stiffness)` (zero Material 3 dependency). Wraps with `LocalReducedMotion` so all spatial and effects springs degrade to instant `snap()` when Android `ANIMATOR_DURATION_SCALE == 0f` or iOS Reduce Motion is active.
+All motion is centralized in `:tactile:compose` via **`TuduAnimationEngine`** (`LocalTuduAnimationEngine`), backed by pure Kotlin analytical physics in `:tactile:physics` (`AnalyticalSpring`, `ExponentialDecayProjector`, `HyperbolicRubberBand`, `ImpulseVelocityTracker`, `G2SquircleGeometry`) and immutable tokens in `:tactile:tokens`. Updating a preset inside `TuduAnimationEngine` propagates everywhere automatically.
+
+- **8 Single-Source-of-Truth Motion Categories:** `buttons`, `pages`, `popups`, `dockComposer`, `calendar`, `lists`, `numerics`, `feedback`.
+- **Verified Unit-Mass Spring Physics (`m = 1.0`, zero Material 3 dependency):** All spatial and effects springs honor `LocalReducedMotion` and degrade to instant `snap()` when Android `ANIMATOR_DURATION_SCALE == 0f` or iOS Reduce Motion is active.
 
 | Token | Category | Damping (`ζ`) | Stiffness (`k`) | Settle (1%) | Primary Choreography |
 |---|---|---:|---:|---:|---|
@@ -157,5 +164,6 @@ Defined directly in `mobile/core/designsystem` using `androidx.compose.animation
 | `effectsDefault` | Critical | `1.0` | `1600f` | `166 ms` | Modal scrim opacity, overtime rim glow, theme crossfade |
 | `effectsSlow` | Critical | `1.0` | `800f` | `234 ms` | Chart highlight dim-out, empty-state reveal |
 
-- **Hyperbolic Overdrag Resistance:** `y(Δ) = 48 * (1 - 1 / (0.55 * Δ / 48 + 1))` dp (`d_max = 48dp`).
+- **4-Tier LRA Haptics (`:tactile:haptics`):** `TactileHapticsEngine` exposes 8 semantic `HapticToken` values over a 4-tier Samsung/Android LRA capability ladder (API 36+ `BasicEnvelopeBuilder` PWLE envelopes → probed `VibrationEffect.Composition` / predefined clicks with `USAGE_TOUCH` / `USAGE_ALARM` → zero-permission One UI HAL constants → legacy/ERM buzz protection) with a **`30 ms` `HapticDebounceGate`** for continuous scrubbing.
+- **Hyperbolic Overdrag Resistance (`HyperbolicRubberBand`):** `y(Δ) = 48 * (1 - 1 / (0.55 * Δ / 48 + 1))` dp (`d_max = 48dp`).
 - **Three-Phase State Deferral:** All animated offsets, drag deltas, and chart scrub positions MUST be read inside Layout/Draw lambdas (`Modifier.offset { }`, `Modifier.graphicsLayer { }`, `Modifier.drawWithCache { }`).

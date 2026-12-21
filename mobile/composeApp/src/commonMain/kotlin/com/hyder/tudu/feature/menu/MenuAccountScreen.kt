@@ -38,6 +38,7 @@ import com.hyder.tudu.core.designsystem.TuduSettingsRow
 import com.hyder.tudu.core.designsystem.liquidGlassSurface
 import com.hyder.tudu.core.designsystem.tabular
 import com.hyder.tudu.shared.Temporal
+import com.hyder.tudu.tactile.compose.overlay.TuduOverlayModal
 
 /**
  * Menu Account Screen (16_menu_account):
@@ -357,24 +358,14 @@ internal fun MenuConfirmationOverlay(
     actions: @Composable () -> Unit,
 ) {
     val colors = AppTheme.colors
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(colors.bgOuter.copy(alpha = 0.72f))
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onDismiss,
-            ),
-        contentAlignment = Alignment.Center,
-    ) {
+    TuduOverlayModal(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 24.dp)
                 .liquidGlassSurface(
                     shape = AppTheme.shapes.card,
-                    baseColor = colors.bgSurface1.copy(alpha = 0.96f),
+                    baseColor = colors.bgSurface1.copy(alpha = 0.88f),
                     rimColor = colors.borderOutline,
                 )
                 .clickable(

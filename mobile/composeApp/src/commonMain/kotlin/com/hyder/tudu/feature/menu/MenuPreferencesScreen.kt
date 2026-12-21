@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -26,6 +25,7 @@ import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
 import com.hyder.tudu.core.designsystem.AppTheme
+import com.hyder.tudu.core.designsystem.TuduChipFlowRow
 import com.hyder.tudu.core.designsystem.TuduDropdown
 import com.hyder.tudu.core.designsystem.TuduGroupedCard
 import com.hyder.tudu.core.designsystem.TuduIconGlyph
@@ -192,7 +192,7 @@ fun MenuPreferencesScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -210,10 +210,10 @@ fun MenuPreferencesScreen(
                         }
 
                         if (state.baseTags.isNotEmpty()) {
-                            FlowRow(
+                            TuduChipFlowRow(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                horizontalSpacing = 8.dp,
+                                verticalSpacing = 8.dp,
                             ) {
                                 state.baseTags.forEach { tag ->
                                     TuduPill(
@@ -222,6 +222,7 @@ fun MenuPreferencesScreen(
                                         variant = TuduPillVariant.TONAL,
                                         trailingGlyph = TuduIconGlyph.CLOSE,
                                         label = tag,
+                                        compactVerticalApron = true,
                                     )
                                 }
                             }

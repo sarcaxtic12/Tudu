@@ -2,11 +2,15 @@ package com.hyder.tudu.feature.menu
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
@@ -21,8 +25,10 @@ import com.hyder.tudu.core.designsystem.TuduGroupedCard
 import com.hyder.tudu.core.designsystem.TuduPill
 import com.hyder.tudu.core.designsystem.TuduPillSize
 import com.hyder.tudu.core.designsystem.TuduPillVariant
+import com.hyder.tudu.core.designsystem.TuduSegmentedSwitcher
 import com.hyder.tudu.core.designsystem.TuduSettingsRow
 import com.hyder.tudu.core.designsystem.TuduSwitch
+import com.hyder.tudu.tactile.compose.glass.GlassClarity
 
 private val MENU_STYLE_CYCLE = listOf(
     MenuDensityStyle.GROUPED_CARDS,
@@ -35,6 +41,18 @@ private val THEME_POLARITY_CYCLE = listOf(
     ThemePolarity.LIGHT,
     ThemePolarity.SYSTEM,
 )
+
+private val GLASS_CLARITY_OPTIONS = listOf(
+    GlassClarity.REGULAR,
+    GlassClarity.TINTED,
+    GlassClarity.SOLID,
+)
+
+private fun GlassClarity.displayLabel(): String = when (this) {
+    GlassClarity.REGULAR -> "Regular"
+    GlassClarity.TINTED -> "Tinted"
+    GlassClarity.SOLID -> "Solid"
+}
 
 /**
  * Menu App Settings Screen (18_menu_settings):
@@ -59,6 +77,7 @@ fun MenuSettingsScreen(
     onOpenBatteryOptimization: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    onSetGlassClarity: (GlassClarity) -> Unit = {},
 ) {
     val colors = AppTheme.colors
 
@@ -134,6 +153,37 @@ fun MenuSettingsScreen(
                             )
                         },
                     )
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(1.dp)
+                            .background(colors.borderHairline),
+                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            BasicText(
+                                text = "Glass clarity",
+                                style = AppTheme.typography.titleMd.copy(color = colors.textPrimary),
+                            )
+                            BasicText(
+                                text = "How much background shows through floating glass",
+                                style = AppTheme.typography.bodySm.copy(color = colors.textMuted),
+                            )
+                        }
+                        TuduSegmentedSwitcher(
+                            options = GLASS_CLARITY_OPTIONS,
+                            selectedOption = state.glassClarity,
+                            onSelect = onSetGlassClarity,
+                            labelFor = { it.displayLabel() },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
 
                     TuduSettingsRow(
                         title = "High contrast",
