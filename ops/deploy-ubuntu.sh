@@ -10,7 +10,7 @@ APP_DIR="${TUDU_APP_DIR:-/home/hyder/tudu}"
 SERVER_DIR="${APP_DIR}/server"
 DATA_DIR="${APP_DIR}/data"
 BACKUP_DIR="${APP_DIR}/backups"
-RELEASES_DIR="${TUDU_RELEASES_DIR:-/var/lib/tudu/releases}"
+RELEASES_DIR="${TUDU_RELEASES_DIR:-${SERVER_DIR}/data/releases}"
 DB_PATH="${TUDU_DB_PATH:-${DATA_DIR}/tudu.db}"
 HEALTH_URL="http://127.0.0.1:4200/api/health"
 
