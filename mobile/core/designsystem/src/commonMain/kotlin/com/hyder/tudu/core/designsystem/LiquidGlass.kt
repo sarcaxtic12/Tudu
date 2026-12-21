@@ -206,6 +206,7 @@ fun TuduFrostedGlassSurface(
     rimProfile: LiquidGlassRimProfile = LiquidGlassRimProfile.SMOOTH,
     cornerRadius: Dp = TactileTokens.RadiusDp.dockOuter.dp,
     activeMotionProgress: () -> Float = { 0f },
+    enabled: Boolean = true,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val clarity = LocalGlassClarity.current
@@ -234,6 +235,7 @@ fun TuduFrostedGlassSurface(
                 rimProfile = rimProfile,
                 cornerRadius = cornerRadius,
                 activeMotionProgress = activeMotionProgress,
+                enabled = enabled,
             ),
             contentAlignment = contentAlignment,
             content = content,
@@ -260,6 +262,7 @@ fun Modifier.liquidGlassSurface(
     rimProfile: LiquidGlassRimProfile = LiquidGlassRimProfile.SMOOTH,
     cornerRadius: Dp = TactileTokens.RadiusDp.card.dp,
     activeMotionProgress: () -> Float = { 0f },
+    enabled: Boolean = true,
 ): Modifier {
     val backdropState = LocalLiquidGlassBackdropState.current
     val legacyBackdropLayer = LocalGlassBackdropLayer.current
@@ -277,21 +280,21 @@ fun Modifier.liquidGlassSurface(
         effectiveTier != GlassRenderTier.STATIC_MATTE &&
         blurRadius > 0.dp
 
-    if (liveBlurActive) {
-        return this
-            .clip(shape)
-            .liquidGlass(
-                shape = shape,
-                tintColor = baseColor,
-                borderColor = rimColor,
-                blurRadius = blurRadius,
-                rimProfile = rimProfile,
-                cornerRadius = cornerRadius,
-                isDarkTheme = isDark,
-                borderWidth = borderWidth,
-                activeMotionProgress = activeMotionProgress,
-                backdropState = resolvedBackdrop,
-            )
+    if (!enabled || liveBlurActive) {
+        val glassMod = this.liquidGlass(
+            shape = shape,
+            tintColor = baseColor,
+            borderColor = rimColor,
+            blurRadius = blurRadius,
+            rimProfile = rimProfile,
+            cornerRadius = cornerRadius,
+            isDarkTheme = isDark,
+            borderWidth = borderWidth,
+            activeMotionProgress = activeMotionProgress,
+            backdropState = resolvedBackdrop,
+            enabled = enabled,
+        )
+        return if (enabled) glassMod.clip(shape) else glassMod
     }
 
     val effectiveAlpha = resolveLiquidGlassTintAlpha(

@@ -86,14 +86,18 @@ half4 main(float2 fragCoord) {
 
     float2 keyLightDir = normalize(float2(-0.55, -0.83));
     float2 bounceLightDir = normalize(float2(0.55, 0.83));
-    float keyLobe = pow(max(0.0, dot(normal, keyLightDir)), 3.0);
-    float bounceLobe = pow(max(0.0, dot(normal, bounceLightDir)), 4.0) * 0.42;
+    float keyDot = max(0.0, dot(normal, keyLightDir));
+    float keyLobe = keyDot * keyDot * keyDot;
+    float bounceDot = max(0.0, dot(normal, bounceLightDir));
+    float bounceDot2 = bounceDot * bounceDot;
+    float bounceLobe = bounceDot2 * bounceDot2 * 0.42;
 
     float rimEnvelope = smoothstep(0.0, 1.0, u);
     float specWeight = mix(0.24, 0.34, isDark) * rimEnvelope * (0.30 * fresnel + 0.70 * (keyLobe + bounceLobe));
 
-    float3 rgb = float3(baseColor.rgb) + float3(specWeight);
-    return half4(half3(clamp(rgb, 0.0, 1.0)), baseColor.a);
+    float alpha = float(baseColor.a);
+    float3 rgb = float3(baseColor.rgb) + float3(specWeight * alpha);
+    return half4(half3(clamp(rgb, 0.0, alpha)), baseColor.a);
 }
 """
 }

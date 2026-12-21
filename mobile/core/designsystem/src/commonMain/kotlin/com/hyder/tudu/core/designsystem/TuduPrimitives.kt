@@ -55,6 +55,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -62,6 +63,8 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
@@ -81,6 +84,8 @@ import com.hyder.tudu.tactile.compose.motion.LocalTactileHaptics
 import com.hyder.tudu.tactile.compose.motion.LocalTactileReducedMotion
 import com.hyder.tudu.tactile.compose.motion.LocalTuduAnimationEngine
 import com.hyder.tudu.tactile.compose.motion.toComposeSpec
+import com.hyder.tudu.tactile.compose.overlay.LocalTuduModalOverlayHost
+import com.hyder.tudu.tactile.compose.overlay.TuduAnchoredDropdownOverlay
 import com.hyder.tudu.tactile.compose.shape.ContinuousSquircleShape
 import com.hyder.tudu.tactile.haptics.HapticDebounceGate
 import com.hyder.tudu.tactile.haptics.HapticToken
@@ -1542,6 +1547,7 @@ private fun <T> TuduDropdownInternal(
     val tactileHaptics = LocalTactileHaptics.current
     val legacyHaptics = LocalTuduHaptics.current
     var expanded by remember { mutableStateOf(false) }
+    var anchorBounds by remember { mutableStateOf(Rect.Zero) }
 
     val chevronRotationState = animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
@@ -1549,7 +1555,16 @@ private fun <T> TuduDropdownInternal(
         label = "dropdownChevron",
     )
 
-    Box(modifier = modifier) {
+    Box(
+        modifier = modifier.onGloballyPositioned { coords ->
+            if (coords.isAttached) {
+                val bounds = coords.boundsInRoot()
+                if (anchorBounds != bounds) {
+                    anchorBounds = bounds
+                }
+            }
+        },
+    ) {
         TuduPillCore(
             onClick = {
                 expanded = !expanded
@@ -1581,23 +1596,16 @@ private fun <T> TuduDropdownInternal(
         )
 
         if (expanded) {
-            val offsetY = with(LocalDensity.current) {
-                if (openUpward) (-56).dp.roundToPx() else 52.dp.roundToPx()
-            }
-            Popup(
-                alignment = if (openUpward) Alignment.BottomStart else Alignment.TopStart,
-                offset = IntOffset(0, offsetY),
-                onDismissRequest = { expanded = false },
-                properties = PopupProperties(focusable = true),
-            ) {
+            val menuContent: @Composable () -> Unit = {
                 Column(
                     modifier = Modifier
                         .width(popoverWidth)
                         .heightIn(max = 280.dp)
                         .liquidGlassSurface(
                             shape = AppTheme.shapes.popover,
-                            baseColor = colors.bgSurface2.copy(alpha = 0.94f),
-                            rimColor = colors.borderGlassRim,
+                            baseColor = colors.bgSurface1.copy(alpha = 0.88f),
+                            rimColor = colors.borderOutline,
+                            blurRadius = AppTheme.spacing.dockGlassBlurRadius,
                         )
                         .verticalScroll(rememberScrollState())
                         .padding(6.dp),
@@ -1635,6 +1643,26 @@ private fun <T> TuduDropdownInternal(
                         )
                         footerContent()
                     }
+                }
+            }
+
+            if (LocalTuduModalOverlayHost.current != null && anchorBounds != Rect.Zero) {
+                TuduAnchoredDropdownOverlay(
+                    anchorBoundsInRoot = anchorBounds,
+                    onDismissRequest = { expanded = false },
+                    content = menuContent,
+                )
+            } else {
+                val offsetY = with(LocalDensity.current) {
+                    if (openUpward) (-56).dp.roundToPx() else 52.dp.roundToPx()
+                }
+                Popup(
+                    alignment = if (openUpward) Alignment.BottomStart else Alignment.TopStart,
+                    offset = IntOffset(0, offsetY),
+                    onDismissRequest = { expanded = false },
+                    properties = PopupProperties(focusable = true),
+                ) {
+                    menuContent()
                 }
             }
         }
@@ -1909,39 +1937,42 @@ fun TuduDoublePillSelector(
                 .clip(CircleShape)
                 .background(colors.bgSurface1, CircleShape)
                 .border(1.dp, colors.borderOutline, CircleShape)
-                .padding(start = 12.dp, end = 3.dp, top = 3.dp, bottom = 3.dp),
+                .padding(start = 10.dp, end = 3.dp, top = 3.dp, bottom = 3.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             BasicText(
                 text = label,
-                style = AppTheme.typography.labelLg.copy(
+                style = AppTheme.typography.labelMd.copy(
                     color = if (enabled) colors.textPrimary else colors.textMuted,
                 ),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .padding(end = 4.dp),
             )
-            Spacer(modifier = Modifier.width(6.dp))
             Row(
                 modifier = Modifier
                     .fillMaxHeight()
                     .clip(CircleShape)
                     .background(resolvedInnerBg, CircleShape)
                     .border(1.dp, resolvedInnerOutline, CircleShape)
-                    .padding(horizontal = 10.dp),
+                    .padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
             ) {
                 BasicText(
                     text = value,
                     style = AppTheme.typography.labelMd.copy(color = resolvedInnerFg),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
                 )
                 TuduIcon(
                     glyph = chevronGlyph,
                     tint = if (valueContentColor != null) resolvedInnerFg else colors.textSecondary,
-                    size = 14.dp,
+                    size = 13.dp,
                 )
             }
         }

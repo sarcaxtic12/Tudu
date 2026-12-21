@@ -50,10 +50,13 @@ actual fun createPlatformLiquidGlassRenderEffect(
 }
 
 private object Api31BlurHelper {
-    fun create(blurRadiusPx: Float): RenderEffect =
+    fun create(blurRadiusPx: Float): RenderEffect? = try {
         android.graphics.RenderEffect
             .createBlurEffect(blurRadiusPx, blurRadiusPx, Shader.TileMode.CLAMP)
             .asComposeRenderEffect()
+    } catch (_: Throwable) {
+        null
+    }
 }
 
 private object Api33LiquidGlassHelper {
@@ -100,7 +103,7 @@ private object Api33LiquidGlassHelper {
             shaderEffect
         }
         finalEffect.asComposeRenderEffect()
-    } catch (_: IllegalArgumentException) {
+    } catch (_: Throwable) {
         null
     }
 }

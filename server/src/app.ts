@@ -5,6 +5,7 @@ import helmet from 'helmet';
 import type { ServerConfig } from './config.js';
 import type { GeminiCategorizerClient } from './domain/categorizer.js';
 import { createAdminRouter } from './routes/adminRoutes.js';
+import { createAppUpdateRouter } from './routes/appUpdateRoutes.js';
 import { createSpendRouter } from './routes/spendRoutes.js';
 import { createSyncRouter } from './routes/syncRoutes.js';
 import { HostHealthService } from './services/hostHealthService.js';
@@ -111,6 +112,10 @@ export function createApp(config: ServerConfig, deps?: AppDependencies): Express
     }),
   );
   app.use('/api', createAdminRouter(database, config.backupDir, hostHealthService));
+  app.use(
+    '/api/v1/app',
+    createAppUpdateRouter(config.releasesDir ?? '/var/lib/tudu/releases'),
+  );
 
   app.use('/api', (_req: Request, res: Response) => {
     res.status(404).json({ error: 'Not found' });

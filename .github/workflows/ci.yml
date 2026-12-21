@@ -43,6 +43,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Token drift check
+        run: npm run tokens:check
       - name: Architectural boundary lint
         run: npm run lint:arch
       - name: Auto-version script unit tests
@@ -104,9 +106,9 @@ jobs:
           SDKMANAGER="${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
           yes | "${SDKMANAGER}" --licenses > /dev/null || true
           "${SDKMANAGER}" "platform-tools" "platforms;android-37.1" "build-tools;37.0.0"
-      - name: Run KMP & Android JVM unit tests (shared, designsystem, composeApp, androidApp)
+      - name: Run KMP & Android JVM unit tests (tactile, shared, designsystem, composeApp, androidApp)
         working-directory: mobile
-        run: gradle :shared:jvmTest :core:designsystem:jvmTest :composeApp:jvmTest :androidApp:testDebugUnitTest ${TUDU_APP_VERSION:+-PtuduAppVersion=${TUDU_APP_VERSION}} --stacktrace
+        run: gradle :tactile:tokens:jvmTest :tactile:physics:jvmTest :tactile:haptics:jvmTest :tactile:compose:jvmTest :shared:jvmTest :core:designsystem:jvmTest :composeApp:jvmTest :androidApp:testDebugUnitTest ${TUDU_APP_VERSION:+-PtuduAppVersion=${TUDU_APP_VERSION}} --stacktrace
       - name: Decode Android release keystore (if configured)
         env:
           TUDU_KEYSTORE_BASE64: ${{ secrets.TUDU_KEYSTORE_BASE64 }}
@@ -201,19 +203,76 @@ jobs:
           fi
 
   deploy-labserver:
-    needs: [changes, arch-lint, server-ci, release]
+    needs: [changes, arch-lint, server-ci, mobile-ci, release]
     if: |
       always() &&
       vars.LABSERVER_DEPLOY_ENABLED == 'true' &&
-      (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.changes.outputs.ops == 'true')) &&
+      (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main' && (needs.changes.outputs.server == 'true' || needs.changes.outputs.ops == 'true' || needs.changes.outputs.mobile == 'true'))) &&
       needs.arch-lint.result == 'success' &&
       (needs.server-ci.result == 'success' || needs.server-ci.result == 'skipped') &&
+      (needs.mobile-ci.result == 'success' || needs.mobile-ci.result == 'skipped') &&
       (needs.release.result == 'success' || needs.release.result == 'skipped')
     runs-on: [self-hosted, Linux, X64, tudu-laptop]
     steps:
-      - name: Sync repo and run atomic deploy on labserver
+      - name: Sync repo on labserver
         run: |
           cd /home/hyder/tudu
           git fetch origin main
           git reset --hard origin/main
+      - name: Download release APK artifact
+        if: needs.mobile-ci.result == 'success' && (needs.changes.outputs.mobile == 'true' || github.event_name == 'workflow_dispatch')
+        uses: actions/download-artifact@v4
+        with:
+          name: tudu-release-apk
+          path: ${{ runner.temp }}/tudu-release-apk
+      - name: Atomically stage latest release APK on labserver
+        if: needs.mobile-ci.result == 'success' && (needs.changes.outputs.mobile == 'true' || github.event_name == 'workflow_dispatch')
+        run: |
+          set -euo pipefail
+          export PATH="/home/hyder/.local/node/bin:${PATH}"
+          APK_TMP_DIR="${{ runner.temp }}/tudu-release-apk"
+          RELEASES_DIR="${TUDU_RELEASES_DIR:-/var/lib/tudu/releases}"
+          mkdir -p "${RELEASES_DIR}"
+
+          SRC_APK=""
+          if compgen -G "${APK_TMP_DIR}/*-release.apk" > /dev/null; then
+            SRC_APK=$(ls "${APK_TMP_DIR}"/*-release.apk | head -n 1)
+          elif compgen -G "${APK_TMP_DIR}/*.apk" > /dev/null; then
+            SRC_APK=$(ls "${APK_TMP_DIR}"/*.apk | head -n 1)
+          fi
+
+          if [ -z "${SRC_APK}" ]; then
+            echo "[deploy] ERROR: No APK found in ${APK_TMP_DIR}" >&2
+            exit 1
+          fi
+
+          SHA256="$(sha256sum "${SRC_APK}" | awk '{print $1}')"
+          SIZE_BYTES="$(stat -c%s "${SRC_APK}")"
+          VERSION="$(node -e "const fs = require('node:fs'); console.log(JSON.parse(fs.readFileSync('/home/hyder/tudu/package.json', 'utf8')).version);")"
+          TAG="v${VERSION}"
+          PUBLISHED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+
+          cp "${SRC_APK}" "${RELEASES_DIR}/Tudu-latest.apk.tmp"
+          mv -f "${RELEASES_DIR}/Tudu-latest.apk.tmp" "${RELEASES_DIR}/Tudu-latest.apk"
+
+          node -e "
+            const fs = require('node:fs');
+            const [metaTmp, version, tag, sha256, sizeBytes, publishedAt] = process.argv.slice(1);
+            const payload = {
+              version,
+              tag,
+              apkFilename: 'Tudu-latest.apk',
+              sha256,
+              sizeBytes: Number(sizeBytes),
+              publishedAt,
+              notes: '',
+            };
+            fs.writeFileSync(metaTmp, JSON.stringify(payload, null, 2) + '\n', 'utf8');
+          " "${RELEASES_DIR}/latest-release.json.tmp" "${VERSION}" "${TAG}" "${SHA256}" "${SIZE_BYTES}" "${PUBLISHED_AT}"
+          mv -f "${RELEASES_DIR}/latest-release.json.tmp" "${RELEASES_DIR}/latest-release.json"
+          rm -rf "${APK_TMP_DIR}"
+          echo "[deploy] Staged Tudu ${TAG} (${SIZE_BYTES} bytes, sha256=${SHA256}) in ${RELEASES_DIR}"
+      - name: Run atomic deploy on labserver
+        run: |
+          cd /home/hyder/tudu
           bash ops/deploy-ubuntu.sh

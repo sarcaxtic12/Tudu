@@ -2,18 +2,29 @@ package com.hyder.tudu.tactile.compose
 
 import androidx.compose.animation.core.SnapSpec
 import androidx.compose.animation.core.SpringSpec
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.hyder.tudu.tactile.compose.glass.GlassClarity
 import com.hyder.tudu.tactile.compose.glass.GlassRenderTier
+import com.hyder.tudu.tactile.compose.glass.canRenderLiveGlassSlice
+import com.hyder.tudu.tactile.compose.glass.computeGlassBackdropRelativeOrigin
+import com.hyder.tudu.tactile.compose.glass.computeGlassOverscanMarginPx
 import com.hyder.tudu.tactile.compose.glass.resolveEffectiveGlassTier
 import com.hyder.tudu.tactile.compose.glass.resolveGlassScrimAlpha
 import com.hyder.tudu.tactile.compose.motion.TuduAnimationEngine
 import com.hyder.tudu.tactile.compose.motion.toComposeSpec
+import com.hyder.tudu.tactile.compose.overlay.TuduModalOverlayController
+import com.hyder.tudu.tactile.compose.overlay.TuduOverlayEntry
+import com.hyder.tudu.tactile.compose.overlay.resolveAnchoredDropdownPosition
 import com.hyder.tudu.tactile.compose.shape.resolveConcentricRadius
 import com.hyder.tudu.tactile.haptics.HapticToken
 import com.hyder.tudu.tactile.tokens.TactileTokens
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
@@ -277,5 +288,188 @@ class TactileComposeTest {
 
         val normalSpec = engine.buttons.releaseSpring.toComposeSpec<Float>(reducedMotion = false)
         assertIs<SpringSpec<Float>>(normalSpec)
+    }
+
+    @Test
+    fun modalOverlayControllerDistinguishesHasActiveAndHasDimmedOverlay() {
+        val controller = TuduModalOverlayController()
+        assertFalse(controller.hasActiveOverlay)
+        assertFalse(controller.hasDimmedOverlay)
+
+        var dropdownDismissed = 0
+        var modalDismissed = 0
+
+        val dropdownId = controller.allocateId()
+        controller.upsert(
+            TuduOverlayEntry(
+                id = dropdownId,
+                onDismissRequest = { dropdownDismissed += 1 },
+                content = {},
+                dimBackdrop = false,
+                anchorBoundsInRoot = Rect(left = 20f, top = 80f, right = 180f, bottom = 128f),
+            ),
+        )
+        assertTrue(controller.hasActiveOverlay, "Anchored dropdown must activate predictive back")
+        assertFalse(controller.hasDimmedOverlay, "Anchored dropdown must NOT dim/blur root backdrop")
+
+        val modalId = controller.allocateId()
+        controller.upsert(
+            TuduOverlayEntry(
+                id = modalId,
+                onDismissRequest = { modalDismissed += 1 },
+                content = {},
+                dimBackdrop = true,
+                anchorBoundsInRoot = null,
+            ),
+        )
+        assertTrue(controller.hasActiveOverlay)
+        assertTrue(controller.hasDimmedOverlay, "Dimmed modal must trigger root backdrop blur/dim")
+
+        controller.dismissTop()
+        assertEquals(1, modalDismissed)
+        assertEquals(0, dropdownDismissed)
+
+        controller.remove(modalId)
+        assertTrue(controller.hasActiveOverlay)
+        assertFalse(controller.hasDimmedOverlay)
+
+        controller.dismissTop()
+        assertEquals(1, dropdownDismissed)
+
+        controller.remove(dropdownId)
+        assertFalse(controller.hasActiveOverlay)
+        assertFalse(controller.hasDimmedOverlay)
+    }
+
+    @Test
+    fun resolveAnchoredDropdownPositionPlacesBelowFlipsAboveAndClampsHorizontally() {
+        val viewport = IntSize(width = 400, height = 800)
+        val popup = IntSize(width = 220, height = 200)
+        val margin = 12
+        val gap = 6
+
+        // Standard placement directly below anchor
+        val below = resolveAnchoredDropdownPosition(
+            anchorBounds = Rect(left = 40f, top = 100f, right = 160f, bottom = 148f),
+            popupSize = popup,
+            viewportSize = viewport,
+            horizontalMarginPx = margin,
+            verticalGapPx = gap,
+        )
+        assertFalse(below.placedAbove)
+        assertEquals(IntOffset(40, 154), below.offset)
+
+        // Near bottom edge -> automatically flips above anchor
+        val above = resolveAnchoredDropdownPosition(
+            anchorBounds = Rect(left = 40f, top = 660f, right = 160f, bottom = 708f),
+            popupSize = popup,
+            viewportSize = viewport,
+            horizontalMarginPx = margin,
+            verticalGapPx = gap,
+        )
+        assertTrue(above.placedAbove)
+        assertEquals(IntOffset(40, 454), above.offset)
+
+        // Near right edge -> clamped inside right 12px margin (400 - 220 - 12 = 168)
+        val clampedRight = resolveAnchoredDropdownPosition(
+            anchorBounds = Rect(left = 300f, top = 120f, right = 388f, bottom = 164f),
+            popupSize = popup,
+            viewportSize = viewport,
+            horizontalMarginPx = margin,
+            verticalGapPx = gap,
+        )
+        assertEquals(168, clampedRight.offset.x)
+
+        // Near left edge -> clamped inside left 12px margin
+        val clampedLeft = resolveAnchoredDropdownPosition(
+            anchorBounds = Rect(left = 2f, top = 120f, right = 90f, bottom = 164f),
+            popupSize = popup,
+            viewportSize = viewport,
+            horizontalMarginPx = margin,
+            verticalGapPx = gap,
+        )
+        assertEquals(12, clampedLeft.offset.x)
+    }
+
+    @Test
+    fun liquidGlassSliceGuardsAndCoordinateHelpersEnforceSafety() {
+        assertTrue(
+            canRenderLiveGlassSlice(
+                enabled = true,
+                tier = GlassRenderTier.HIGH,
+                hasBackdrop = true,
+                nodeWidthPx = 120f,
+                nodeHeightPx = 56f,
+                backdropWidthPx = 1080,
+                backdropHeightPx = 2400,
+            ),
+        )
+        assertFalse(
+            canRenderLiveGlassSlice(
+                enabled = false,
+                tier = GlassRenderTier.HIGH,
+                hasBackdrop = true,
+                nodeWidthPx = 120f,
+                nodeHeightPx = 56f,
+                backdropWidthPx = 1080,
+                backdropHeightPx = 2400,
+            ),
+        )
+        assertFalse(
+            canRenderLiveGlassSlice(
+                enabled = true,
+                tier = GlassRenderTier.STATIC_MATTE,
+                hasBackdrop = true,
+                nodeWidthPx = 120f,
+                nodeHeightPx = 56f,
+                backdropWidthPx = 1080,
+                backdropHeightPx = 2400,
+            ),
+        )
+        assertFalse(
+            canRenderLiveGlassSlice(
+                enabled = true,
+                tier = GlassRenderTier.HIGH,
+                hasBackdrop = false,
+                nodeWidthPx = 120f,
+                nodeHeightPx = 56f,
+                backdropWidthPx = 1080,
+                backdropHeightPx = 2400,
+            ),
+        )
+        assertFalse(
+            canRenderLiveGlassSlice(
+                enabled = true,
+                tier = GlassRenderTier.HIGH,
+                hasBackdrop = true,
+                nodeWidthPx = 1f,
+                nodeHeightPx = 56f,
+                backdropWidthPx = 1080,
+                backdropHeightPx = 2400,
+            ),
+        )
+        assertFalse(
+            canRenderLiveGlassSlice(
+                enabled = true,
+                tier = GlassRenderTier.HIGH,
+                hasBackdrop = true,
+                nodeWidthPx = 120f,
+                nodeHeightPx = 56f,
+                backdropWidthPx = 0,
+                backdropHeightPx = 2400,
+            ),
+        )
+
+        assertEquals(0f, computeGlassOverscanMarginPx(0f))
+        assertEquals(0f, computeGlassOverscanMarginPx(0.5f))
+        assertEquals(27f, computeGlassOverscanMarginPx(18f))
+
+        assertEquals(
+            Offset(36f, 520f),
+            computeGlassBackdropRelativeOrigin(
+                nodeOriginInRoot = Offset(48f, 640f),
+                backdropOriginInRoot = Offset(12f, 120f),
+            ),
+        )
     }
 }

@@ -3,8 +3,12 @@ package com.hyder.tudu.core.designsystem
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationSpec
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -56,9 +60,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -74,6 +82,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -199,6 +208,7 @@ fun FloatingBottomNavBar(
     activeTimer: ActiveTimerMiniBarState? = null,
     onToggleTimerPause: (() -> Unit)? = null,
     onActiveTimerClick: (() -> Unit)? = null,
+    pagerProgress: () -> Float = { selectedTab.ordinal.toFloat() },
     composerContent: (@Composable ColumnScope.() -> Unit)? = null,
 ) {
     val colors = AppTheme.colors
@@ -214,8 +224,17 @@ fun FloatingBottomNavBar(
         onBackCompleted = onCloseComposer,
     )
 
-    val expandSizeSpec = dockConfig.expandSpring.toComposeSpec<IntSize>(reducedMotion)
-    val collapseSizeSpec = dockConfig.collapseSpring.toComposeSpec<IntSize>(reducedMotion)
+    // Critically damped IntSize/Dp spring prevents negative-size overshoot crashes on mid-flight reversal.
+    val safeSizeSpec: AnimationSpec<IntSize> = if (reducedMotion) {
+        snap()
+    } else {
+        spring(dampingRatio = 1.0f, stiffness = 500f)
+    }
+    val safeDpSpec: AnimationSpec<Dp> = if (reducedMotion) {
+        snap()
+    } else {
+        spring(dampingRatio = 1.0f, stiffness = 500f)
+    }
     val expandFloatSpec = dockConfig.expandSpring.toComposeSpec<Float>(reducedMotion)
     val collapseFloatSpec = dockConfig.collapseSpring.toComposeSpec<Float>(reducedMotion)
     val fadeFloatSpec = dockConfig.fadeSpring.toComposeSpec<Float>(reducedMotion)
@@ -226,8 +245,26 @@ fun FloatingBottomNavBar(
         animationSpec = if (hasConcentricSheet) expandFloatSpec else collapseFloatSpec,
         label = "dockComposerSheetMorph",
     )
+    val composerVisibleState = remember { MutableTransitionState(false) }
+    composerVisibleState.targetState = hasConcentricSheet
+
     val renderSheetChrome by remember(hasConcentricSheet) {
-        derivedStateOf { hasConcentricSheet || sheetMorphProgressState.value > 0.01f }
+        derivedStateOf {
+            hasConcentricSheet ||
+                sheetMorphProgressState.value > 0.01f ||
+                composerVisibleState.currentState ||
+                composerVisibleState.targetState
+        }
+    }
+
+    var retainedComposerContent by remember { mutableStateOf<(@Composable ColumnScope.() -> Unit)?>(null) }
+    var retainedFullHeight by remember { mutableStateOf(false) }
+    if (hasConcentricSheet && composerContent != null) {
+        retainedComposerContent = composerContent
+        retainedFullHeight = composerIsFullHeight
+    } else if (!composerVisibleState.currentState && !composerVisibleState.targetState && !renderSheetChrome) {
+        retainedComposerContent = null
+        retainedFullHeight = false
     }
 
     val showRightCluster = !hasConcentricSheet && (isComposerOpen || showPrimaryAddAction)
@@ -242,31 +279,22 @@ fun FloatingBottomNavBar(
 
     val sheetPadH by animateDpAsState(
         targetValue = if (hasConcentricSheet) 16.dp else 0.dp,
-        animationSpec = if (hasConcentricSheet) {
-            dockConfig.expandSpring.toComposeSpec(reducedMotion)
-        } else {
-            dockConfig.collapseSpring.toComposeSpec(reducedMotion)
-        },
+        animationSpec = safeDpSpec,
         label = "sheetPadH",
     )
     val sheetPadTop by animateDpAsState(
-        targetValue = if (hasConcentricSheet) 16.dp else 0.dp,
-        animationSpec = if (hasConcentricSheet) {
-            dockConfig.expandSpring.toComposeSpec(reducedMotion)
-        } else {
-            dockConfig.collapseSpring.toComposeSpec(reducedMotion)
-        },
+        targetValue = if (hasConcentricSheet) 20.dp else 0.dp,
+        animationSpec = safeDpSpec,
         label = "sheetPadTop",
     )
     val sheetPadBottom by animateDpAsState(
         targetValue = if (hasConcentricSheet) 10.dp else 0.dp,
-        animationSpec = if (hasConcentricSheet) {
-            dockConfig.expandSpring.toComposeSpec(reducedMotion)
-        } else {
-            dockConfig.collapseSpring.toComposeSpec(reducedMotion)
-        },
+        animationSpec = safeDpSpec,
         label = "sheetPadBottom",
     )
+    val safePadH = sheetPadH.coerceAtLeast(0.dp)
+    val safePadTop = sheetPadTop.coerceAtLeast(0.dp)
+    val safePadBottom = sheetPadBottom.coerceAtLeast(0.dp)
 
     Box(
         modifier = modifier.fillMaxWidth(),
@@ -285,11 +313,11 @@ fun FloatingBottomNavBar(
             AnimatedVisibility(
                 visible = activeTimer != null && !isComposerOpen,
                 enter = expandVertically(
-                    animationSpec = expandSizeSpec,
+                    animationSpec = safeSizeSpec,
                     expandFrom = Alignment.Bottom,
                 ) + fadeIn(animationSpec = fadeFloatSpec),
                 exit = shrinkVertically(
-                    animationSpec = collapseSizeSpec,
+                    animationSpec = safeSizeSpec,
                     shrinkTowards = Alignment.Bottom,
                 ) + fadeOut(animationSpec = fadeFloatSpec),
             ) {
@@ -304,13 +332,18 @@ fun FloatingBottomNavBar(
 
             // Single Unified Morphing Dock / Concentric Sheet Container
             val sheetBase = colors.bgSurface1.copy(alpha = if (reducedTransparency) 1f else 0.86f)
-            val sheetHeightMod = if (hasConcentricSheet && composerIsFullHeight) {
+            val sheetHeightMod = if ((hasConcentricSheet || retainedComposerContent != null) && retainedFullHeight) {
                 Modifier.fillMaxHeight(0.92f)
             } else {
                 Modifier
             }
-            val sheetChromeMod = if (renderSheetChrome) {
-                Modifier
+            val embeddedNavClearance = TactileTokens.SpacingDp.composerNavHeight.dp + 16.dp + safePadBottom
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(sheetHeightMod)
+                    .animateContentSize(animationSpec = safeSizeSpec)
                     .liquidGlassSurface(
                         shape = AppTheme.shapes.sheetOuter,
                         baseColor = sheetBase,
@@ -323,71 +356,81 @@ fun FloatingBottomNavBar(
                             val p = sheetMorphProgressState.value.coerceIn(0f, 1f)
                             (1f - abs(2f * p - 1f)).coerceIn(0f, 1f)
                         },
+                        enabled = renderSheetChrome,
                     )
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
+                        enabled = renderSheetChrome,
                         onClick = {},
-                    )
-            } else {
-                Modifier
-            }
-
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .then(sheetHeightMod)
-                    .animateContentSize(animationSpec = expandSizeSpec)
-                    .then(sheetChromeMod)
-                    .padding(
-                        start = sheetPadH,
-                        end = sheetPadH,
-                        top = sheetPadTop,
-                        bottom = sheetPadBottom,
                     ),
-                verticalArrangement = Arrangement.spacedBy(if (hasConcentricSheet) 12.dp else 0.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
+                contentAlignment = Alignment.BottomCenter,
             ) {
-                // Expandable Composer Body inside the same concentric housing
+                // Expandable Composer Body inside the same concentric housing with top+bottom progressive depth fade
                 AnimatedVisibility(
-                    visible = hasConcentricSheet,
-                    modifier = if (hasConcentricSheet && composerIsFullHeight) {
-                        Modifier.fillMaxWidth().weight(1f)
-                    } else {
-                        Modifier.fillMaxWidth()
-                    },
+                    visibleState = composerVisibleState,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .then(if (retainedFullHeight) Modifier.fillMaxHeight() else Modifier),
                     enter = expandVertically(
-                        animationSpec = expandSizeSpec,
+                        animationSpec = safeSizeSpec,
                         expandFrom = Alignment.Bottom,
                     ) + fadeIn(animationSpec = fadeFloatSpec),
                     exit = shrinkVertically(
-                        animationSpec = collapseSizeSpec,
+                        animationSpec = safeSizeSpec,
                         shrinkTowards = Alignment.Bottom,
                     ) + fadeOut(animationSpec = fadeFloatSpec),
                 ) {
-                    if (composerContent != null) {
-                        if (composerIsFullHeight) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .fillMaxHeight()
-                                    .verticalScroll(rememberScrollState()),
-                                verticalArrangement = Arrangement.spacedBy(12.dp),
-                                content = composerContent,
-                            )
-                        } else {
-                            Column(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalArrangement = Arrangement.spacedBy(12.dp),
-                                content = composerContent,
-                            )
-                        }
+                    val activeContent = retainedComposerContent
+                    if (activeContent != null) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .then(if (retainedFullHeight) Modifier.fillMaxHeight() else Modifier)
+                                .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                                .drawWithContent {
+                                    drawContent()
+                                    val h = size.height
+                                    if (h > 1f) {
+                                        val topFadePx = 18.dp.toPx().coerceAtMost(h * 0.2f)
+                                        val bottomFadePx = 68.dp.toPx().coerceAtMost(h * 0.35f)
+                                        val topStop = (topFadePx / h).coerceIn(0f, 0.45f)
+                                        val bottomStop = (1f - bottomFadePx / h).coerceIn(topStop, 1f)
+                                        drawRect(
+                                            brush = Brush.verticalGradient(
+                                                0f to Color.Transparent,
+                                                topStop to Color.Black,
+                                                bottomStop to Color.Black,
+                                                1f to Color.Transparent,
+                                            ),
+                                            blendMode = BlendMode.DstIn,
+                                        )
+                                    }
+                                }
+                                .verticalScroll(rememberScrollState())
+                                .padding(
+                                    start = safePadH,
+                                    end = safePadH,
+                                    top = safePadTop,
+                                    bottom = embeddedNavClearance,
+                                ),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            content = activeContent,
+                        )
                     }
                 }
 
                 // Persistent Footer Row: Single FloatingNavPill smoothly morphs 56dp <-> 48dp
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .padding(
+                            start = safePadH,
+                            end = safePadH,
+                            bottom = safePadBottom,
+                        ),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = if (hasConcentricSheet) {
                         Arrangement.spacedBy(6.dp)
@@ -400,6 +443,7 @@ fun FloatingBottomNavBar(
                         isComposerOpen = isComposerOpen,
                         hasConcentricSheet = hasConcentricSheet,
                         badgeCounts = badgeCounts,
+                        pagerProgress = pagerProgress,
                         onSelectTab = { tab ->
                             if (isComposerOpen) {
                                 onCloseComposer()
@@ -418,14 +462,14 @@ fun FloatingBottomNavBar(
                         AnimatedVisibility(
                             visible = canSubmitComposer,
                             enter = expandHorizontally(
-                                animationSpec = expandSizeSpec,
+                                animationSpec = safeSizeSpec,
                                 expandFrom = Alignment.End,
                             ) + fadeIn(animationSpec = fadeFloatSpec) + scaleIn(
                                 animationSpec = expandFloatSpec,
                                 initialScale = 0.85f,
                             ),
                             exit = shrinkHorizontally(
-                                animationSpec = collapseSizeSpec,
+                                animationSpec = safeSizeSpec,
                                 shrinkTowards = Alignment.End,
                             ) + fadeOut(animationSpec = fadeFloatSpec) + scaleOut(
                                 animationSpec = collapseFloatSpec,
@@ -478,14 +522,14 @@ fun FloatingBottomNavBar(
                             AnimatedVisibility(
                                 visible = isComposerOpen && canSubmitComposer,
                                 enter = expandHorizontally(
-                                    animationSpec = expandSizeSpec,
+                                    animationSpec = safeSizeSpec,
                                     expandFrom = Alignment.End,
                                 ) + fadeIn(animationSpec = fadeFloatSpec) + scaleIn(
                                     animationSpec = expandFloatSpec,
                                     initialScale = 0.85f,
                                 ),
                                 exit = shrinkHorizontally(
-                                    animationSpec = collapseSizeSpec,
+                                    animationSpec = safeSizeSpec,
                                     shrinkTowards = Alignment.End,
                                 ) + fadeOut(animationSpec = fadeFloatSpec) + scaleOut(
                                     animationSpec = collapseFloatSpec,
@@ -533,6 +577,7 @@ private fun FloatingNavPill(
     badgeCounts: Map<TuduTab, Int>,
     onSelectTab: (TuduTab) -> Unit,
     modifier: Modifier = Modifier,
+    pagerProgress: () -> Float = { selectedTab.ordinal.toFloat() },
 ) {
     val colors = AppTheme.colors
     val animEngine = LocalTuduAnimationEngine.current
@@ -550,6 +595,7 @@ private fun FloatingNavPill(
     val currentOnSelectTab by rememberUpdatedState(onSelectTab)
     val currentPagesConfig by rememberUpdatedState(pagesConfig)
     val currentReducedMotion by rememberUpdatedState(reducedMotion)
+    val currentPagerProgress by rememberUpdatedState(pagerProgress)
 
     val lensIndex = remember { Animatable(selectedIndex.toFloat()) }
     var isDragging by remember { mutableStateOf(false) }
@@ -559,37 +605,38 @@ private fun FloatingNavPill(
     val tabWidths = remember { FloatArray(tabs.size) }
     var tabBoundsVersion by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(selectedIndex, isDragging, currentPagesConfig, currentReducedMotion) {
-        if (!isDragging) {
-            lensIndex.animateTo(
-                targetValue = selectedIndex.toFloat(),
-                animationSpec = currentPagesConfig.navLensSpring.toComposeSpec(currentReducedMotion),
-            )
-        }
-    }
-
     val targetNavHeight = if (isComposerOpen) {
         TactileTokens.SpacingDp.composerNavHeight.dp
     } else {
         TactileTokens.SpacingDp.dockNavHeight.dp
     }
+    val safeSizeSpec: AnimationSpec<IntSize> = if (reducedMotion) {
+        snap()
+    } else {
+        spring(dampingRatio = 1.0f, stiffness = 500f)
+    }
+    val safeDpSpec: AnimationSpec<Dp> = if (reducedMotion) {
+        snap()
+    } else {
+        spring(dampingRatio = 1.0f, stiffness = 500f)
+    }
     val navHeight by animateDpAsState(
         targetValue = targetNavHeight,
-        animationSpec = if (isComposerOpen) {
-            dockConfig.expandSpring.toComposeSpec(reducedMotion)
-        } else {
-            dockConfig.collapseSpring.toComposeSpec(reducedMotion)
-        },
+        animationSpec = safeDpSpec,
         label = "floatingNavHeight",
     )
     val internalPadding = TactileTokens.SpacingDp.dockInternalPadding.dp
     val tabSize = resolveIconOnlyTabSize(navHeight = navHeight, internalPadding = internalPadding)
+    val padLeftPx = with(density) { internalPadding.toPx() }
 
-    val expandSizeSpec = dockConfig.expandSpring.toComposeSpec<IntSize>(reducedMotion)
     val fadeFloatSpec = dockConfig.fadeSpring.toComposeSpec<Float>(reducedMotion)
     val isTouched = isDragging || activePressedTabs > 0
     val dockRimProfile = if (isTouched) LiquidGlassRimProfile.DROPLET else LiquidGlassRimProfile.SMOOTH
     val lensRimProfile = if (isTouched) LiquidGlassRimProfile.DROPLET else LiquidGlassRimProfile.TORIC
+
+    fun resolveLensProgress(): Float =
+        (if (isDragging) lensIndex.value else currentPagerProgress())
+            .coerceIn(0f, tabs.lastIndex.toFloat())
 
     Box(
         modifier = modifier.defaultMinSize(minHeight = AppTheme.spacing.minTouchTarget),
@@ -604,7 +651,7 @@ private fun FloatingNavPill(
             rimProfile = dockRimProfile,
             cornerRadius = navHeight / 2,
             activeMotionProgress = {
-                val t = lensIndex.value
+                val t = resolveLensProgress()
                 val frac = t - floor(t)
                 val mid = (1f - abs(2f * frac - 1f)).coerceIn(0f, 1f)
                 if (isTouched) maxOf(0.65f, mid) else mid
@@ -616,53 +663,63 @@ private fun FloatingNavPill(
                     .onSizeChanged { rowWidthPx = it.width.toFloat() },
             ) {
                 // Active Tab Liquid Glass Lens (TORIC at rest, DROPLET on touch-down/drag)
-                @Suppress("UNUSED_VARIABLE")
-                val boundsTick = tabBoundsVersion
-                val t = lensIndex.value.coerceIn(0f, tabs.lastIndex.toFloat())
-                val lower = floor(t).toInt().coerceIn(0, tabs.lastIndex)
-                val upper = ceil(t).toInt().coerceIn(0, tabs.lastIndex)
-                val frac = t - lower
-                val lowerW = tabWidths[lower]
-                val upperW = tabWidths[upper]
-                val insetYPx = with(density) { internalPadding.toPx() }
-                val lensHPx = with(density) { tabSize.toPx() }
-
-                if (lowerW > 0f && upperW > 0f && lensHPx > 0f) {
-                    val baseX = tabLefts[lower] + (tabLefts[upper] - tabLefts[lower]) * frac
-                    val baseW = lowerW + (upperW - lowerW) * frac
-                    val lensWidthDp = with(density) { baseW.toDp() }
-                    val padLeftPx = with(density) { internalPadding.toPx() }
-
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.CenterStart)
-                            .width(lensWidthDp)
-                            .height(tabSize)
-                            .graphicsLayer {
-                                val currentT = lensIndex.value.coerceIn(0f, tabs.lastIndex.toFloat())
-                                val lo = floor(currentT).toInt().coerceIn(0, tabs.lastIndex)
-                                val hi = ceil(currentT).toInt().coerceIn(0, tabs.lastIndex)
-                                val f = currentT - lo
-                                val x = tabLefts[lo] + (tabLefts[hi] - tabLefts[lo]) * f
-                                translationX = padLeftPx + x
-                                if (!reducedMotion) {
-                                    val mid = (1f - abs(2f * f - 1f)).coerceIn(0f, 1f)
-                                    val dragBoost = if (isTouched) 0.04f else 0f
-                                    scaleX = 1f + dragBoost + mid * (pagesConfig.maxLiquidStretchX - 1f)
-                                }
+                // Driven strictly in Layout + Draw phases reading pagerProgress() directly.
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .layout { measurable, _ ->
+                            @Suppress("UNUSED_VARIABLE")
+                            val boundsTick = tabBoundsVersion
+                            val currentT = resolveLensProgress()
+                            val lo = floor(currentT).toInt().coerceIn(0, tabs.lastIndex)
+                            val hi = ceil(currentT).toInt().coerceIn(0, tabs.lastIndex)
+                            val f = currentT - lo
+                            val loW = tabWidths[lo]
+                            val hiW = tabWidths[hi]
+                            val wPx = if (loW > 0f && hiW > 0f) {
+                                (loW + (hiW - loW) * f).roundToInt().coerceAtLeast(0)
+                            } else {
+                                0
                             }
-                            .liquidGlassSurface(
-                                shape = CircleShape,
-                                baseColor = colors.glassActiveLens,
-                                rimColor = colors.borderOutline,
-                                borderWidth = 1.dp,
-                                blurRadius = 0.dp,
-                                rimProfile = lensRimProfile,
-                                cornerRadius = tabSize / 2,
-                                activeMotionProgress = { if (isTouched) 1f else 0f },
-                            ),
-                    )
-                }
+                            val hPx = tabSize.roundToPx().coerceAtLeast(0)
+                            val placeable = measurable.measure(Constraints.fixed(wPx, hPx))
+                            layout(wPx, hPx) {
+                                placeable.place(0, 0)
+                            }
+                        }
+                        .graphicsLayer {
+                            @Suppress("UNUSED_VARIABLE")
+                            val boundsTick = tabBoundsVersion
+                            val currentT = resolveLensProgress()
+                            val lo = floor(currentT).toInt().coerceIn(0, tabs.lastIndex)
+                            val hi = ceil(currentT).toInt().coerceIn(0, tabs.lastIndex)
+                            val f = currentT - lo
+                            val hasBounds = tabWidths[lo] > 0f && tabWidths[hi] > 0f
+                            alpha = if (hasBounds) 1f else 0f
+                            val x = tabLefts[lo] + (tabLefts[hi] - tabLefts[lo]) * f
+                            translationX = padLeftPx + x
+                            if (!reducedMotion) {
+                                val mid = (1f - abs(2f * f - 1f)).coerceIn(0f, 1f)
+                                val dragBoost = if (isTouched) 0.04f else 0f
+                                scaleX = 1f + dragBoost + mid * (pagesConfig.maxLiquidStretchX - 1f)
+                            }
+                        }
+                        .liquidGlassSurface(
+                            shape = CircleShape,
+                            baseColor = colors.glassActiveLens,
+                            rimColor = colors.borderOutline,
+                            borderWidth = 1.dp,
+                            blurRadius = 0.dp,
+                            rimProfile = lensRimProfile,
+                            cornerRadius = tabSize / 2,
+                            activeMotionProgress = {
+                                val currentT = resolveLensProgress()
+                                val f = currentT - floor(currentT)
+                                val mid = (1f - abs(2f * f - 1f)).coerceIn(0f, 1f)
+                                if (isTouched) maxOf(0.65f, mid) else mid
+                            },
+                        ),
+                )
 
                 Row(
                     modifier = Modifier
@@ -672,8 +729,10 @@ private fun FloatingNavPill(
                             var lastCrossedIndex = selectedIndex
                             detectHorizontalDragGestures(
                                 onDragStart = {
+                                    val startT = currentPagerProgress().coerceIn(0f, tabs.lastIndex.toFloat())
+                                    scope.launch { lensIndex.snapTo(startT) }
                                     isDragging = true
-                                    lastCrossedIndex = lensIndex.value.roundToInt().coerceIn(0, tabs.lastIndex)
+                                    lastCrossedIndex = startT.roundToInt().coerceIn(0, tabs.lastIndex)
                                 },
                                 onHorizontalDrag = { change, dragAmount ->
                                     change.consume()
@@ -717,7 +776,7 @@ private fun FloatingNavPill(
                                 },
                             )
                         }
-                        .animateContentSize(animationSpec = expandSizeSpec),
+                        .animateContentSize(animationSpec = safeSizeSpec),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
@@ -825,11 +884,11 @@ private fun FloatingNavPill(
                                 AnimatedVisibility(
                                     visible = showLabel,
                                     enter = expandHorizontally(
-                                        animationSpec = expandSizeSpec,
+                                        animationSpec = safeSizeSpec,
                                         expandFrom = Alignment.Start,
                                     ) + fadeIn(animationSpec = fadeFloatSpec),
                                     exit = shrinkHorizontally(
-                                        animationSpec = expandSizeSpec,
+                                        animationSpec = safeSizeSpec,
                                         shrinkTowards = Alignment.Start,
                                     ) + fadeOut(animationSpec = fadeFloatSpec),
                                 ) {

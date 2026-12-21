@@ -406,3 +406,76 @@ interface SpendAlertsBridge {
 }
 
 object NoOpSpendAlertsBridge : SpendAlertsBridge
+
+// --- In-App Update Contracts (labserver-hosted APK releases) ---
+
+@Serializable
+data class LatestReleaseInfo(
+    val available: Boolean = false,
+    val version: String? = null,
+    val tag: String? = null,
+    val sha256: String? = null,
+    val sizeBytes: Long? = null,
+    val publishedAt: String? = null,
+    val notes: String? = null,
+)
+
+object SemverComparator {
+    private data class ParsedSemver(val major: Int, val minor: Int, val patch: Int)
+
+    private fun parse(raw: String?): ParsedSemver? {
+        val cleaned = raw
+            ?.trim()
+            ?.removePrefix("v")
+            ?.removePrefix("V")
+            ?.substringBefore('-')
+            ?.substringBefore('+')
+            ?.trim()
+            .orEmpty()
+        if (cleaned.isEmpty()) return null
+        val parts = cleaned.split('.')
+        if (parts.isEmpty() || parts.size > 3) return null
+        val major = parts[0].toIntOrNull() ?: return null
+        val minor = if (parts.size >= 2) parts[1].toIntOrNull() ?: return null else 0
+        val patch = if (parts.size >= 3) parts[2].toIntOrNull() ?: return null else 0
+        if (major < 0 || minor < 0 || patch < 0) return null
+        return ParsedSemver(major, minor, patch)
+    }
+
+    fun compare(a: String, b: String): Int {
+        val pa = parse(a) ?: return 0
+        val pb = parse(b) ?: return 0
+        if (pa.major != pb.major) return pa.major.compareTo(pb.major)
+        if (pa.minor != pb.minor) return pa.minor.compareTo(pb.minor)
+        return pa.patch.compareTo(pb.patch)
+    }
+
+    fun isNewer(currentVersion: String, candidateVersion: String?): Boolean {
+        if (candidateVersion.isNullOrBlank() || currentVersion.isBlank()) return false
+        val parsedCurrent = parse(currentVersion) ?: return false
+        val parsedCandidate = parse(candidateVersion) ?: return false
+        if (parsedCandidate.major != parsedCurrent.major) return parsedCandidate.major > parsedCurrent.major
+        if (parsedCandidate.minor != parsedCurrent.minor) return parsedCandidate.minor > parsedCurrent.minor
+        return parsedCandidate.patch > parsedCurrent.patch
+    }
+}
+
+sealed class AppUpdateInstallResult {
+    data object InstallerLaunched : AppUpdateInstallResult()
+    data object PermissionRequired : AppUpdateInstallResult()
+    data class Failed(val message: String) : AppUpdateInstallResult()
+}
+
+interface AppUpdateBridge {
+    val canSelfUpdate: Boolean
+        get() = false
+
+    suspend fun downloadAndInstall(
+        apkUrl: String,
+        bearerToken: String,
+        expectedSha256: String?,
+        onProgress: (Float) -> Unit,
+    ): AppUpdateInstallResult = AppUpdateInstallResult.Failed("In-app updates are not supported on this platform")
+}
+
+object NoOpAppUpdateBridge : AppUpdateBridge

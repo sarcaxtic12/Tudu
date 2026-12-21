@@ -1,6 +1,10 @@
 package com.hyder.tudu.tactile.compose.glass
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.drawWithContent
@@ -26,8 +30,37 @@ import kotlin.math.abs
 import kotlin.math.ceil
 
 private class GlassNodeBoundsHolder {
-    var positionInRoot: Offset = Offset.Zero
+    /**
+     * Draw-phase observed position in root coordinates.
+     * Written in `onGloballyPositioned` and read ONLY inside `drawWithContent`.
+     */
+    var positionInRoot: Offset by mutableStateOf(Offset.Zero)
 }
+
+internal fun canRenderLiveGlassSlice(
+    enabled: Boolean,
+    tier: GlassRenderTier,
+    hasBackdrop: Boolean,
+    nodeWidthPx: Float,
+    nodeHeightPx: Float,
+    backdropWidthPx: Int,
+    backdropHeightPx: Int,
+): Boolean =
+    enabled &&
+        tier != GlassRenderTier.STATIC_MATTE &&
+        hasBackdrop &&
+        nodeWidthPx > 1f &&
+        nodeHeightPx > 1f &&
+        backdropWidthPx > 0 &&
+        backdropHeightPx > 0
+
+internal fun computeGlassOverscanMarginPx(blurRadiusPx: Float): Float =
+    if (blurRadiusPx > 0.5f) ceil(blurRadiusPx * 1.5f) else 0f
+
+internal fun computeGlassBackdropRelativeOrigin(
+    nodeOriginInRoot: Offset,
+    backdropOriginInRoot: Offset,
+): Offset = nodeOriginInRoot - backdropOriginInRoot
 
 private class CachedGlassRenderEffectHolder {
     private var lastTier: GlassRenderTier? = null
@@ -108,8 +141,13 @@ private fun Outline.toClipPath(): Path = when (this) {
  * [backdropState] (or [LocalLiquidGlassBackdropState]), chaining platform blur + AGSL lens
  * refraction, applying an APCA-calibrated tint scrim, and stroking a crisp hairline rim.
  *
- * Falls back cleanly to crisp matte fill + border when `tier == STATIC_MATTE` or no backdrop
- * state is available.
+ * Keep this modifier permanently attached and toggle [enabled] instead of removing it during
+ * exit animations so the remembered [androidx.compose.ui.graphics.layer.GraphicsLayer] is never
+ * disposed mid-transition. When [enabled] is `false`, this draws content directly with zero
+ * background, border, or blur overhead.
+ *
+ * Falls back cleanly to crisp matte fill + border when `tier == STATIC_MATTE`, no backdrop
+ * state is available, or a layer teardown frame is encountered.
  */
 fun Modifier.liquidGlass(
     shape: Shape,
@@ -122,6 +160,7 @@ fun Modifier.liquidGlass(
     borderWidth: Dp = 1.dp,
     activeMotionProgress: () -> Float = { 0f },
     backdropState: LiquidGlassBackdropState? = null,
+    enabled: Boolean = true,
 ): Modifier = composed {
     val tier = LocalGlassRenderTier.current
     val clarity = LocalGlassClarity.current
@@ -132,14 +171,39 @@ fun Modifier.liquidGlass(
 
     this
         .onGloballyPositioned { coordinates ->
-            boundsHolder.positionInRoot = coordinates.positionInRoot()
+            if (coordinates.isAttached) {
+                val origin = coordinates.positionInRoot()
+                Snapshot.withoutReadObservation {
+                    if (boundsHolder.positionInRoot != origin) {
+                        boundsHolder.positionInRoot = origin
+                    }
+                }
+            }
         }
         .drawWithContent {
+            if (!enabled) {
+                drawContent()
+                return@drawWithContent
+            }
+
             val outline = shape.createOutline(size, layoutDirection, this)
+            val blurPx = blurRadius.toPx().coerceAtLeast(0f)
+            val backdropSize = resolvedBackdrop?.layer?.size ?: IntSize.Zero
+            val canSampleSlice = canRenderLiveGlassSlice(
+                enabled = enabled,
+                tier = tier,
+                hasBackdrop = resolvedBackdrop != null,
+                nodeWidthPx = size.width,
+                nodeHeightPx = size.height,
+                backdropWidthPx = backdropSize.width,
+                backdropHeightPx = backdropSize.height,
+            )
+            val liveBlurActive = canSampleSlice && blurRadius > 0.dp && blurPx > 0.5f
+
             val scrimAlpha = resolveGlassScrimAlpha(
                 isDarkTheme = isDarkTheme,
                 clarity = clarity,
-                tier = tier,
+                tier = if (liveBlurActive) tier else GlassRenderTier.STATIC_MATTE,
             )
             val effectiveTint = if (tintColor.alpha > 0f) {
                 tintColor.copy(alpha = scrimAlpha)
@@ -147,29 +211,21 @@ fun Modifier.liquidGlass(
                 Color.Transparent
             }
 
-            if (
-                tier != GlassRenderTier.STATIC_MATTE &&
-                resolvedBackdrop != null &&
-                size.width > 0f &&
-                size.height > 0f
-            ) {
-                // Draw-phase read only: subscribes this glass node's draw scope to backdrop updates.
-                val _backdropVersion = resolvedBackdrop.drawVersion
-                if (_backdropVersion >= 0L) {
-                    val blurPx = blurRadius.toPx().coerceAtLeast(0f)
-                    val marginPx = if (blurPx > 0.5f) ceil(blurPx * 1.5f) else 0f
+            var renderedLiveSlice = false
+            if (liveBlurActive && resolvedBackdrop != null) {
+                // Draw-phase reads only: subscribe this glass node's draw scope to backdrop
+                // updates and animated layout movement without causing recomposition.
+                val backdropVersion = resolvedBackdrop.drawVersion
+                val nodeOrigin = boundsHolder.positionInRoot
+                val backdropOrigin = resolvedBackdrop.backdropOriginInRoot
+                if (backdropVersion >= 0L) {
+                    val relativeOrigin = computeGlassBackdropRelativeOrigin(
+                        nodeOriginInRoot = nodeOrigin,
+                        backdropOriginInRoot = backdropOrigin,
+                    )
+                    val marginPx = computeGlassOverscanMarginPx(blurPx)
                     val sliceWidth = ceil(size.width + 2f * marginPx).toInt().coerceAtLeast(1)
                     val sliceHeight = ceil(size.height + 2f * marginPx).toInt().coerceAtLeast(1)
-                    val nodeOrigin = boundsHolder.positionInRoot
-
-                    sliceLayer.record(size = IntSize(sliceWidth, sliceHeight)) {
-                        translate(
-                            left = -(nodeOrigin.x - marginPx),
-                            top = -(nodeOrigin.y - marginPx),
-                        ) {
-                            drawLayer(resolvedBackdrop.layer)
-                        }
-                    }
 
                     val motion = activeMotionProgress().coerceIn(0f, 1f)
                     val dispersion = if (tier == GlassRenderTier.HIGH) {
@@ -180,33 +236,49 @@ fun Modifier.liquidGlass(
                     val bevelWidthPx = TactileTokens.Glass.rimBevelWidthDp.dp.toPx()
                     val cornerRadiusPx = cornerRadius.toPx().coerceAtLeast(0f)
 
-                    sliceLayer.renderEffect = effectCache.getOrCreate(
-                        tier = tier,
-                        blurRadiusPx = blurPx,
-                        widthPx = size.width,
-                        heightPx = size.height,
-                        marginPx = marginPx,
-                        cornerRadiusPx = cornerRadiusPx,
-                        bevelWidthPx = bevelWidthPx,
-                        rimProfile = rimProfile,
-                        dispersionStrength = dispersion,
-                        isDarkTheme = isDarkTheme,
-                    )
+                    renderedLiveSlice = runCatching {
+                        sliceLayer.record(size = IntSize(sliceWidth, sliceHeight)) {
+                            translate(
+                                left = -(relativeOrigin.x - marginPx),
+                                top = -(relativeOrigin.y - marginPx),
+                            ) {
+                                drawLayer(resolvedBackdrop.layer)
+                            }
+                        }
 
-                    val clip = outline.toClipPath()
-                    clipPath(clip) {
-                        translate(left = -marginPx, top = -marginPx) {
-                            drawLayer(sliceLayer)
+                        sliceLayer.renderEffect = effectCache.getOrCreate(
+                            tier = tier,
+                            blurRadiusPx = blurPx,
+                            widthPx = size.width,
+                            heightPx = size.height,
+                            marginPx = marginPx,
+                            cornerRadiusPx = cornerRadiusPx,
+                            bevelWidthPx = bevelWidthPx,
+                            rimProfile = rimProfile,
+                            dispersionStrength = dispersion,
+                            isDarkTheme = isDarkTheme,
+                        )
+
+                        val clip = outline.toClipPath()
+                        clipPath(clip) {
+                            translate(left = -marginPx, top = -marginPx) {
+                                drawLayer(sliceLayer)
+                            }
+                            if (effectiveTint.alpha > 0f) {
+                                drawOutline(outline = outline, color = effectiveTint)
+                            }
                         }
-                        if (effectiveTint.alpha > 0f) {
-                            drawOutline(outline = outline, color = effectiveTint)
-                        }
-                    }
+                    }.isSuccess
                 }
-            } else {
-                if (effectiveTint.alpha > 0f) {
-                    drawOutline(outline = outline, color = effectiveTint)
-                }
+            }
+
+            if (!renderedLiveSlice && effectiveTint.alpha > 0f) {
+                val fallbackAlpha = resolveGlassScrimAlpha(
+                    isDarkTheme = isDarkTheme,
+                    clarity = clarity,
+                    tier = GlassRenderTier.STATIC_MATTE,
+                )
+                drawOutline(outline = outline, color = tintColor.copy(alpha = fallbackAlpha))
             }
 
             if (borderWidth > 0.dp && borderColor.alpha > 0f) {

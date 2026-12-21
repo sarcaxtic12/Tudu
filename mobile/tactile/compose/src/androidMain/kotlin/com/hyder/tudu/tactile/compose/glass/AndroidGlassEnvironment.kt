@@ -11,7 +11,6 @@ import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
-import android.view.WindowManager
 import android.view.accessibility.AccessibilityManager
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -24,7 +23,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.delay
-import java.util.function.Consumer
 
 private const val API_36 = 36
 private const val HIGH_TEXT_CONTRAST_KEY = "high_text_contrast_enabled"
@@ -33,9 +31,13 @@ private const val THERMAL_HEADROOM_POLL_INTERVAL_MS = 15_000L
 private const val THERMAL_HEADROOM_FORECAST_SECONDS = 10
 
 /**
- * Observes Android thermal status, rate-limited (`>= 10s`) thermal headroom, cross-window blur
- * support, power-save mode, and high-contrast text accessibility setting to resolve the live
- * [GlassRenderTier].
+ * Observes Android thermal status, rate-limited (`>= 10s`) thermal headroom, in-process
+ * `RenderEffect` blur availability (API 31+), power-save mode, and high-contrast text
+ * accessibility setting to resolve the live [GlassRenderTier].
+ *
+ * Intentionally does NOT gate on `WindowManager.isCrossWindowBlurEnabled`, which only governs
+ * cross-window SurfaceFlinger blur and frequently returns `false` on OEM modes even when
+ * in-process `RenderEffect.createBlurEffect` / `RuntimeShader` works natively.
  */
 @Composable
 fun rememberAndroidGlassRenderTier(
@@ -47,9 +49,6 @@ fun rememberAndroidGlassRenderTier(
     val powerManager = remember(appContext) {
         appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
     }
-    val windowManager = remember(appContext) {
-        appContext.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
-    }
     val accessibilityManager = remember(appContext) {
         appContext.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
     }
@@ -60,15 +59,7 @@ fun rememberAndroidGlassRenderTier(
     var thermalHeadroom by remember(powerManager) {
         mutableFloatStateOf(Float.NaN)
     }
-    var supportsBlur by remember(windowManager) {
-        mutableStateOf(
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && windowManager != null) {
-                Api31WindowBlurHelper.isCrossWindowBlurEnabled(windowManager)
-            } else {
-                false
-            },
-        )
-    }
+    val supportsBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     var isPowerSaveMode by remember(powerManager) {
         mutableStateOf(powerManager?.isPowerSaveMode ?: false)
     }
@@ -105,20 +96,6 @@ fun rememberAndroidGlassRenderTier(
                 lastSampleElapsedMs = nowMs
             }
             delay(THERMAL_HEADROOM_POLL_INTERVAL_MS)
-        }
-    }
-
-    DisposableEffect(windowManager) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && windowManager != null) {
-            val listener = Consumer<Boolean> { enabled ->
-                supportsBlur = enabled
-            }
-            Api31WindowBlurHelper.addCrossWindowBlurEnabledListener(windowManager, listener)
-            onDispose {
-                Api31WindowBlurHelper.removeCrossWindowBlurEnabledListener(windowManager, listener)
-            }
-        } else {
-            onDispose { }
         }
     }
 
@@ -204,19 +181,6 @@ private object Api30ThermalHelper {
         powerManager.getThermalHeadroom(forecastSeconds)
     } catch (_: Throwable) {
         Float.NaN
-    }
-}
-
-private object Api31WindowBlurHelper {
-    fun isCrossWindowBlurEnabled(windowManager: WindowManager): Boolean =
-        windowManager.isCrossWindowBlurEnabled
-
-    fun addCrossWindowBlurEnabledListener(windowManager: WindowManager, listener: Consumer<Boolean>) {
-        windowManager.addCrossWindowBlurEnabledListener(listener)
-    }
-
-    fun removeCrossWindowBlurEnabledListener(windowManager: WindowManager, listener: Consumer<Boolean>) {
-        windowManager.removeCrossWindowBlurEnabledListener(listener)
     }
 }
 

@@ -30,6 +30,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
@@ -40,11 +42,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -96,9 +101,8 @@ private val WEEKDAY_SHORT_LABELS = arrayOf("Su", "Mo", "Tu", "We", "Th", "Fr", "
 
 private val TIME_QUICK_PRESETS: List<Pair<String, TuduClockTime>> = listOf(
     "9:00 AM" to TuduClockTime(9, 0),
-    "12:00 PM" to TuduClockTime(12, 0),
-    "5:30 PM" to TuduClockTime(17, 30),
-    "8:00 PM" to TuduClockTime(20, 0),
+    "2:00 PM" to TuduClockTime(14, 0),
+    "6:00 PM" to TuduClockTime(18, 0),
 )
 
 // --- Pure Calendar & Time Helpers (100% deterministic, zero platform/M3 deps) ---
@@ -442,8 +446,8 @@ fun TuduDatePickerModal(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .widthIn(max = 380.dp)
+                .padding(horizontal = 28.dp)
+                .widthIn(max = 352.dp)
                 .liquidGlassSurface(
                     shape = modalShape,
                     baseColor = colors.bgSurface1.copy(alpha = 0.96f),
@@ -527,7 +531,7 @@ fun TuduDatePickerModal(
                 )
             }
 
-            // Quick chips: Today, Tomorrow, Next week, Clear
+            // Quick chips: Today, Tomorrow, Next week
             TuduChipFlowRow(
                 horizontalSpacing = 6.dp,
                 verticalSpacing = 6.dp,
@@ -575,19 +579,6 @@ fun TuduDatePickerModal(
                         variant = TuduPillVariant.TONAL,
                         label = "Next week",
                         selected = selectedDate == nextWeekDate,
-                        compactVerticalApron = true,
-                    )
-                }
-                if (allowClear) {
-                    TuduPill(
-                        onClick = {
-                            performTactileOrLegacyHaptic(tactileHaptics, legacyHaptics, calendarConfig.selectHaptic)
-                            selectedDate = null
-                        },
-                        size = TuduPillSize.SM,
-                        variant = TuduPillVariant.OUTLINED,
-                        label = "Clear",
-                        selected = selectedDate == null,
                         compactVerticalApron = true,
                     )
                 }
@@ -730,12 +721,21 @@ fun TuduDatePickerModal(
                 }
             }
 
-            // Footer: Cancel / Done pills
+            // Footer: Clear?, Cancel, Done
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                if (allowClear) {
+                    TuduPill(
+                        onClick = { onConfirm(null) },
+                        size = TuduPillSize.MD,
+                        variant = TuduPillVariant.GHOST,
+                        label = "Clear",
+                        contentColor = colors.textSecondary,
+                    )
+                }
+                Spacer(modifier = Modifier.weight(1f))
                 TuduPill(
                     onClick = onDismiss,
                     size = TuduPillSize.MD,
@@ -871,6 +871,22 @@ fun TuduTimePickerModal(
     var hour12 by remember(initial24h) { mutableIntStateOf(initH12) }
     var minute by remember(initial24h) { mutableIntStateOf(defaultTime.minute) }
     var isPm by remember(initial24h) { mutableStateOf(initPm) }
+    var hourText by remember(initial24h) { mutableStateOf(initH12.toString().padStart(2, '0')) }
+    var minuteText by remember(initial24h) { mutableStateOf(defaultTime.minute.toString().padStart(2, '0')) }
+    var hourFocused by remember { mutableStateOf(false) }
+    var minuteFocused by remember { mutableStateOf(false) }
+
+    fun setHour12(next: Int) {
+        val clamped = next.coerceIn(1, 12)
+        hour12 = clamped
+        hourText = clamped.toString().padStart(2, '0')
+    }
+
+    fun setMinute(next: Int) {
+        val wrapped = ((next % 60) + 60) % 60
+        minute = wrapped
+        minuteText = wrapped.toString().padStart(2, '0')
+    }
 
     val currentHour24 = toHour24(hour12, isPm)
     val currentTime24h = formatTime24h(currentHour24, minute)
@@ -884,8 +900,8 @@ fun TuduTimePickerModal(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .widthIn(max = 380.dp)
+                .padding(horizontal = 28.dp)
+                .widthIn(max = 340.dp)
                 .liquidGlassSurface(
                     shape = modalShape,
                     baseColor = colors.bgSurface1.copy(alpha = 0.96f),
@@ -920,7 +936,7 @@ fun TuduTimePickerModal(
                 )
             }
 
-            // Quick presets
+            // Quick presets (3 presets: 9:00 AM, 2:00 PM, 6:00 PM)
             TuduChipFlowRow(
                 horizontalSpacing = 6.dp,
                 verticalSpacing = 6.dp,
@@ -930,8 +946,8 @@ fun TuduTimePickerModal(
                     TuduPill(
                         onClick = {
                             val (h12, pm) = toHour12AndPm(presetTime.hour24)
-                            hour12 = h12
-                            minute = presetTime.minute
+                            setHour12(h12)
+                            setMinute(presetTime.minute)
                             isPm = pm
                         },
                         size = TuduPillSize.SM,
@@ -943,8 +959,8 @@ fun TuduTimePickerModal(
                 }
             }
 
-            // Hour & Minute steppers
-            Row(
+            // Hour & Minute editable numeric fields + steppers in aligned 4-row grid
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .matteSurface(
@@ -953,84 +969,205 @@ fun TuduTimePickerModal(
                         borderColor = colors.borderHairline,
                     )
                     .padding(horizontal = 12.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                // Hour stepper (1..12)
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                // Row 1: Labels
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    BasicText(
-                        text = "Hour",
-                        style = AppTheme.typography.labelSm.copy(color = colors.textMuted),
-                    )
-                    TuduPill(
-                        onClick = { hour12 = if (hour12 >= 12) 1 else hour12 + 1 },
-                        size = TuduPillSize.SM,
-                        variant = TuduPillVariant.TONAL,
-                        leadingGlyph = TuduIconGlyph.CHEVRON_UP,
-                        contentDescription = "Increase hour",
-                    )
-                    BasicText(
-                        text = hour12.toString().padStart(2, '0'),
-                        style = AppTheme.typography.displayLg.tabular().copy(color = colors.textPrimary),
-                        maxLines = 1,
-                    )
-                    TuduPill(
-                        onClick = { hour12 = if (hour12 <= 1) 12 else hour12 - 1 },
-                        size = TuduPillSize.SM,
-                        variant = TuduPillVariant.TONAL,
-                        leadingGlyph = TuduIconGlyph.CHEVRON_DOWN,
-                        contentDescription = "Decrease hour",
-                    )
+                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                        BasicText(
+                            text = "Hour",
+                            style = AppTheme.typography.labelSm.copy(color = colors.textMuted),
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(20.dp))
+                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                        BasicText(
+                            text = "Minute",
+                            style = AppTheme.typography.labelSm.copy(color = colors.textMuted),
+                        )
+                    }
                 }
 
-                BasicText(
-                    text = ":",
-                    style = AppTheme.typography.displayLg.tabular().copy(color = colors.textMuted),
-                )
-
-                // Minute stepper (00..59, -5/+5 and -1/+1)
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                // Row 2: Upper steppers
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    BasicText(
-                        text = "Minute",
-                        style = AppTheme.typography.labelSm.copy(color = colors.textMuted),
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
                         TuduPill(
-                            onClick = { minute = (minute + 5) % 60 },
+                            onClick = { setHour12(if (hour12 >= 12) 1 else hour12 + 1) },
+                            size = TuduPillSize.SM,
+                            variant = TuduPillVariant.TONAL,
+                            leadingGlyph = TuduIconGlyph.CHEVRON_UP,
+                            contentDescription = "Increase hour",
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(20.dp))
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TuduPill(
+                            onClick = { setMinute(minute + 5) },
                             size = TuduPillSize.SM,
                             variant = TuduPillVariant.TONAL,
                             label = "+5",
                             contentDescription = "Add 5 minutes",
                         )
                         TuduPill(
-                            onClick = { minute = (minute + 1) % 60 },
+                            onClick = { setMinute(minute + 1) },
                             size = TuduPillSize.SM,
                             variant = TuduPillVariant.TONAL,
                             label = "+1",
                             contentDescription = "Add 1 minute",
                         )
                     }
-                    BasicText(
-                        text = minute.toString().padStart(2, '0'),
-                        style = AppTheme.typography.displayLg.tabular().copy(color = colors.textPrimary),
-                        maxLines = 1,
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                }
+
+                // Row 3: Pixel-centered Hour editable field | ":" | Minute editable field
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                        Box(
+                            modifier = Modifier
+                                .width(72.dp)
+                                .clip(AppTheme.shapes.subCard)
+                                .background(
+                                    if (hourFocused) colors.bgSurface2 else colors.bgSurface1,
+                                    AppTheme.shapes.subCard,
+                                )
+                                .border(
+                                    1.dp,
+                                    if (hourFocused) colors.accentPrimary else colors.borderHairline,
+                                    AppTheme.shapes.subCard,
+                                )
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            BasicTextField(
+                                value = hourText,
+                                onValueChange = { raw ->
+                                    val digits = raw.filter { it.isDigit() }.take(2)
+                                    hourText = digits
+                                    val parsed = digits.toIntOrNull()
+                                    if (parsed != null && parsed in 1..12) {
+                                        hour12 = parsed
+                                    }
+                                },
+                                singleLine = true,
+                                textStyle = AppTheme.typography.displayLg.tabular().copy(
+                                    color = colors.textPrimary,
+                                    textAlign = TextAlign.Center,
+                                ),
+                                cursorBrush = SolidColor(colors.accentPrimary),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .semantics { contentDescription = "Hour" }
+                                    .onFocusChanged { state ->
+                                        hourFocused = state.isFocused
+                                        if (!state.isFocused) {
+                                            hourText = hour12.toString().padStart(2, '0')
+                                        }
+                                    },
+                            )
+                        }
+                    }
+
+                    Box(modifier = Modifier.width(20.dp), contentAlignment = Alignment.Center) {
+                        BasicText(
+                            text = ":",
+                            style = AppTheme.typography.displayLg.tabular().copy(
+                                color = colors.textMuted,
+                                textAlign = TextAlign.Center,
+                            ),
+                            maxLines = 1,
+                        )
+                    }
+
+                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                        Box(
+                            modifier = Modifier
+                                .width(72.dp)
+                                .clip(AppTheme.shapes.subCard)
+                                .background(
+                                    if (minuteFocused) colors.bgSurface2 else colors.bgSurface1,
+                                    AppTheme.shapes.subCard,
+                                )
+                                .border(
+                                    1.dp,
+                                    if (minuteFocused) colors.accentPrimary else colors.borderHairline,
+                                    AppTheme.shapes.subCard,
+                                )
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            BasicTextField(
+                                value = minuteText,
+                                onValueChange = { raw ->
+                                    val digits = raw.filter { it.isDigit() }.take(2)
+                                    minuteText = digits
+                                    val parsed = digits.toIntOrNull()
+                                    if (parsed != null && parsed in 0..59) {
+                                        minute = parsed
+                                    }
+                                },
+                                singleLine = true,
+                                textStyle = AppTheme.typography.displayLg.tabular().copy(
+                                    color = colors.textPrimary,
+                                    textAlign = TextAlign.Center,
+                                ),
+                                cursorBrush = SolidColor(colors.accentPrimary),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .semantics { contentDescription = "Minute" }
+                                    .onFocusChanged { state ->
+                                        minuteFocused = state.isFocused
+                                        if (!state.isFocused) {
+                                            minuteText = minute.toString().padStart(2, '0')
+                                        }
+                                    },
+                            )
+                        }
+                    }
+                }
+
+                // Row 4: Lower steppers
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
                         TuduPill(
-                            onClick = { minute = (minute - 5 + 60) % 60 },
+                            onClick = { setHour12(if (hour12 <= 1) 12 else hour12 - 1) },
+                            size = TuduPillSize.SM,
+                            variant = TuduPillVariant.TONAL,
+                            leadingGlyph = TuduIconGlyph.CHEVRON_DOWN,
+                            contentDescription = "Decrease hour",
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(20.dp))
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TuduPill(
+                            onClick = { setMinute(minute - 5) },
                             size = TuduPillSize.SM,
                             variant = TuduPillVariant.TONAL,
                             label = "-5",
                             contentDescription = "Subtract 5 minutes",
                         )
                         TuduPill(
-                            onClick = { minute = (minute - 1 + 60) % 60 },
+                            onClick = { setMinute(minute - 1) },
                             size = TuduPillSize.SM,
                             variant = TuduPillVariant.TONAL,
                             label = "-1",

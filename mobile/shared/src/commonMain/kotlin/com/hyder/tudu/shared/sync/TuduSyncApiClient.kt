@@ -1,6 +1,7 @@
 package com.hyder.tudu.shared.sync
 
 import com.hyder.tudu.shared.FanSpeedRequestDto
+import com.hyder.tudu.shared.LatestReleaseInfo
 import com.hyder.tudu.shared.SecureTokenStore
 import com.hyder.tudu.shared.ServerConfirmationRequestDto
 import com.hyder.tudu.shared.ServerControlActionResponse
@@ -450,6 +451,32 @@ class TuduSyncApiClient(
         return response.body()
     }
 
+    // --- In-App Update Endpoints ---
+
+    suspend fun fetchLatestRelease(): LatestReleaseInfo {
+        val base = requireBaseUrl()
+        val token = requireToken()
+        return fetchLatestRelease(baseUrl = base, token = token)
+    }
+
+    suspend fun fetchLatestRelease(baseUrl: String, token: String): LatestReleaseInfo {
+        val cleanBase = baseUrl.trim().trimEnd('/')
+        val cleanToken = token.trim()
+        if (cleanToken.isEmpty()) {
+            throw SyncAuthException("Bearer API token is not configured")
+        }
+        val response = client.get("$cleanBase/api/v1/app/latest-release") {
+            header(HttpHeaders.Authorization, "Bearer $cleanToken")
+        }
+        checkStatus(response)
+        return response.body()
+    }
+
+    fun latestReleaseApkUrl(): String = latestReleaseApkUrl(requireBaseUrl())
+
+    fun latestReleaseApkUrl(baseUrl: String): String =
+        "${baseUrl.trim().trimEnd('/')}/api/v1/app/latest-release/apk"
+
     private inline fun <T> runApiResult(block: () -> T): Result<T> = try {
         Result.success(block())
     } catch (c: CancellationException) {
@@ -505,5 +532,10 @@ class TuduSyncApiClient(
                 )
             }
         }
+    }
+
+    companion object {
+        fun latestReleaseApkUrl(baseUrl: String): String =
+            "${baseUrl.trim().trimEnd('/')}/api/v1/app/latest-release/apk"
     }
 }

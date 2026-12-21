@@ -15,6 +15,7 @@ export interface ServerConfig {
   readonly authRateLimitMaxFailures: number;
   readonly hostHelperSocket: string;
   readonly allowedServices: readonly string[];
+  readonly releasesDir?: string | undefined;
 }
 
 function parseIntInRange(
@@ -81,6 +82,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     .filter((entry) => entry.length > 0);
   const allowedServices =
     parsedAllowedServices.length > 0 ? parsedAllowedServices : ['tudu.service'];
+  const releasesDir = (env.TUDU_RELEASES_DIR ?? '').trim() || '/var/lib/tudu/releases';
 
   return {
     nodeEnv: env.NODE_ENV ?? 'development',
@@ -97,5 +99,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     authRateLimitMaxFailures,
     hostHelperSocket,
     allowedServices,
+    releasesDir,
   };
 }
