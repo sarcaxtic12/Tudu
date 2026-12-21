@@ -1,6 +1,16 @@
 {
-  "latest": "0.5.1",
+  "latest": "0.6.0",
   "releases": [
+    {
+      "version": "0.6.0",
+      "tag": "v0.6.0",
+      "date": "2026-12-21",
+      "highlights": [
+        "feat(ui): overhaul tactile UI/UX engines, Liquid Glass optics, motion systems, and live server refresh",
+        "feat(tactile-compose): add universal Compose glass, shape, overlay, and animation engine",
+        "feat(tactile): establish DTCG token codegen, physics kernel, and adaptive haptics engines"
+      ]
+    },
     {
       "version": "0.5.1",
       "tag": "v0.5.1",
