@@ -16,6 +16,10 @@ dependencyResolutionManagement {
     }
 }
 
+include(":tactile:tokens")
+include(":tactile:physics")
+include(":tactile:haptics")
+include(":tactile:compose")
 include(":shared")
 include(":core:designsystem")
 include(":composeApp")

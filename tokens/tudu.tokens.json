@@ -89,8 +89,8 @@
     "subCard": { "$type": "dimension", "$value": "12dp" },
     "segment": { "$type": "dimension", "$value": "8dp" },
     "checkbox": { "$type": "dimension", "$value": "6dp" },
-    "dockOuter": { "$type": "dimension", "$value": "30dp" },
-    "dockInnerTab": { "$type": "dimension", "$value": "24dp" },
+    "dockOuter": { "$type": "dimension", "$value": "28dp" },
+    "dockInnerTab": { "$type": "dimension", "$value": "20dp" },
     "pill": { "$type": "dimension", "$value": "9999dp" }
   },
   "spacing": {
@@ -98,8 +98,9 @@
     "cardPadding": { "$type": "dimension", "$value": "16dp" },
     "cardPaddingLarge": { "$type": "dimension", "$value": "20dp" },
     "sectionGap": { "$type": "dimension", "$value": "16dp" },
-    "dockInternalPadding": { "$type": "dimension", "$value": "6dp" },
-    "dockNavHeight": { "$type": "dimension", "$value": "60dp" },
+    "dockInternalPadding": { "$type": "dimension", "$value": "4dp" },
+    "dockNavHeight": { "$type": "dimension", "$value": "56dp" },
+    "composerNavHeight": { "$type": "dimension", "$value": "48dp" },
     "dockTrayHeight": { "$type": "dimension", "$value": "44dp" },
     "timelineGutter": { "$type": "dimension", "$value": "48dp" },
     "minTouchTarget": { "$type": "dimension", "$value": "48dp" }
@@ -107,7 +108,9 @@
   "glass": {
     "darkBlurRadius": { "$type": "dimension", "$value": "22dp" },
     "lightBlurRadius": { "$type": "dimension", "$value": "20dp" },
-    "sheetBlurRadius": { "$type": "dimension", "$value": "40dp" },
+    "dockGlassBlurRadius": { "$type": "dimension", "$value": "18dp" },
+    "sheetBlurRadius": { "$type": "dimension", "$value": "32dp" },
+    "modalBackdropBlurRadius": { "$type": "dimension", "$value": "10dp" },
     "hairlineWidth": { "$type": "dimension", "$value": "1dp" }
   },
   "typography": {
@@ -130,15 +133,60 @@
       "monoSm": { "$type": "dimension", "$value": "12sp" }
     }
   },
-  "motion": {
-    "spatialFast": { "$type": "object", "$value": { "dampingRatio": 0.6, "stiffness": 800.0 } },
-    "spatialDefault": { "$type": "object", "$value": { "dampingRatio": 0.8, "stiffness": 380.0 } },
-    "spatialSlow": { "$type": "object", "$value": { "dampingRatio": 0.8, "stiffness": 200.0 } },
-    "standardFast": { "$type": "object", "$value": { "dampingRatio": 0.9, "stiffness": 1400.0 } },
-    "standardDefault": { "$type": "object", "$value": { "dampingRatio": 0.9, "stiffness": 700.0 } },
-    "effectsFast": { "$type": "object", "$value": { "dampingRatio": 1.0, "stiffness": 3800.0 } },
-    "effectsDefault": { "$type": "object", "$value": { "dampingRatio": 1.0, "stiffness": 1600.0 } },
-    "effectsSlow": { "$type": "object", "$value": { "dampingRatio": 1.0, "stiffness": 800.0 } },
-    "overdrag": { "$type": "object", "$value": { "dMaxDp": 48.0, "kResist": 0.55 } }
+  "$extensions": {
+    "com.hyder.tudu.spring": {
+      "spatialExpressiveFast": { "dampingRatio": 0.60, "stiffness": 800.0 },
+      "spatialExpressiveDefault": { "dampingRatio": 0.80, "stiffness": 380.0 },
+      "spatialExpressiveSlow": { "dampingRatio": 0.80, "stiffness": 200.0 },
+      "spatialStandardFast": { "dampingRatio": 0.90, "stiffness": 1400.0 },
+      "spatialStandardDefault": { "dampingRatio": 0.90, "stiffness": 700.0 },
+      "spatialStandardSlow": { "dampingRatio": 0.90, "stiffness": 300.0 },
+      "effectsFast": { "dampingRatio": 1.00, "stiffness": 3800.0 },
+      "effectsDefault": { "dampingRatio": 1.00, "stiffness": 1600.0 },
+      "effectsSlow": { "dampingRatio": 1.00, "stiffness": 800.0 },
+      "overdrag": { "dMaxDp": 48.0, "resistance": 0.55 },
+      "decay": {
+        "iosNormalRate": 0.998,
+        "iosFastRate": 0.990,
+        "iosNormalFriction": 0.4767,
+        "iosFastFriction": 2.3929
+      }
+    },
+    "com.hyder.tudu.shape": {
+      "cornerSmoothing": 0.60,
+      "concentricFallbackMinDp": 12.0,
+      "dockOuterArchDp": 28.0,
+      "dockInnerInsetDp": 8.0,
+      "dockNavHeightDp": 56.0,
+      "dockInternalPaddingDp": 4.0,
+      "composerNavHeightDp": 48.0
+    },
+    "com.hyder.tudu.glass": {
+      "darkRegularAlpha": 0.68,
+      "darkTintedAlpha": 0.82,
+      "lightRegularAlpha": 0.82,
+      "lightAdaptiveDarkAlpha": 0.86,
+      "lightTintedAlpha": 0.90,
+      "solidAlpha": 0.98,
+      "rimBevelWidthDp": 14.0,
+      "refractionIndex": 1.50,
+      "dispersionMaxStrength": 0.35,
+      "fresnelBaseReflectance": 0.04,
+      "sminBlendRadiusDp": 16.0,
+      "rimProfiles": ["TORIC", "SMOOTH", "DROPLET"]
+    },
+    "com.hyder.tudu.haptic": {
+      "minScrubCooldownMs": 30,
+      "tokens": {
+        "pressGlass": { "intensity": 0.35, "sharpness": 0.45 },
+        "detentTick": { "intensity": 0.65, "sharpness": 0.70 },
+        "scrubMicro": { "intensity": 0.25, "sharpness": 0.75 },
+        "thresholdArm": { "intensity": 0.70, "sharpness": 0.80 },
+        "confirmCalm": { "intensity": 0.90, "sharpness": 0.85 },
+        "timerZero": { "intensity": 1.00, "sharpness": 0.45 },
+        "boundarySoft": { "intensity": 0.35, "sharpness": 0.15 },
+        "rejectError": { "intensity": 0.85, "sharpness": 0.20 }
+      }
+    }
   }
 }
