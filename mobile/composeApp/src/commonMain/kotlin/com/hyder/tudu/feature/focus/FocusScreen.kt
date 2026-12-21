@@ -1335,12 +1335,13 @@ private fun WorkWindowEditorSheet(
                     )
                     TuduTimePickerField(
                         value24h = TaskLifecycleEngine.formatMinuteOfDay(startMin),
-                        onValueChange = { next24h ->
+                        placeholder = "09:00",
+                        onTimeSelected = { next24h ->
                             parse24hToMinuteOfDay(next24h)?.let { parsed ->
                                 startMin = parsed.coerceIn(0, (endMin - 15).coerceAtLeast(0))
                             }
                         },
-                        placeholder = "09:00",
+                        allowClear = false,
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
@@ -1354,12 +1355,13 @@ private fun WorkWindowEditorSheet(
                     )
                     TuduTimePickerField(
                         value24h = TaskLifecycleEngine.formatMinuteOfDay(endMin),
-                        onValueChange = { next24h ->
+                        placeholder = "17:30",
+                        onTimeSelected = { next24h ->
                             parse24hToMinuteOfDay(next24h)?.let { parsed ->
                                 endMin = parsed.coerceIn((startMin + 15).coerceAtMost(23 * 60 + 59), 23 * 60 + 59)
                             }
                         },
-                        placeholder = "17:30",
+                        allowClear = false,
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
