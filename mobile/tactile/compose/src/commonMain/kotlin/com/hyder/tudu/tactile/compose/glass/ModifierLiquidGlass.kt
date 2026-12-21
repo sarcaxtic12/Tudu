@@ -238,7 +238,13 @@ fun Modifier.liquidGlass(
                     val cornerRadiusPx = cornerRadius.toPx().coerceAtLeast(0f)
 
                     renderedLiveSlice = runCatching {
+                        sliceLayer.clip = true
                         sliceLayer.record(size = IntSize(sliceWidth, sliceHeight)) {
+                            // Fill full slice with opaque base so backdrop gaps or scroll ends
+                            // never bleed transparent pixels into the bottom of blurred popups.
+                            if (tintColor.alpha > 0f) {
+                                drawRect(color = tintColor.copy(alpha = 1f))
+                            }
                             translate(
                                 left = -(relativeOrigin.x - marginPx),
                                 top = -(relativeOrigin.y - marginPx),

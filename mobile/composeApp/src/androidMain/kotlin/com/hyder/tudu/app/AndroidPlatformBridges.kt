@@ -47,9 +47,16 @@ import com.hyder.tudu.tactile.haptics.HapticToken
 import com.hyder.tudu.tactile.haptics.TactileHapticsEngine
 import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
@@ -479,20 +486,35 @@ class AndroidSyncTrigger(
     private val preferencesStore: AndroidPreferencesStore,
 ) : SyncTrigger {
     private val appContext = context.applicationContext
+    private val syncScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val syncMutex = Mutex()
+    private val jobLock = Any()
+    private var pendingImmediateJob: Job? = null
 
     override fun requestImmediateSync() {
-        TuduWorkScheduler.requestImmediateSync(appContext)
+        // Run an immediate debounced in-process sync so task/rule/spend edits push to labserver
+        // right away (<350ms), falling back to WorkManager if offline or if the push fails.
+        synchronized(jobLock) {
+            pendingImmediateJob?.cancel()
+            pendingImmediateJob = syncScope.launch {
+                delay(300L)
+                val result = runSyncNow()
+                if (result.isFailure) {
+                    TuduWorkScheduler.requestImmediateSync(appContext)
+                }
+            }
+        }
     }
 
-    override suspend fun runSyncNow(): Result<String> {
+    override suspend fun runSyncNow(): Result<String> = syncMutex.withLock {
         if (tokenStore.getBaseUrl().isNullOrBlank()) {
-            return Result.failure(IllegalStateException("Configure Server URL first"))
+            return@withLock Result.failure(IllegalStateException("Configure Server URL first"))
         }
         if (tokenStore.getApiToken().isNullOrBlank()) {
-            return Result.failure(IllegalStateException("Configure Bearer API Token first"))
+            return@withLock Result.failure(IllegalStateException("Configure Bearer API Token first"))
         }
         val api = TuduSyncApiClient(endpointProvider = tokenStore, tokenStore = tokenStore)
-        return try {
+        try {
             val orchestrator = SyncOrchestrator(api = api, store = localStore)
             val nowUtc = System.currentTimeMillis()
             val cutoff = preferencesStore.load().logicalDayCutoffHour

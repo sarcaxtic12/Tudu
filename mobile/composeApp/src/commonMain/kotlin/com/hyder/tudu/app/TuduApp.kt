@@ -63,6 +63,7 @@ import com.hyder.tudu.core.designsystem.TuduHapticFeedback
 import com.hyder.tudu.core.designsystem.TuduPill
 import com.hyder.tudu.core.designsystem.TuduPillSize
 import com.hyder.tudu.core.designsystem.TuduPillVariant
+import com.hyder.tudu.core.designsystem.TuduPullToRefreshBox
 import com.hyder.tudu.core.designsystem.TuduTab
 import com.hyder.tudu.core.designsystem.TuduTagChip
 import com.hyder.tudu.core.designsystem.TuduTheme
@@ -362,6 +363,12 @@ fun TuduApp(
                     .liquidGlassBackdrop(backdropState, canvasColor = colors.bgCanvas)
                     .then(backdropBlurMod),
             ) {
+            TuduPullToRefreshBox(
+                isRefreshing = menuState.syncInProgress,
+                onRefresh = { menuViewModel.syncNow() },
+                enabled = !hasBlockingOverlay && !isSubpageOpen,
+                modifier = Modifier.fillMaxSize(),
+            ) {
             HorizontalPager(
                 state = pagerState,
                 userScrollEnabled = !hasBlockingOverlay && !isSubpageOpen,
@@ -653,6 +660,7 @@ fun TuduApp(
                         )
                     }
                 }
+            }
             }
             }
 

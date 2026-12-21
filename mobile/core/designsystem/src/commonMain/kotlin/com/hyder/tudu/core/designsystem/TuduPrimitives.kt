@@ -11,6 +11,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -39,6 +40,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -62,6 +64,9 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -77,9 +82,12 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
+import com.hyder.tudu.tactile.compose.glass.GlassClarity
+import com.hyder.tudu.tactile.compose.glass.LocalGlassClarity
 import com.hyder.tudu.tactile.compose.motion.LocalTactileHaptics
 import com.hyder.tudu.tactile.compose.motion.LocalTactileReducedMotion
 import com.hyder.tudu.tactile.compose.motion.LocalTuduAnimationEngine
@@ -91,6 +99,7 @@ import com.hyder.tudu.tactile.compose.shape.ProvideConcentricContainerRadius
 import com.hyder.tudu.tactile.compose.shape.rememberConcentricShape
 import com.hyder.tudu.tactile.haptics.HapticDebounceGate
 import com.hyder.tudu.tactile.haptics.HapticToken
+import com.hyder.tudu.tactile.physics.HyperbolicRubberBand
 import com.hyder.tudu.tactile.tokens.TactileTokens
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -1600,54 +1609,66 @@ private fun <T> TuduDropdownInternal(
 
         if (expanded) {
             val menuContent: @Composable () -> Unit = {
-                ProvideConcentricContainerRadius(TactileTokens.RadiusDp.popover.dp) {
-                    Column(
-                        modifier = Modifier
-                            .width(popoverWidth)
-                            .heightIn(max = 280.dp)
-                            .liquidGlassSurface(
-                                shape = AppTheme.shapes.popover,
-                                baseColor = colors.bgSurface1.copy(alpha = 0.88f),
-                                rimColor = colors.borderOutline,
-                                blurRadius = AppTheme.spacing.dockGlassBlurRadius,
-                                cornerRadius = TactileTokens.RadiusDp.popover.dp,
-                            )
-                            .verticalScroll(rememberScrollState())
-                            .padding(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                    if (allowNone) {
-                        DropdownMenuRow(
-                            text = noneLabel,
-                            isSelected = selected == null,
-                            onClick = {
-                                performTactileOrLegacyHaptic(tactileHaptics, legacyHaptics, HapticToken.DETENT_TICK)
-                                expanded = false
-                                onSelectNone()
-                            },
-                        )
-                    }
-                    options.forEach { option ->
-                        DropdownMenuRow(
-                            text = optionLabel(option),
-                            isSelected = selected != null && option == selected,
-                            onClick = {
-                                performTactileOrLegacyHaptic(tactileHaptics, legacyHaptics, HapticToken.DETENT_TICK)
-                                expanded = false
-                                onSelectOption(option)
-                            },
-                        )
-                    }
-                    if (footerContent != null) {
-                        Box(
+                val currentClarity = LocalGlassClarity.current
+                val popoverClarity = if (currentClarity == GlassClarity.REGULAR) {
+                    GlassClarity.TINTED
+                } else {
+                    currentClarity
+                }
+                CompositionLocalProvider(LocalGlassClarity provides popoverClarity) {
+                    ProvideConcentricContainerRadius(TactileTokens.RadiusDp.popover.dp) {
+                        TuduFrostedGlassSurface(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 4.dp, horizontal = 6.dp)
-                                .height(1.dp)
-                                .background(colors.borderHairline),
-                        )
-                        footerContent()
-                    }
+                                .width(popoverWidth)
+                                .heightIn(max = 280.dp),
+                            shape = AppTheme.shapes.popover,
+                            baseColor = colors.glassDockBase,
+                            rimColor = colors.borderOutline,
+                            blurRadius = AppTheme.spacing.dockGlassBlurRadius,
+                            cornerRadius = TactileTokens.RadiusDp.popover.dp,
+                            contentAlignment = Alignment.TopStart,
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                if (allowNone) {
+                                    DropdownMenuRow(
+                                        text = noneLabel,
+                                        isSelected = selected == null,
+                                        onClick = {
+                                            performTactileOrLegacyHaptic(tactileHaptics, legacyHaptics, HapticToken.DETENT_TICK)
+                                            expanded = false
+                                            onSelectNone()
+                                        },
+                                    )
+                                }
+                                options.forEach { option ->
+                                    DropdownMenuRow(
+                                        text = optionLabel(option),
+                                        isSelected = selected != null && option == selected,
+                                        onClick = {
+                                            performTactileOrLegacyHaptic(tactileHaptics, legacyHaptics, HapticToken.DETENT_TICK)
+                                            expanded = false
+                                            onSelectOption(option)
+                                        },
+                                    )
+                                }
+                                if (footerContent != null) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 4.dp, horizontal = 6.dp)
+                                            .height(1.dp)
+                                            .background(colors.borderHairline),
+                                    )
+                                    footerContent()
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -2426,4 +2447,165 @@ fun TuduTagChip(
         selected = selected,
         compactVerticalApron = compactVerticalApron,
     )
+}
+
+/**
+ * Universal zero-Material-3 tactile pull-to-refresh container using [HyperbolicRubberBand]
+ * resistance, [HapticToken.THRESHOLD_ARM] / [HapticToken.CONFIRM_CALM] feedback, and
+ * draw-phase deferred [graphicsLayer] indicator motion.
+ */
+@Composable
+fun TuduPullToRefreshBox(
+    isRefreshing: Boolean,
+    onRefresh: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    val colors = AppTheme.colors
+    val density = LocalDensity.current
+    val tactileHaptics = LocalTactileHaptics.current
+    val legacyHaptics = LocalTuduHaptics.current
+    val reducedMotion = LocalTactileReducedMotion.current || AppTheme.motion.reducedMotion
+    val buttonsMotion = LocalTuduAnimationEngine.current.buttons
+    val scope = rememberCoroutineScope()
+
+    val triggerThresholdPx = with(density) { 76.dp.toPx() }
+    val maxDragPx = with(density) { 180.dp.toPx() }
+    val restingRefreshingPx = with(density) { 56.dp.toPx() }
+
+    val pullOffset = remember { Animatable(0f) }
+    var rawPullAccumulated by remember { mutableFloatStateOf(0f) }
+    var armedHapticFired by remember { mutableStateOf(false) }
+
+    val currentOnRefresh by rememberUpdatedState(onRefresh)
+    val currentEnabled by rememberUpdatedState(enabled)
+    val currentIsRefreshing by rememberUpdatedState(isRefreshing)
+    val currentTactileHaptics by rememberUpdatedState(tactileHaptics)
+    val currentLegacyHaptics by rememberUpdatedState(legacyHaptics)
+
+    LaunchedEffect(isRefreshing) {
+        if (isRefreshing) {
+            pullOffset.animateTo(
+                targetValue = restingRefreshingPx,
+                animationSpec = buttonsMotion.releaseSpring.toComposeSpec(reducedMotion),
+            )
+        } else {
+            rawPullAccumulated = 0f
+            armedHapticFired = false
+            pullOffset.animateTo(
+                targetValue = 0f,
+                animationSpec = buttonsMotion.releaseSpring.toComposeSpec(reducedMotion),
+            )
+        }
+    }
+
+    val nestedScrollConnection = remember(triggerThresholdPx, maxDragPx) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (!currentEnabled || source != NestedScrollSource.UserInput) return Offset.Zero
+                if (available.y < 0f && rawPullAccumulated > 0f && !currentIsRefreshing) {
+                    val prev = rawPullAccumulated
+                    rawPullAccumulated = (rawPullAccumulated + available.y).coerceAtLeast(0f)
+                    val damped = HyperbolicRubberBand.clamp(rawPullAccumulated.toDouble(), maxDragPx.toDouble()).toFloat()
+                    scope.launch { pullOffset.snapTo(damped) }
+                    if (damped < triggerThresholdPx) {
+                        armedHapticFired = false
+                    }
+                    return Offset(0f, rawPullAccumulated - prev)
+                }
+                return Offset.Zero
+            }
+
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource,
+            ): Offset {
+                if (!currentEnabled || currentIsRefreshing || source != NestedScrollSource.UserInput) {
+                    return Offset.Zero
+                }
+                if (available.y > 0f) {
+                    rawPullAccumulated = (rawPullAccumulated + available.y).coerceAtLeast(0f)
+                    val damped = HyperbolicRubberBand.clamp(rawPullAccumulated.toDouble(), maxDragPx.toDouble()).toFloat()
+                    scope.launch { pullOffset.snapTo(damped) }
+                    if (damped >= triggerThresholdPx && !armedHapticFired) {
+                        armedHapticFired = true
+                        performTactileOrLegacyHaptic(
+                            currentTactileHaptics,
+                            currentLegacyHaptics,
+                            HapticToken.THRESHOLD_ARM,
+                        )
+                    }
+                    return Offset(0f, available.y)
+                }
+                return Offset.Zero
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                if (!currentEnabled || currentIsRefreshing) return Velocity.Zero
+                val currentDamped = pullOffset.value
+                rawPullAccumulated = 0f
+                if (currentDamped >= triggerThresholdPx) {
+                    armedHapticFired = false
+                    performTactileOrLegacyHaptic(
+                        currentTactileHaptics,
+                        currentLegacyHaptics,
+                        HapticToken.CONFIRM_CALM,
+                    )
+                    currentOnRefresh()
+                    pullOffset.animateTo(
+                        targetValue = restingRefreshingPx,
+                        animationSpec = buttonsMotion.releaseSpring.toComposeSpec(reducedMotion),
+                    )
+                } else if (currentDamped > 0f) {
+                    armedHapticFired = false
+                    pullOffset.animateTo(
+                        targetValue = 0f,
+                        animationSpec = buttonsMotion.releaseSpring.toComposeSpec(reducedMotion),
+                    )
+                }
+                return Velocity.Zero
+            }
+        }
+    }
+
+    Box(
+        modifier = modifier.nestedScroll(nestedScrollConnection),
+    ) {
+        content()
+
+        val progress = (pullOffset.value / triggerThresholdPx).coerceIn(0f, 1.25f)
+        if (isRefreshing || pullOffset.value > 2f) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = 8.dp)
+                    .graphicsLayer {
+                        val y = pullOffset.value
+                        translationY = (y - restingRefreshingPx * 0.45f).coerceAtLeast(-24f)
+                        alpha = if (isRefreshing) 1f else (y / (triggerThresholdPx * 0.6f)).coerceIn(0f, 1f)
+                        val s = if (isRefreshing) 1f else (0.88f + 0.12f * progress.coerceAtMost(1f))
+                        scaleX = s
+                        scaleY = s
+                    },
+            ) {
+                TuduPill(
+                    onClick = null,
+                    size = TuduPillSize.SM,
+                    variant = TuduPillVariant.GLASS,
+                    leadingGlyph = TuduIconGlyph.SYNC,
+                    label = when {
+                        isRefreshing -> "Syncing..."
+                        progress >= 1f -> "Release to sync"
+                        else -> "Pull to sync"
+                    },
+                    containerColor = colors.bgSurface1.copy(alpha = 0.94f),
+                    outlineColor = if (progress >= 1f || isRefreshing) colors.slateFocus else colors.borderOutline,
+                    compactVerticalApron = true,
+                )
+            }
+        }
+    }
 }

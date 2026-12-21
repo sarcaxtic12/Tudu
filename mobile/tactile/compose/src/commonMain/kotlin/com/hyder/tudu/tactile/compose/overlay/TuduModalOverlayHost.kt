@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
+import com.hyder.tudu.tactile.compose.glass.LocalLiquidGlassBackdropState
 import com.hyder.tudu.tactile.compose.motion.LocalTactileHaptics
 import com.hyder.tudu.tactile.compose.motion.LocalTactileReducedMotion
 import com.hyder.tudu.tactile.compose.motion.LocalTuduAnimationEngine
@@ -193,8 +194,10 @@ fun TuduModalOverlayHost(
 
     val entryCount = controller.entries.size
     val previousEntryCount = remember { mutableIntStateOf(entryCount) }
-    LaunchedEffect(entryCount, haptics, popups) {
+    val backdropState = LocalLiquidGlassBackdropState.current
+    LaunchedEffect(entryCount, haptics, popups, backdropState) {
         if (entryCount > previousEntryCount.intValue) {
+            backdropState?.notifyContentChanged()
             haptics.perform(popups.openHaptic)
         }
         previousEntryCount.intValue = entryCount

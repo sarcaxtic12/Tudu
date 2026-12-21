@@ -140,15 +140,19 @@ fun MenuSelfHostedSetupScreen(
                             visualTransformation = PasswordVisualTransformation(),
                         )
 
+                        Spacer(modifier = Modifier.height(2.dp))
+
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
                             TuduPill(
                                 onClick = onSaveCredentials,
                                 size = TuduPillSize.MD,
                                 variant = TuduPillVariant.GLASS,
                                 label = "Save",
+                                fillWidth = true,
                                 modifier = Modifier.weight(1f),
                             )
                             TuduPill(
@@ -157,13 +161,15 @@ fun MenuSelfHostedSetupScreen(
                                 variant = TuduPillVariant.GLASS,
                                 label = if (state.healthCheckInProgress) "Testing..." else "Test Connection",
                                 enabled = !state.healthCheckInProgress,
-                                modifier = Modifier.weight(1.35f),
+                                fillWidth = true,
+                                modifier = Modifier.weight(1f),
                             )
                         }
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
                             TuduPill(
                                 onClick = onSyncNow,
@@ -173,6 +179,7 @@ fun MenuSelfHostedSetupScreen(
                                 label = if (state.syncInProgress) "Syncing..." else "Sync Now",
                                 enabled = !state.syncInProgress,
                                 animationPreset = PillAnimationPreset.POP,
+                                fillWidth = true,
                                 modifier = Modifier.weight(1f),
                             )
                             TuduPill(
@@ -181,17 +188,31 @@ fun MenuSelfHostedSetupScreen(
                                 variant = TuduPillVariant.OUTLINED,
                                 label = "Resync All",
                                 enabled = !state.syncInProgress,
+                                fillWidth = true,
                                 modifier = Modifier.weight(1f),
                             )
                         }
 
                         if (state.hasStoredToken) {
-                            TuduPill(
-                                onClick = onClearToken,
-                                size = TuduPillSize.SM,
-                                variant = TuduPillVariant.GHOST,
-                                label = "Clear stored token",
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 4.dp)
+                                    .height(1.dp)
+                                    .background(colors.borderHairline),
                             )
+                            Box(
+                                modifier = Modifier.fillMaxWidth(),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                TuduPill(
+                                    onClick = onClearToken,
+                                    size = TuduPillSize.SM,
+                                    variant = TuduPillVariant.GHOST,
+                                    contentColor = colors.alertAccent,
+                                    label = "Clear stored token",
+                                )
+                            }
                         }
 
                         state.healthStatusMessage?.let { msg ->
