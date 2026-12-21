@@ -82,8 +82,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     .filter((entry) => entry.length > 0);
   const allowedServices =
     parsedAllowedServices.length > 0 ? parsedAllowedServices : ['tudu.service'];
-  const defaultReleasesDir =
-    dbPath === ':memory:' ? './data/releases' : path.join(path.dirname(dbPath), 'releases');
+  const defaultReleasesDir = path.resolve(process.cwd(), 'data', 'releases');
   const releasesDir = (env.TUDU_RELEASES_DIR ?? '').trim() || defaultReleasesDir;
 
   return {
