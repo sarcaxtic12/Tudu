@@ -81,6 +81,7 @@ import com.hyder.tudu.feature.menu.MenuScreen
 import com.hyder.tudu.feature.menu.MenuSelfHostedSetupScreen
 import com.hyder.tudu.feature.menu.MenuServerControlsScreen
 import com.hyder.tudu.feature.menu.MenuSettingsScreen
+import com.hyder.tudu.feature.menu.MenuUpdatesScreen
 import com.hyder.tudu.feature.settings.RawNotificationLogSheet
 import com.hyder.tudu.feature.spend.BudgetCustomizationSheet
 import com.hyder.tudu.feature.spend.MonthEndSettlementSheet
@@ -640,6 +641,12 @@ fun TuduApp(
                             onOpenExactAlarms = { menuViewModel.openExactAlarmSettings() },
                             onRequestNotifications = { menuViewModel.requestNotificationsPermission() },
                             onOpenBatteryOptimization = { menuViewModel.openBatteryOptimizationSettings() },
+                            onCheckForUpdates = { menuViewModel.checkForUpdates(manual = true) },
+                            onInstallUpdate = { menuViewModel.installAvailableUpdate(appUpdateBridge) },
+                            onBack = { menuViewModel.navigateBack() },
+                        )
+                        MenuRoute.UPDATES -> MenuUpdatesScreen(
+                            state = menuState,
                             onCheckForUpdates = { menuViewModel.checkForUpdates(manual = true) },
                             onInstallUpdate = { menuViewModel.installAvailableUpdate(appUpdateBridge) },
                             onBack = { menuViewModel.navigateBack() },

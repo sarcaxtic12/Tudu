@@ -200,61 +200,62 @@ fun SpendSettingsScreen(
                             title = "Primary currency",
                             subtitle = "Used across ledger and stats",
                             trailing = {
-                                TuduPill(
-                                    onClick = {
-                                        val entries = CurrencyCode.entries
-                                        val next = entries[(entries.indexOf(currency) + 1) % entries.size]
-                                        draft = draft.copy(primaryCurrency = next.code)
+                                TuduDropdown(
+                                    selected = currency,
+                                    options = CurrencyCode.entries,
+                                    optionLabel = { it.label },
+                                    onSelect = { next ->
+                                        if (next != null) draft = draft.copy(primaryCurrency = next.code)
                                     },
                                     size = TuduPillSize.SM,
                                     variant = TuduPillVariant.TONAL,
-                                    outlineColor = colors.borderOutline,
-                                    label = currency.label,
+                                    popoverWidth = 176.dp,
                                 )
                             },
                         )
 
-                        val dailyLabel = draft.dailyAllowanceMinor?.let {
-                            MoneyFormatter.format(it, currency)
-                        } ?: "Auto"
                         TuduSettingsRow(
                             title = "Daily allowance",
                             subtitle = "Base safe-to-spend target",
                             showTopDivider = true,
                             trailing = {
-                                TuduPill(
-                                    onClick = {
-                                        val idx = DAILY_ALLOWANCE_PRESETS.indexOf(draft.dailyAllowanceMinor)
-                                        val next = DAILY_ALLOWANCE_PRESETS[(idx + 1) % DAILY_ALLOWANCE_PRESETS.size]
+                                TuduDropdown(
+                                    selected = draft.dailyAllowanceMinor,
+                                    options = DAILY_ALLOWANCE_PRESETS.filterNotNull(),
+                                    optionLabel = { MoneyFormatter.format(it, currency) },
+                                    onSelect = { next ->
                                         draft = draft.copy(dailyAllowanceMinor = next)
                                     },
+                                    allowNone = true,
+                                    noneLabel = "Auto",
                                     size = TuduPillSize.SM,
                                     variant = TuduPillVariant.TONAL,
-                                    outlineColor = colors.borderOutline,
-                                    label = dailyLabel,
+                                    popoverWidth = 176.dp,
                                 )
                             },
                         )
 
                         val effectiveMonthlyMinor = draft.monthlyCapMinor ?: currentMonthlyBudgetMinor.takeIf { it > 0L }
-                        val monthlyLabel = effectiveMonthlyMinor?.let {
-                            MoneyFormatter.format(it, currency)
-                        } ?: "Unset"
+                        val monthlyOptions = remember(effectiveMonthlyMinor) {
+                            (MONTHLY_CAP_PRESETS.filterNotNull() + listOfNotNull(effectiveMonthlyMinor)).distinct().sorted()
+                        }
                         TuduSettingsRow(
                             title = "Monthly cap",
                             subtitle = "Hard monthly spending ceiling",
                             showTopDivider = true,
                             trailing = {
-                                TuduPill(
-                                    onClick = {
-                                        val idx = MONTHLY_CAP_PRESETS.indexOf(draft.monthlyCapMinor)
-                                        val next = MONTHLY_CAP_PRESETS[(idx + 1) % MONTHLY_CAP_PRESETS.size]
+                                TuduDropdown(
+                                    selected = effectiveMonthlyMinor,
+                                    options = monthlyOptions,
+                                    optionLabel = { MoneyFormatter.format(it, currency) },
+                                    onSelect = { next ->
                                         draft = draft.copy(monthlyCapMinor = next)
                                     },
+                                    allowNone = true,
+                                    noneLabel = "Unset",
                                     size = TuduPillSize.SM,
                                     variant = TuduPillVariant.TONAL,
-                                    outlineColor = colors.borderOutline,
-                                    label = monthlyLabel,
+                                    popoverWidth = 176.dp,
                                 )
                             },
                         )
@@ -271,23 +272,21 @@ fun SpendSettingsScreen(
                             showTopDivider = true,
                             onClick = onOpenBudgetCustomization,
                             trailing = {
-                                TuduPill(
-                                    onClick = {
-                                        val nextMask = when (draft.activeDaysMask) {
-                                            Temporal.ACTIVE_DAYS_MON_FRI -> Temporal.ACTIVE_DAYS_ALL
-                                            Temporal.ACTIVE_DAYS_ALL -> ACTIVE_DAYS_WEEKENDS
-                                            ACTIVE_DAYS_WEEKENDS -> {
-                                                onOpenBudgetCustomization()
-                                                draft.activeDaysMask
-                                            }
-                                            else -> Temporal.ACTIVE_DAYS_MON_FRI
+                                TuduDropdown(
+                                    selected = activeDaysPresetLabel,
+                                    options = listOf("Mon–Fri", "Every day", "Weekends", "Custom"),
+                                    optionLabel = { it },
+                                    onSelect = { chosen ->
+                                        when (chosen) {
+                                            "Mon–Fri" -> draft = draft.copy(activeDaysMask = Temporal.ACTIVE_DAYS_MON_FRI)
+                                            "Every day" -> draft = draft.copy(activeDaysMask = Temporal.ACTIVE_DAYS_ALL)
+                                            "Weekends" -> draft = draft.copy(activeDaysMask = ACTIVE_DAYS_WEEKENDS)
+                                            "Custom" -> onOpenBudgetCustomization()
                                         }
-                                        draft = draft.copy(activeDaysMask = nextMask)
                                     },
                                     size = TuduPillSize.SM,
                                     variant = TuduPillVariant.TONAL,
-                                    outlineColor = colors.borderOutline,
-                                    label = activeDaysPresetLabel,
+                                    popoverWidth = 176.dp,
                                 )
                             },
                         )
@@ -308,24 +307,23 @@ fun SpendSettingsScreen(
                             },
                         )
 
-                        val ceilingLabel = draft.rolloverCeilingMinor?.let {
-                            MoneyFormatter.format(it, currency)
-                        } ?: "Unlimited"
                         TuduSettingsRow(
                             title = "Rollover ceiling",
                             subtitle = "Max carried balance per cycle",
                             showTopDivider = true,
                             trailing = {
-                                TuduPill(
-                                    onClick = {
-                                        val idx = ROLLOVER_CEILING_PRESETS.indexOf(draft.rolloverCeilingMinor)
-                                        val next = ROLLOVER_CEILING_PRESETS[(idx + 1) % ROLLOVER_CEILING_PRESETS.size]
+                                TuduDropdown(
+                                    selected = draft.rolloverCeilingMinor,
+                                    options = ROLLOVER_CEILING_PRESETS.filterNotNull(),
+                                    optionLabel = { MoneyFormatter.format(it, currency) },
+                                    onSelect = { next ->
                                         draft = draft.copy(rolloverCeilingMinor = next)
                                     },
+                                    allowNone = true,
+                                    noneLabel = "Unlimited",
                                     size = TuduPillSize.SM,
                                     variant = TuduPillVariant.TONAL,
-                                    outlineColor = colors.borderOutline,
-                                    label = ceilingLabel,
+                                    popoverWidth = 176.dp,
                                 )
                             },
                         )
@@ -336,19 +334,16 @@ fun SpendSettingsScreen(
                             subtitle = "When daily spend exceeds limit",
                             showTopDivider = true,
                             trailing = {
-                                TuduPill(
-                                    onClick = {
-                                        val next = if (overspendPolicy == OverspendHandling.DEDUCT_NEXT_DAY) {
-                                            OverspendHandling.RESET_AT_CUTOFF
-                                        } else {
-                                            OverspendHandling.DEDUCT_NEXT_DAY
-                                        }
-                                        draft = draft.copy(overspendHandling = next.wireValue)
+                                TuduDropdown(
+                                    selected = overspendPolicy,
+                                    options = OverspendHandling.entries,
+                                    optionLabel = { it.label },
+                                    onSelect = { next ->
+                                        if (next != null) draft = draft.copy(overspendHandling = next.wireValue)
                                     },
                                     size = TuduPillSize.SM,
                                     variant = TuduPillVariant.TONAL,
-                                    outlineColor = colors.borderOutline,
-                                    label = overspendPolicy.label,
+                                    popoverWidth = 216.dp,
                                 )
                             },
                         )
@@ -381,27 +376,28 @@ fun SpendSettingsScreen(
                             },
                         )
 
-                        val holdWindowLabel = when (draft.holdAutoReleaseHours) {
-                            48 -> "48h"
-                            72 -> "72h"
-                            168 -> "7 days"
-                            else -> "${draft.holdAutoReleaseHours}h"
-                        }
                         TuduSettingsRow(
                             title = "Hold auto-release window",
                             subtitle = "Clear stale holds automatically",
                             showTopDivider = true,
                             trailing = {
-                                TuduPill(
-                                    onClick = {
-                                        val idx = HOLD_RELEASE_HOURS_PRESETS.indexOf(draft.holdAutoReleaseHours)
-                                        val next = HOLD_RELEASE_HOURS_PRESETS[(idx + 1) % HOLD_RELEASE_HOURS_PRESETS.size]
-                                        draft = draft.copy(holdAutoReleaseHours = next)
+                                TuduDropdown(
+                                    selected = draft.holdAutoReleaseHours,
+                                    options = HOLD_RELEASE_HOURS_PRESETS,
+                                    optionLabel = { hours ->
+                                        when (hours) {
+                                            48 -> "48h"
+                                            72 -> "72h"
+                                            168 -> "7 days"
+                                            else -> "${hours}h"
+                                        }
+                                    },
+                                    onSelect = { next ->
+                                        if (next != null) draft = draft.copy(holdAutoReleaseHours = next)
                                     },
                                     size = TuduPillSize.SM,
                                     variant = TuduPillVariant.TONAL,
-                                    outlineColor = colors.borderOutline,
-                                    label = holdWindowLabel,
+                                    popoverWidth = 160.dp,
                                 )
                             },
                         )
@@ -607,19 +603,22 @@ fun SpendSettingsScreen(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    TuduPill(
-                                        onClick = {
-                                            val kinds = PaymentInstrumentConfig.VALID_KINDS
-                                            val idx = kinds.indexOf(newInstrumentKind).coerceAtLeast(0)
-                                            newInstrumentKind = kinds[(idx + 1) % kinds.size]
+                                    TuduDropdown(
+                                        selected = newInstrumentKind,
+                                        options = PaymentInstrumentConfig.VALID_KINDS,
+                                        optionLabel = { kind ->
+                                            when (kind) {
+                                                PaymentInstrumentConfig.KIND_DEBIT_INTERAC -> "Debit Interac"
+                                                PaymentInstrumentConfig.KIND_VISA_DEBIT -> "Visa Debit"
+                                                else -> "Credit Card"
+                                            }
+                                        },
+                                        onSelect = { next ->
+                                            if (next != null) newInstrumentKind = next
                                         },
                                         size = TuduPillSize.SM,
                                         variant = TuduPillVariant.TONAL,
-                                        label = when (newInstrumentKind) {
-                                            PaymentInstrumentConfig.KIND_DEBIT_INTERAC -> "Debit Interac"
-                                            PaymentInstrumentConfig.KIND_VISA_DEBIT -> "Visa Debit"
-                                            else -> "Credit Card"
-                                        },
+                                        popoverWidth = 176.dp,
                                     )
                                     TuduPill(
                                         onClick = {
@@ -744,25 +743,26 @@ fun SpendSettingsScreen(
                 // 5. Alerts & Export
                 item(key = "section_alerts_export") {
                     TuduGroupedCard(sectionTitle = "Alerts & Export") {
-                        val thresholdLabel = when (draft.allowanceThresholdPct) {
-                            80 -> "At 80%"
-                            90 -> "At 90%"
-                            else -> "Off"
-                        }
                         TuduSettingsRow(
                             title = "Allowance threshold alert",
                             subtitle = "Notify before daily cap hits",
                             trailing = {
-                                TuduPill(
-                                    onClick = {
-                                        val idx = ALLOWANCE_THRESHOLD_PRESETS.indexOf(draft.allowanceThresholdPct)
-                                        val next = ALLOWANCE_THRESHOLD_PRESETS[(idx + 1) % ALLOWANCE_THRESHOLD_PRESETS.size]
-                                        draft = draft.copy(allowanceThresholdPct = next)
+                                TuduDropdown(
+                                    selected = draft.allowanceThresholdPct,
+                                    options = ALLOWANCE_THRESHOLD_PRESETS,
+                                    optionLabel = { pct ->
+                                        when (pct) {
+                                            80 -> "At 80%"
+                                            90 -> "At 90%"
+                                            else -> "Off"
+                                        }
+                                    },
+                                    onSelect = { next ->
+                                        if (next != null) draft = draft.copy(allowanceThresholdPct = next)
                                     },
                                     size = TuduPillSize.SM,
                                     variant = TuduPillVariant.TONAL,
-                                    outlineColor = colors.borderOutline,
-                                    label = thresholdLabel,
+                                    popoverWidth = 156.dp,
                                 )
                             },
                         )

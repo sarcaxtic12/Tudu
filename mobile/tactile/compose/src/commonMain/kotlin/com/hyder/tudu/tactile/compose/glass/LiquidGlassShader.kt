@@ -23,13 +23,22 @@ uniform float dispersionStrength;
 uniform float isDark;
 
 float sdRoundedBox(float2 p, float2 halfSize, float radius) {
-    float r = min(radius, min(halfSize.x, halfSize.y));
+    float minHalf = min(halfSize.x, halfSize.y);
+    float r = min(radius, minHalf);
     float2 q = abs(p) - (halfSize - float2(r));
-    return length(max(q, float2(0.0))) + min(max(q.x, q.y), 0.0) - r;
+    // For full pills/circles (r ~= minHalf), keep exact circular SDF; for rounded rectangles,
+    // use a slight G2-like superellipse blend (p = 2.4) so shader bevels hug ContinuousSquircleShape.
+    if (r >= minHalf - 0.5 || q.x <= 0.0 || q.y <= 0.0) {
+        return length(max(q, float2(0.0))) + min(max(q.x, q.y), 0.0) - r;
+    }
+    float2 nq = q / max(r, 0.001);
+    float pExp = 2.35;
+    float dSuper = pow(pow(nq.x, pExp) + pow(nq.y, pExp), 1.0 / pExp) * r;
+    return dSuper - r;
 }
 
 float2 sdfNormal(float2 p, float2 halfSize, float radius) {
-    float eps = 1.0;
+    float eps = 0.75;
     float dx = sdRoundedBox(p + float2(eps, 0.0), halfSize, radius)
              - sdRoundedBox(p - float2(eps, 0.0), halfSize, radius);
     float dy = sdRoundedBox(p + float2(0.0, eps), halfSize, radius)
@@ -40,12 +49,13 @@ float2 sdfNormal(float2 p, float2 halfSize, float radius) {
 }
 
 float evaluateRimProfile(float u, int profile) {
+    float s = smoothstep(0.0, 1.0, u);
     if (profile == 0) {
-        return 1.0 - sqrt(max(0.0, 1.0 - u * u));
+        return (1.0 - sqrt(max(0.0, 1.0 - s * s))) * s;
     } else if (profile == 2) {
-        return (1.0 - sqrt(max(0.0, 1.0 - u * u))) - 0.35 * sin(3.14159265 * u);
+        return ((1.0 - sqrt(max(0.0, 1.0 - s * s))) - 0.28 * sin(3.14159265 * s)) * s;
     } else {
-        return 0.30 * u + 0.70 * u * u;
+        return s * s * (0.35 + 0.65 * s);
     }
 }
 
@@ -67,33 +77,37 @@ half4 main(float2 fragCoord) {
     float2 normal = sdfNormal(p, halfSize, cornerRadius);
     float profileHeight = evaluateRimProfile(u, rimProfile);
 
-    float2 refractOffset = -normal * (profileHeight * bevel * 0.42);
+    float2 refractOffset = -normal * (profileHeight * bevel * 0.34);
     float2 sampleCoord = clamp(fragCoord + refractOffset, float2(0.0), maxCoord);
 
     half4 baseColor;
     if (dispersionStrength <= 0.001) {
         baseColor = backdrop.eval(sampleCoord);
     } else {
-        float2 dispOffset = normal * (dispersionStrength * u * bevel * 0.14);
+        float2 dispOffset = normal * (dispersionStrength * u * u * bevel * 0.12);
         half4 rSample = backdrop.eval(clamp(sampleCoord + dispOffset, float2(0.0), maxCoord));
         half4 gSample = backdrop.eval(sampleCoord);
         half4 bSample = backdrop.eval(clamp(sampleCoord - dispOffset, float2(0.0), maxCoord));
         baseColor = half4(rSample.r, gSample.g, bSample.b, gSample.a);
     }
 
-    float grazing = u * u * u;
-    float fresnel = 0.04 + 0.96 * grazing;
+    // Tight optical grazing halo concentrated near the outer rim (eliminates muddy wide white smudges)
+    float u2 = u * u;
+    float grazing = u2 * u2;
+    float fresnel = 0.03 + 0.97 * grazing;
 
     float2 keyLightDir = normalize(float2(-0.55, -0.83));
     float2 bounceLightDir = normalize(float2(0.55, 0.83));
     float keyDot = max(0.0, dot(normal, keyLightDir));
-    float keyLobe = keyDot * keyDot * keyDot;
+    float keyDot2 = keyDot * keyDot;
+    float keyLobe = keyDot2 * keyDot2;
     float bounceDot = max(0.0, dot(normal, bounceLightDir));
     float bounceDot2 = bounceDot * bounceDot;
-    float bounceLobe = bounceDot2 * bounceDot2 * 0.42;
+    float bounceLobe = bounceDot2 * bounceDot2 * 0.36;
 
-    float rimEnvelope = smoothstep(0.0, 1.0, u);
-    float specWeight = mix(0.24, 0.34, isDark) * rimEnvelope * (0.30 * fresnel + 0.70 * (keyLobe + bounceLobe));
+    float rimEnvelope = smoothstep(0.18, 1.0, u);
+    float edgeCrisp = smoothstep(0.76, 1.0, u) * 0.28;
+    float specWeight = mix(0.12, 0.17, isDark) * rimEnvelope * (0.28 * fresnel + 0.72 * (keyLobe + bounceLobe) + edgeCrisp);
 
     float alpha = float(baseColor.a);
     float3 rgb = float3(baseColor.rgb) + float3(specWeight * alpha);

@@ -9,6 +9,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
@@ -272,21 +273,45 @@ fun Modifier.liquidGlass(
                 }
             }
 
+            val clip = outline.toClipPath()
             if (!renderedLiveSlice && effectiveTint.alpha > 0f) {
                 val fallbackAlpha = resolveGlassScrimAlpha(
                     isDarkTheme = isDarkTheme,
                     clarity = clarity,
                     tier = GlassRenderTier.STATIC_MATTE,
                 )
-                drawOutline(outline = outline, color = tintColor.copy(alpha = fallbackAlpha))
+                clipPath(clip) {
+                    drawOutline(outline = outline, color = tintColor.copy(alpha = fallbackAlpha))
+                }
             }
 
             if (borderWidth > 0.dp && borderColor.alpha > 0f) {
-                drawOutline(
-                    outline = outline,
-                    color = borderColor,
-                    style = Stroke(width = borderWidth.toPx()),
+                // Inner-clipped double-width stroke yields a razor-sharp anti-aliased hairline rim
+                // that hugs continuous squircles and pill curves cleanly with zero outer halo bleed.
+                val rimStrokePx = (borderWidth.toPx() * 2f).coerceAtLeast(1.5f)
+                val rimHighlight = if (isDarkTheme) {
+                    Color.White.copy(alpha = (borderColor.alpha * 0.34f).coerceIn(0.08f, 0.36f))
+                } else {
+                    Color.White.copy(alpha = (borderColor.alpha * 0.78f).coerceIn(0.25f, 0.85f))
+                }
+                val rimMid = borderColor.copy(alpha = (borderColor.alpha * 0.72f).coerceIn(0.18f, 0.85f))
+                val rimBounce = if (isDarkTheme) {
+                    borderColor.copy(alpha = (borderColor.alpha * 0.92f).coerceIn(0.22f, 0.92f))
+                } else {
+                    borderColor.copy(alpha = (borderColor.alpha * 0.88f).coerceIn(0.22f, 0.90f))
+                }
+                val rimBrush = Brush.linearGradient(
+                    colors = listOf(rimHighlight, rimMid, rimBounce),
+                    start = Offset.Zero,
+                    end = Offset(size.width, size.height),
                 )
+                clipPath(clip) {
+                    drawOutline(
+                        outline = outline,
+                        brush = rimBrush,
+                        style = Stroke(width = rimStrokePx),
+                    )
+                }
             }
 
             drawContent()

@@ -266,6 +266,43 @@ fun MenuScreen(
                             )
                         },
                     )
+                    TuduSettingsRow(
+                        title = "Check updates",
+                        subtitle = if (state.availableUpdate != null) {
+                            "Update v${state.availableUpdate.version} available · View changelog"
+                        } else {
+                            "Version ${state.appVersion} · Changelogs & downloads"
+                        },
+                        leadingGlyph = TuduIconGlyph.DOWNLOAD,
+                        densityStyle = state.menuStyle,
+                        showTopDivider = true,
+                        onClick = { onOpenRoute(MenuRoute.UPDATES) },
+                        trailing = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                if (state.availableUpdate != null) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(colors.slateContainer, CircleShape)
+                                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                                    ) {
+                                        BasicText(
+                                            text = "New",
+                                            style = AppTheme.typography.labelSm.copy(color = colors.slateFocus),
+                                        )
+                                    }
+                                }
+                                TuduIcon(
+                                    glyph = TuduIconGlyph.CHEVRON_RIGHT,
+                                    tint = colors.textMuted,
+                                    size = 18.dp,
+                                )
+                            }
+                        },
+                    )
                 }
             }
 

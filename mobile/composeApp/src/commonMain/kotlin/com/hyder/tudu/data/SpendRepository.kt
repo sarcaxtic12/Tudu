@@ -865,7 +865,10 @@ class SpendRepository(
     }
 
     suspend fun deleteMerchantRule(idBytes: ByteArray) {
-        db.pinnedSyncDao().deleteMerchantRuleById(idBytes)
+        localStore.deleteMerchantRuleWithOutbox(
+            idBytes = idBytes,
+            nowUtc = clockUtcMs(),
+        )
     }
 
     /**
@@ -1107,18 +1110,21 @@ class SpendRepository(
         coreCategory: String,
         nowUtc: Long,
     ) {
+        val cleanMerchant = normalizedMerchant.trim()
+        if (cleanMerchant.isEmpty()) return
         val existingRule = db.pinnedSyncDao().listMerchantRules()
-            .firstOrNull { it.normalizedMerchant.equals(normalizedMerchant, ignoreCase = true) }
-        db.pinnedSyncDao().upsertMerchantRule(
-            UserMerchantRuleEntity(
+            .firstOrNull { it.normalizedMerchant.equals(cleanMerchant, ignoreCase = true) }
+        localStore.commitMerchantRuleWithOutbox(
+            rule = UserMerchantRuleEntity(
                 id = existingRule?.id ?: UuidV7.generateBytes(nowUtc + 2L),
-                normalizedMerchant = normalizedMerchant,
+                normalizedMerchant = cleanMerchant,
                 instrumentId = existingRule?.instrumentId,
                 amountBucket = existingRule?.amountBucket,
                 coreCategory = coreCategory,
                 subcategory = existingRule?.subcategory,
                 updatedAtUtc = nowUtc,
             ),
+            nowUtc = nowUtc,
         )
     }
 

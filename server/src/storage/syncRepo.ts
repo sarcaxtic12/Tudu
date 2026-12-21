@@ -16,7 +16,8 @@ export type SyncEntityType =
   | 'envelope'
   | 'budget_allocation'
   | 'transaction'
-  | 'user_settings';
+  | 'user_settings'
+  | 'user_merchant_rule';
 
 export type SyncOp = 'upsert' | 'delete';
 
@@ -67,7 +68,12 @@ export class SyncCursorExpiredError extends Error {
   }
 }
 
-const PINNED_ENTITY_TYPES = new Set<string>(['envelope', 'budget_allocation', 'user_settings']);
+const PINNED_ENTITY_TYPES = new Set<string>([
+  'envelope',
+  'budget_allocation',
+  'user_settings',
+  'user_merchant_rule',
+]);
 
 export interface WorkspaceImportInput {
   readonly schema_version: number;
@@ -607,6 +613,53 @@ export class SyncRepo {
           .prepare('UPDATE user_settings SET server_seq = ? WHERE id = ?')
           .run(seq, saved.id);
         return seq;
+      }
+
+      case 'user_merchant_rule': {
+        if (m.op === 'delete') {
+          this.spendRepo.deleteUserMerchantRule(m.entity_id);
+          return this.recordChangeAndEvent({
+            entityType: 'user_merchant_rule',
+            entityId: m.entity_id,
+            op: 'delete',
+            version: 1,
+            logicalDate: null,
+            occurredAtUtc: nowUtc,
+            payload: { id: m.entity_id, deleted_at_utc: nowUtc },
+          });
+        }
+
+        const normalizedMerchant = String(p.normalized_merchant ?? '').trim();
+        const coreCategory = String(p.core_category ?? 'Other').trim() || 'Other';
+        if (!normalizedMerchant) {
+          throw new Error('user_merchant_rule requires normalized_merchant');
+        }
+        const savedRule = {
+          id: m.entity_id,
+          normalized_merchant: normalizedMerchant,
+          instrument_id:
+            p.instrument_id !== undefined && p.instrument_id !== null
+              ? String(p.instrument_id)
+              : null,
+          amount_bucket:
+            p.amount_bucket !== undefined && p.amount_bucket !== null
+              ? String(p.amount_bucket)
+              : null,
+          core_category: coreCategory,
+          subcategory:
+            p.subcategory !== undefined && p.subcategory !== null ? String(p.subcategory) : null,
+          updated_at_utc: Number(p.updated_at_utc ?? nowUtc),
+        };
+        this.spendRepo.upsertUserMerchantRule(savedRule);
+        return this.recordChangeAndEvent({
+          entityType: 'user_merchant_rule',
+          entityId: savedRule.id,
+          op: 'upsert',
+          version: 1,
+          logicalDate: null,
+          occurredAtUtc: nowUtc,
+          payload: savedRule,
+        });
       }
     }
   }

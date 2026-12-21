@@ -37,7 +37,7 @@ Always call `:tactile:*` and `:core:designsystem` primitives — never hand-craf
 
 ## 2. Control Signifiers & Behavior
 
-- **Downward chevron (`⌄`) = Dropdown Menu:** Opens a selectable menu anchored to the control. Rotates `180°` while open (phase-deferred rotation).
+- **Downward chevron (`⌄`) = Dropdown Menu:** Opens a selectable frosted glass menu anchored to the control (`TuduDropdown` / `TuduAnchoredDropdownOverlay`). Use dropdowns for every multi-option setting (`> 1` choice) across Spend Settings, Preferences, Settings, and composers. Rotates `180°` while open (phase-deferred rotation).
 - **Dual-arrow swap (`⇄`) / up-down chevrons = Direct Mode Toggle / Cycle:** Immediately switches or cycles values on tap without opening a menu (e.g., `Basic ↔ Advanced`, `Round-Robin ↔ Focus Mode`, `TuduDoublePillSelector(isCycle = true)`).
 - **Switches take immediate effect:** Persist immediately on toggle. Never pair a switch with a separate `Save` button.
 - **4-tab floating dock & contextual FAB:** Active tab displays icon + label; inactive tabs stay icon-only with optional tabular badge counts, honoring the strict `1:1` circular invariant on icon-only nav tabs (`48dp` resting, `40dp` compressed composer). Top-level tabs support horizontal swipe (`HorizontalPager`). The dock pairs with a contextual circular FAB on **Tasks** (`ADD_GEOMETRIC`) and **Spend** (`ADD_CARD`), rests centered alone on **Focus** and **Menu**, and hides on Menu subpages and full-screen Spend Settings (both rendered inside the live `liquidGlassBackdrop` container so overlays blur them cleanly).

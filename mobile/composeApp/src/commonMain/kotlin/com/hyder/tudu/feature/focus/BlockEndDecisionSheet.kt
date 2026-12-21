@@ -168,7 +168,6 @@ fun BlockEndDecisionSheet(
                                 }
                             },
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
-                            compactRectangular = true,
                         )
                     },
                 )

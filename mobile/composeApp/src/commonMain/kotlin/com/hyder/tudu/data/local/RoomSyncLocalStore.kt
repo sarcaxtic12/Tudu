@@ -306,6 +306,86 @@ class RoomSyncLocalStore(
     }
 
     /**
+     * Atomically commits a local UserMerchantRule upsert AND enqueues its UUIDv7 mutation to `sync_outbox`.
+     */
+    suspend fun commitMerchantRuleWithOutbox(
+        rule: UserMerchantRuleEntity,
+        nowUtc: Long,
+        mutationId: ByteArray = UuidV7.generateBytes(nowUtc),
+    ): UserMerchantRuleEntity {
+        return db.useWriterConnection { transactor ->
+            transactor.immediateTransaction {
+                val persisted = rule.copy(
+                    normalizedMerchant = rule.normalizedMerchant.trim(),
+                    coreCategory = rule.coreCategory.trim().ifEmpty { "Other" },
+                    updatedAtUtc = nowUtc,
+                )
+                val payload = JsonObject(
+                    buildMap {
+                        put("id", JsonPrimitive(UuidV7.formatBytes(persisted.id)))
+                        put("normalized_merchant", JsonPrimitive(persisted.normalizedMerchant))
+                        put("instrument_id", persisted.instrumentId?.let { JsonPrimitive(it) } ?: JsonNull)
+                        put("amount_bucket", persisted.amountBucket?.let { JsonPrimitive(it) } ?: JsonNull)
+                        put("core_category", JsonPrimitive(persisted.coreCategory))
+                        put("subcategory", persisted.subcategory?.let { JsonPrimitive(it) } ?: JsonNull)
+                        put("updated_at_utc", JsonPrimitive(persisted.updatedAtUtc))
+                    },
+                )
+                db.pinnedSyncDao().upsertMerchantRule(persisted)
+                db.syncOutboxDao().enqueue(
+                    SyncOutboxEntity(
+                        mutationId = mutationId,
+                        entityType = ENTITY_TYPE_USER_MERCHANT_RULE,
+                        entityId = persisted.id,
+                        op = "upsert",
+                        occurredAtUtc = nowUtc,
+                        logicalDate = null,
+                        payloadJson = payload.toString(),
+                        status = "pending",
+                        createdAtUtc = nowUtc,
+                    ),
+                )
+                persisted
+            }
+        }.also { db.invalidationTracker.refreshAsync() }
+    }
+
+    /**
+     * Atomically deletes a local UserMerchantRule AND enqueues its deletion to `sync_outbox`.
+     */
+    suspend fun deleteMerchantRuleWithOutbox(
+        idBytes: ByteArray,
+        nowUtc: Long,
+        mutationId: ByteArray = UuidV7.generateBytes(nowUtc),
+    ) {
+        db.useWriterConnection { transactor ->
+            transactor.immediateTransaction {
+                val payload = JsonObject(
+                    mapOf(
+                        "id" to JsonPrimitive(UuidV7.formatBytes(idBytes)),
+                        "deleted_at_utc" to JsonPrimitive(nowUtc),
+                    ),
+                )
+                db.pinnedSyncDao().deleteMerchantRuleById(idBytes)
+                db.syncOutboxDao().enqueue(
+                    SyncOutboxEntity(
+                        mutationId = mutationId,
+                        entityType = ENTITY_TYPE_USER_MERCHANT_RULE,
+                        entityId = idBytes,
+                        op = "delete",
+                        occurredAtUtc = nowUtc,
+                        logicalDate = null,
+                        payloadJson = payload.toString(),
+                        status = "pending",
+                        createdAtUtc = nowUtc,
+                    ),
+                )
+            }
+        }
+        db.invalidationTracker.refreshAsync()
+    }
+
+    /**
      * Atomically commits a local Transaction upsert/delete AND appends its UUIDv7 mutation to sync_outbox,
      * bumping `version` on existing rows and serializing explicit `JsonNull` for cleared nullable fields.
      */
@@ -536,6 +616,16 @@ class RoomSyncLocalStore(
             transactor.immediateTransaction {
                 for (change in changes) {
                     val obj = change.payload as? JsonObject ?: continue
+                    if (change.entityType == ENTITY_TYPE_USER_MERCHANT_RULE && change.op == "delete") {
+                        val idStr = obj.str("id") ?: change.entityId
+                        if (UuidV7.isValid(idStr)) {
+                            val idBytes = UuidV7.parseToBytes(idStr)
+                            if (db.syncOutboxDao().countUnackedForEntity(idBytes) == 0) {
+                                db.pinnedSyncDao().deleteMerchantRuleById(idBytes)
+                            }
+                        }
+                        continue
+                    }
                     applySingleEntity(change.entityType, obj, change.serverSeq)
                 }
                 val prev = db.pinnedSyncDao().getSyncState()
@@ -987,6 +1077,22 @@ class RoomSyncLocalStore(
         val seq = obj.lng("server_seq") ?: fallbackSeq
 
         when (entityType) {
+            ENTITY_TYPE_USER_MERCHANT_RULE -> {
+                val normalized = obj.str("normalized_merchant")?.trim().orEmpty()
+                if (normalized.isNotEmpty()) {
+                    db.pinnedSyncDao().upsertMerchantRule(
+                        UserMerchantRuleEntity(
+                            id = idBytes,
+                            normalizedMerchant = normalized,
+                            instrumentId = obj.str("instrument_id"),
+                            amountBucket = obj.str("amount_bucket"),
+                            coreCategory = obj.str("core_category")?.trim()?.ifEmpty { "Other" } ?: "Other",
+                            subcategory = obj.str("subcategory"),
+                            updatedAtUtc = obj.lng("updated_at_utc") ?: 0L,
+                        ),
+                    )
+                }
+            }
             "task" -> db.taskDao().upsert(
                 TaskEntity(
                     id = idBytes,
@@ -1140,5 +1246,6 @@ class RoomSyncLocalStore(
 
     companion object {
         const val ENTITY_TYPE_USER_SETTINGS = "user_settings"
+const val ENTITY_TYPE_USER_MERCHANT_RULE = "user_merchant_rule"
     }
 }

@@ -14,6 +14,7 @@ const syncMutationSchema = z.object({
     'budget_allocation',
     'transaction',
     'user_settings',
+    'user_merchant_rule',
   ]),
   entity_id: z.string().min(1),
   op: z.enum(['upsert', 'delete']),

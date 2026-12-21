@@ -410,6 +410,14 @@ object NoOpSpendAlertsBridge : SpendAlertsBridge
 // --- In-App Update Contracts (labserver-hosted APK releases) ---
 
 @Serializable
+data class ReleaseChangelogEntry(
+    val version: String,
+    val date: String = "",
+    val title: String = "",
+    val changes: List<String> = emptyList(),
+)
+
+@Serializable
 data class LatestReleaseInfo(
     val available: Boolean = false,
     val version: String? = null,
@@ -418,6 +426,7 @@ data class LatestReleaseInfo(
     val sizeBytes: Long? = null,
     val publishedAt: String? = null,
     val notes: String? = null,
+    val changelogs: List<ReleaseChangelogEntry> = emptyList(),
 )
 
 object SemverComparator {

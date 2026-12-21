@@ -951,8 +951,8 @@ export class SpendRepo {
   ): UserMerchantRuleRecord | null {
     const rows = this.database
       .getAll(
-        'SELECT * FROM user_merchant_rules WHERE normalized_merchant = ? ORDER BY updated_at_utc DESC',
-        normalizedMerchant,
+        'SELECT * FROM user_merchant_rules WHERE LOWER(normalized_merchant) = LOWER(?) ORDER BY updated_at_utc DESC',
+        normalizedMerchant.trim(),
       )
       .map(rowToUserRule);
 
@@ -986,6 +986,17 @@ export class SpendRepo {
   }
 
   public upsertUserMerchantRule(rule: UserMerchantRuleRecord): void {
+    const normalized = rule.normalized_merchant.trim();
+    this.database.db
+      .prepare(
+        `DELETE FROM user_merchant_rules
+         WHERE id != ?
+           AND LOWER(normalized_merchant) = LOWER(?)
+           AND COALESCE(instrument_id, '') = COALESCE(?, '')
+           AND COALESCE(amount_bucket, '') = COALESCE(?, '')`,
+      )
+      .run(rule.id, normalized, rule.instrument_id, rule.amount_bucket);
+
     this.database.db
       .prepare(
         `INSERT INTO user_merchant_rules (
@@ -1002,13 +1013,20 @@ export class SpendRepo {
       )
       .run(
         rule.id,
-        rule.normalized_merchant,
+        normalized,
         rule.instrument_id,
         rule.amount_bucket,
         rule.core_category,
         rule.subcategory,
         rule.updated_at_utc,
       );
+  }
+
+  public deleteUserMerchantRule(id: string): boolean {
+    const res = this.database.db
+      .prepare('DELETE FROM user_merchant_rules WHERE id = ?')
+      .run(id);
+    return Number(res.changes ?? 0) > 0;
   }
 
   public getLlmCache(

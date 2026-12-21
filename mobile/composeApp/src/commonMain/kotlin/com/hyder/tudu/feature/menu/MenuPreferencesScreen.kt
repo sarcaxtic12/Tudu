@@ -123,16 +123,16 @@ fun MenuPreferencesScreen(
                         title = "Default reminder",
                         subtitle = "Applied to new dated tasks",
                         trailing = {
-                            TuduPill(
-                                onClick = {
-                                    val idx = DEFAULT_REMINDER_CYCLE.indexOf(state.defaultReminderPreset)
-                                    val next = DEFAULT_REMINDER_CYCLE[(idx + 1) % DEFAULT_REMINDER_CYCLE.size]
-                                    onSelectReminderPreset(next)
+                            TuduDropdown(
+                                selected = state.defaultReminderPreset,
+                                options = DEFAULT_REMINDER_CYCLE,
+                                optionLabel = { it.label },
+                                onSelect = { next ->
+                                    if (next != null) onSelectReminderPreset(next)
                                 },
                                 size = TuduPillSize.SM,
                                 variant = TuduPillVariant.TONAL,
-                                outlineColor = colors.borderOutline,
-                                label = state.defaultReminderPreset.label,
+                                popoverWidth = 200.dp,
                             )
                         },
                     )
@@ -161,22 +161,21 @@ fun MenuPreferencesScreen(
                         },
                     )
 
-                    val cutoffLabel = "${state.logicalDayCutoffHour.coerceIn(0, 12).toString().padStart(2, '0')}:00"
                     TuduSettingsRow(
                         title = "Day resets at",
                         subtitle = "Logical day boundary for tasks and focus",
                         showTopDivider = true,
                         trailing = {
-                            TuduPill(
-                                onClick = {
-                                    val idx = CUTOFF_HOUR_CYCLE.indexOf(state.logicalDayCutoffHour)
-                                    val next = CUTOFF_HOUR_CYCLE[(idx + 1) % CUTOFF_HOUR_CYCLE.size]
-                                    onSelectCutoffHour(next)
+                            TuduDropdown(
+                                selected = state.logicalDayCutoffHour,
+                                options = CUTOFF_HOUR_CYCLE,
+                                optionLabel = { hr -> "${hr.coerceIn(0, 12).toString().padStart(2, '0')}:00" },
+                                onSelect = { next ->
+                                    if (next != null) onSelectCutoffHour(next)
                                 },
                                 size = TuduPillSize.SM,
                                 variant = TuduPillVariant.TONAL,
-                                outlineColor = colors.borderOutline,
-                                label = cutoffLabel,
+                                popoverWidth = 148.dp,
                             )
                         },
                     )
@@ -258,52 +257,41 @@ fun MenuPreferencesScreen(
             // 2. Focus Defaults
             item(key = "pref_focus") {
                 TuduGroupedCard(sectionTitle = "Focus") {
-                    val segLabel = if (state.defaultScheduleMode == ScheduleMode.FOCUS) {
-                        "Consecutive"
-                    } else {
-                        "Round-Robin"
-                    }
                     TuduSettingsRow(
                         title = "Default segmentation",
                         subtitle = "How queued tasks interleave",
                         trailing = {
-                            TuduPill(
-                                onClick = {
-                                    val next = if (state.defaultScheduleMode == ScheduleMode.ROUND_ROBIN) {
-                                        ScheduleMode.FOCUS
-                                    } else {
-                                        ScheduleMode.ROUND_ROBIN
-                                    }
-                                    onSelectScheduleMode(next)
+                            TuduDropdown(
+                                selected = state.defaultScheduleMode,
+                                options = listOf(ScheduleMode.ROUND_ROBIN, ScheduleMode.FOCUS),
+                                optionLabel = { mode ->
+                                    if (mode == ScheduleMode.FOCUS) "Consecutive" else "Round-Robin"
+                                },
+                                onSelect = { next ->
+                                    if (next != null) onSelectScheduleMode(next)
                                 },
                                 size = TuduPillSize.SM,
                                 variant = TuduPillVariant.TONAL,
-                                outlineColor = colors.borderOutline,
-                                label = segLabel,
+                                popoverWidth = 176.dp,
                             )
                         },
                     )
 
-                    val workBlockLabel = if (state.defaultWorkBlockMinutes == 60) {
-                        "1h"
-                    } else {
-                        "${state.defaultWorkBlockMinutes}m"
-                    }
                     TuduSettingsRow(
                         title = "Work block duration",
                         subtitle = "Standard focus segment length",
                         showTopDivider = true,
                         trailing = {
-                            TuduPill(
-                                onClick = {
-                                    val idx = WORK_BLOCK_CYCLE.indexOf(state.defaultWorkBlockMinutes)
-                                    val next = WORK_BLOCK_CYCLE[(idx + 1) % WORK_BLOCK_CYCLE.size]
-                                    onSelectWorkBlockMinutes(next)
+                            TuduDropdown(
+                                selected = state.defaultWorkBlockMinutes,
+                                options = WORK_BLOCK_CYCLE,
+                                optionLabel = { mins -> if (mins == 60) "1h" else "${mins}m" },
+                                onSelect = { next ->
+                                    if (next != null) onSelectWorkBlockMinutes(next)
                                 },
                                 size = TuduPillSize.SM,
                                 variant = TuduPillVariant.TONAL,
-                                outlineColor = colors.borderOutline,
-                                label = workBlockLabel,
+                                popoverWidth = 148.dp,
                             )
                         },
                     )
@@ -313,40 +301,35 @@ fun MenuPreferencesScreen(
                         subtitle = "Inserted between focus blocks",
                         showTopDivider = true,
                         trailing = {
-                            TuduPill(
-                                onClick = {
-                                    val idx = BREAK_INTERVAL_CYCLE.indexOf(state.defaultBreakMinutes)
-                                    val next = BREAK_INTERVAL_CYCLE[(idx + 1) % BREAK_INTERVAL_CYCLE.size]
-                                    onSelectBreakIntervalMinutes(next)
+                            TuduDropdown(
+                                selected = state.defaultBreakMinutes,
+                                options = BREAK_INTERVAL_CYCLE,
+                                optionLabel = { mins -> "${mins}m" },
+                                onSelect = { next ->
+                                    if (next != null) onSelectBreakIntervalMinutes(next)
                                 },
                                 size = TuduPillSize.SM,
                                 variant = TuduPillVariant.TONAL,
-                                outlineColor = colors.borderOutline,
-                                label = "${state.defaultBreakMinutes}m",
+                                popoverWidth = 148.dp,
                             )
                         },
                     )
 
-                    val graceLabel = if (state.lateStartSilentThresholdMinutes == 0) {
-                        "Always ask"
-                    } else {
-                        "${state.lateStartSilentThresholdMinutes}m"
-                    }
                     TuduSettingsRow(
                         title = "Late-start grace window",
                         subtitle = "Wait before prompting to adjust the timeline",
                         showTopDivider = true,
                         trailing = {
-                            TuduPill(
-                                onClick = {
-                                    val idx = LATE_START_GRACE_CYCLE.indexOf(state.lateStartSilentThresholdMinutes)
-                                    val next = LATE_START_GRACE_CYCLE[(idx + 1) % LATE_START_GRACE_CYCLE.size]
-                                    onSelectLateStartGraceMinutes(next)
+                            TuduDropdown(
+                                selected = state.lateStartSilentThresholdMinutes,
+                                options = LATE_START_GRACE_CYCLE,
+                                optionLabel = { mins -> if (mins == 0) "Always ask" else "${mins}m" },
+                                onSelect = { next ->
+                                    if (next != null) onSelectLateStartGraceMinutes(next)
                                 },
                                 size = TuduPillSize.SM,
                                 variant = TuduPillVariant.TONAL,
-                                outlineColor = colors.borderOutline,
-                                label = graceLabel,
+                                popoverWidth = 168.dp,
                             )
                         },
                     )

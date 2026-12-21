@@ -22,6 +22,7 @@ import com.hyder.tudu.app.AppBuildInfo
 import com.hyder.tudu.core.designsystem.AppTheme
 import com.hyder.tudu.core.designsystem.MenuDensityStyle
 import com.hyder.tudu.core.designsystem.ThemePolarity
+import com.hyder.tudu.core.designsystem.TuduDropdown
 import com.hyder.tudu.core.designsystem.TuduGroupedCard
 import com.hyder.tudu.core.designsystem.TuduPill
 import com.hyder.tudu.core.designsystem.TuduPillSize
@@ -124,16 +125,16 @@ fun MenuSettingsScreen(
                         title = "Menu style",
                         subtitle = "Layout density for menu & dock",
                         trailing = {
-                            TuduPill(
-                                onClick = {
-                                    val idx = MENU_STYLE_CYCLE.indexOf(state.menuStyle)
-                                    val next = MENU_STYLE_CYCLE[(idx + 1) % MENU_STYLE_CYCLE.size]
-                                    onSelectMenuStyle(next)
+                            TuduDropdown(
+                                selected = state.menuStyle,
+                                options = MENU_STYLE_CYCLE,
+                                optionLabel = { it.displayLabel() },
+                                onSelect = { next ->
+                                    if (next != null) onSelectMenuStyle(next)
                                 },
                                 size = TuduPillSize.SM,
                                 variant = TuduPillVariant.TONAL,
-                                outlineColor = colors.borderOutline,
-                                label = state.menuStyle.displayLabel(),
+                                popoverWidth = 176.dp,
                             )
                         },
                     )
@@ -143,16 +144,16 @@ fun MenuSettingsScreen(
                         subtitle = "Matte 2D contrast mode",
                         showTopDivider = true,
                         trailing = {
-                            TuduPill(
-                                onClick = {
-                                    val idx = THEME_POLARITY_CYCLE.indexOf(state.polarity)
-                                    val next = THEME_POLARITY_CYCLE[(idx + 1) % THEME_POLARITY_CYCLE.size]
-                                    onSelectPolarity(next)
+                            TuduDropdown(
+                                selected = state.polarity,
+                                options = THEME_POLARITY_CYCLE,
+                                optionLabel = { it.surfaceLabel() },
+                                onSelect = { next ->
+                                    if (next != null) onSelectPolarity(next)
                                 },
                                 size = TuduPillSize.SM,
                                 variant = TuduPillVariant.TONAL,
-                                outlineColor = colors.borderOutline,
-                                label = state.polarity.surfaceLabel(),
+                                popoverWidth = 192.dp,
                             )
                         },
                     )
@@ -306,57 +307,6 @@ fun MenuSettingsScreen(
                             )
                         },
                     )
-                }
-            }
-
-            // 4. App Updates
-            item(key = "settings_app_updates") {
-                val downloadProgress = state.updateDownloadProgress
-                val hasUpdate = state.availableUpdate != null
-                val statusText = when {
-                    downloadProgress != null -> "Downloading ${(downloadProgress * 100).toInt()}%"
-                    state.updateStatusMessage != null -> state.updateStatusMessage
-                    else -> "Installed: ${AppBuildInfo.DISPLAY_VERSION}"
-                }
-                TuduGroupedCard(sectionTitle = "App updates") {
-                    TuduSettingsRow(
-                        title = "Version ${AppBuildInfo.DISPLAY_VERSION}",
-                        subtitle = statusText,
-                        trailing = {
-                            TuduPill(
-                                onClick = if (hasUpdate) onInstallUpdate else onCheckForUpdates,
-                                enabled = !state.updateCheckInProgress && downloadProgress == null,
-                                size = TuduPillSize.SM,
-                                variant = if (hasUpdate) TuduPillVariant.PRIMARY else TuduPillVariant.TONAL,
-                                outlineColor = if (hasUpdate) null else colors.borderOutline,
-                                label = when {
-                                    downloadProgress != null -> "${(downloadProgress * 100).toInt()}%"
-                                    hasUpdate -> "Update now"
-                                    state.updateCheckInProgress -> "Checking..."
-                                    else -> "Check for updates"
-                                },
-                            )
-                        },
-                    )
-
-                    state.updateError?.let { errorMsg ->
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(1.dp)
-                                .background(colors.borderHairline),
-                        )
-                        BasicText(
-                            text = errorMsg,
-                            style = AppTheme.typography.bodySm.copy(
-                                color = colors.alertAccent,
-                                fontFeatureSettings = "tnum",
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
-                        )
-                    }
                 }
             }
         }

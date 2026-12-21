@@ -652,7 +652,7 @@ export function createSpendRouter(params: {
         .run(nextEnvelope, nextExcluded, JSON.stringify(meta), seq, existing.id);
 
       if (opts.save_merchant_rule && meta.normalized_merchant && meta.category) {
-        spendRepo.upsertUserMerchantRule({
+        const ruleRecord = {
           id: generateUuidV7(nowUtc),
           normalized_merchant: meta.normalized_merchant,
           instrument_id: null,
@@ -660,6 +660,17 @@ export function createSpendRouter(params: {
           core_category: meta.category,
           subcategory: meta.subcategory ?? null,
           updated_at_utc: nowUtc,
+        };
+        spendRepo.upsertUserMerchantRule(ruleRecord);
+        syncRepo.recordChangeAndEvent({
+          entityType: 'user_merchant_rule',
+          entityId: ruleRecord.id,
+          op: 'upsert',
+          version: 1,
+          logicalDate: null,
+          occurredAtUtc: nowUtc,
+          payload: ruleRecord,
+          eventType: 'user_merchant_rule.upsert',
         });
       }
 

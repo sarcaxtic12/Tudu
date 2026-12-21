@@ -309,8 +309,8 @@ fun Modifier.liquidGlassSurface(
     val resolvedBase = baseColor.copy(alpha = effectiveAlpha)
 
     val frostSheenMod = if (!reducedTransparency && effectiveTier != GlassRenderTier.STATIC_MATTE) {
-        val sheenTopLeft = Color.White.copy(alpha = if (isDark) 0.04f else 0.22f)
-        val sheenBottomRight = Color.White.copy(alpha = if (isDark) 0.01f else 0.06f)
+        val sheenTopLeft = Color.White.copy(alpha = if (isDark) 0.05f else 0.24f)
+        val sheenBottomRight = Color.White.copy(alpha = if (isDark) 0.015f else 0.07f)
         Modifier.background(
             brush = Brush.linearGradient(
                 colors = listOf(sheenTopLeft, Color.Transparent, sheenBottomRight),
@@ -321,17 +321,28 @@ fun Modifier.liquidGlassSurface(
         Modifier
     }
 
+    val rimMod = if (borderWidth > 0.dp && rimColor != Color.Transparent) {
+        val rimHighlight = if (isDark) {
+            Color.White.copy(alpha = (rimColor.alpha * 0.30f).coerceIn(0.08f, 0.32f))
+        } else {
+            Color.White.copy(alpha = (rimColor.alpha * 0.75f).coerceIn(0.24f, 0.82f))
+        }
+        val rimMid = rimColor.copy(alpha = (rimColor.alpha * 0.72f).coerceIn(0.20f, 0.85f))
+        val rimBounce = rimColor.copy(alpha = (rimColor.alpha * 0.90f).coerceIn(0.24f, 0.92f))
+        Modifier.border(
+            width = borderWidth,
+            brush = Brush.linearGradient(colors = listOf(rimHighlight, rimMid, rimBounce)),
+            shape = shape,
+        )
+    } else {
+        Modifier
+    }
+
     return this
         .clip(shape)
         .background(resolvedBase, shape)
         .then(frostSheenMod)
-        .then(
-            if (borderWidth > 0.dp && rimColor != Color.Transparent) {
-                Modifier.border(borderWidth, rimColor, shape)
-            } else {
-                Modifier
-            },
-        )
+        .then(rimMod)
 }
 
 /**

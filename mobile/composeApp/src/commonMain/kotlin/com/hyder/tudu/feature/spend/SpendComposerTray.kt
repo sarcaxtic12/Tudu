@@ -181,6 +181,8 @@ fun SpendComposerCard(
     }
     var categoryMenuOpen by remember { mutableStateOf(false) }
     var categoryAnchorBounds by remember { mutableStateOf(Rect.Zero) }
+    var accountMenuOpen by remember { mutableStateOf(false) }
+    var accountAnchorBounds by remember { mutableStateOf(Rect.Zero) }
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -293,40 +295,90 @@ fun SpendComposerCard(
                 }
             }
 
-            AnimatedContent(
-                targetState = draft.accountLabel.ifBlank { "CIBC" },
-                modifier = Modifier.weight(0.95f),
-                transitionSpec = {
-                    val spatialSpec = buttonsMotion.releaseSpring.toComposeSpec<IntOffset>(reducedMotion)
-                    val fadeSpec = buttonsMotion.glowSpring.toComposeSpec<Float>(reducedMotion)
-                    if (reducedMotion) {
-                        fadeIn(animationSpec = snap()) togetherWith fadeOut(animationSpec = snap())
-                    } else {
-                        (slideInVertically(animationSpec = spatialSpec) { it / 3 } + fadeIn(animationSpec = fadeSpec)) togetherWith
-                            (slideOutVertically(animationSpec = spatialSpec) { -it / 3 } + fadeOut(animationSpec = fadeSpec))
-                    }
-                },
-                label = "spendAccountCycle",
-            ) { activeAccountLabel ->
+            Box(
+                modifier = Modifier
+                    .weight(0.95f)
+                    .onGloballyPositioned { coords ->
+                        if (coords.isAttached) {
+                            val bounds = coords.boundsInRoot()
+                            if (accountAnchorBounds != bounds) {
+                                accountAnchorBounds = bounds
+                            }
+                        }
+                    },
+            ) {
+                val activeAccountLabel = draft.accountLabel.ifBlank { "CIBC" }
                 TuduDoublePillSelector(
                     label = "Account",
                     value = activeAccountLabel,
-                    onClick = {
-                        val currentIdx = accountOptions.indexOf(draft.accountLabel).coerceAtLeast(0)
-                        val nextLabel = accountOptions[(currentIdx + 1) % accountOptions.size]
-                        val matchedInstrument = paymentInstruments.firstOrNull {
-                            "${it.label} ••${it.last4}" == nextLabel
-                        }
-                        onDraftChange {
-                            it.copy(
-                                accountLabel = nextLabel,
-                                paymentInstrumentId = matchedInstrument?.id,
-                            )
-                        }
-                    },
-                    isCycle = true,
+                    onClick = { accountMenuOpen = !accountMenuOpen },
+                    isCycle = false,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                if (accountMenuOpen && accountAnchorBounds != Rect.Zero) {
+                    TuduAnchoredDropdownOverlay(
+                        anchorBoundsInRoot = accountAnchorBounds,
+                        onDismissRequest = { accountMenuOpen = false },
+                    ) {
+                        ProvideConcentricContainerRadius(TactileTokens.RadiusDp.popover.dp) {
+                            Column(
+                                modifier = Modifier
+                                    .widthIn(min = 172.dp, max = 232.dp)
+                                    .heightIn(max = 228.dp)
+                                    .liquidGlassSurface(
+                                        shape = AppTheme.shapes.popover,
+                                        baseColor = colors.bgSurface1.copy(alpha = 0.90f),
+                                        rimColor = colors.borderOutline,
+                                        blurRadius = AppTheme.spacing.dockGlassBlurRadius,
+                                        cornerRadius = TactileTokens.RadiusDp.popover.dp,
+                                    )
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(vertical = 6.dp),
+                            ) {
+                                accountOptions.forEach { option ->
+                                    val isSelected = option.equals(activeAccountLabel, ignoreCase = true)
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable(role = Role.Button) {
+                                                val matchedInstrument = paymentInstruments.firstOrNull {
+                                                    "${it.label} ••${it.last4}" == option
+                                                }
+                                                onDraftChange {
+                                                    it.copy(
+                                                        accountLabel = option,
+                                                        paymentInstrumentId = matchedInstrument?.id,
+                                                    )
+                                                }
+                                                accountMenuOpen = false
+                                            }
+                                            .background(if (isSelected) colors.bgSurface2 else colors.bgSurface1.copy(alpha = 0f))
+                                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        BasicText(
+                                            text = option,
+                                            style = AppTheme.typography.bodySm.copy(
+                                                color = if (isSelected) colors.textPrimary else colors.textSecondary,
+                                            ),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        if (isSelected) {
+                                            TuduIcon(
+                                                glyph = TuduIconGlyph.CHECK,
+                                                tint = colors.sagePositive,
+                                                size = 14.dp,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
 

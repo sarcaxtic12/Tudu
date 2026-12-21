@@ -16,6 +16,7 @@ import com.hyder.tudu.shared.AvatarPickerBridge
 import com.hyder.tudu.shared.CsvFilePickerBridge
 import com.hyder.tudu.shared.LateStartDefaultAction
 import com.hyder.tudu.shared.LatestReleaseInfo
+import com.hyder.tudu.shared.ReleaseChangelogEntry
 import com.hyder.tudu.shared.NoOpAppUpdateBridge
 import com.hyder.tudu.shared.NoOpAvatarPickerBridge
 import com.hyder.tudu.shared.NoOpWorkspaceSnapshotBridge
@@ -57,6 +58,7 @@ enum class MenuRoute {
     SERVER_CONTROLS,
     PREFERENCES,
     SETTINGS,
+    UPDATES,
 }
 
 enum class MenuSyncStatus {
@@ -134,6 +136,7 @@ data class MenuUiState(
     val rawLogEntries: List<RawCaptureLogEntry> = emptyList(),
     // App Updates
     val availableUpdate: LatestReleaseInfo? = null,
+    val changelogs: List<ReleaseChangelogEntry> = emptyList(),
     val dismissedUpdateVersion: String? = null,
     val updateCheckInProgress: Boolean = false,
     val updateStatusMessage: String? = null,
@@ -389,6 +392,7 @@ class MenuViewModel(
                         cur.copy(
                             updateCheckInProgress = false,
                             availableUpdate = release,
+                            changelogs = release.changelogs.ifEmpty { cur.changelogs },
                             dismissedUpdateVersion = if (manual) null else cur.dismissedUpdateVersion,
                             updateStatusMessage = "Update available: v${release.version}",
                             updateError = null,
@@ -399,6 +403,7 @@ class MenuViewModel(
                         cur.copy(
                             updateCheckInProgress = false,
                             availableUpdate = null,
+                            changelogs = release.changelogs.ifEmpty { cur.changelogs },
                             updateStatusMessage = "Up to date (v${AppBuildInfo.VERSION_NAME})",
                             updateError = null,
                         )
@@ -408,6 +413,7 @@ class MenuViewModel(
                         cur.copy(
                             updateCheckInProgress = false,
                             availableUpdate = null,
+                            changelogs = release.changelogs.ifEmpty { cur.changelogs },
                         )
                     }
                 }

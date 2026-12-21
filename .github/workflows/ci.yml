@@ -258,6 +258,31 @@ jobs:
           node -e "
             const fs = require('node:fs');
             const [metaTmp, version, tag, sha256, sizeBytes, publishedAt] = process.argv.slice(1);
+            let changelogs = [];
+            try {
+              const md = fs.readFileSync('/home/hyder/tudu/CHANGELOG.md', 'utf8');
+              let cur = null;
+              for (const raw of md.split(/\r?\n/)) {
+                const line = raw.trim();
+                const m = /^##\s+\[([^\]]+)\](?:\s*-\s*(\d{4}-\d{2}-\d{2}))?(?:\s*[—–-]\s*(.+))?$/.exec(line);
+                if (m) {
+                  if (cur && cur.changes.length) changelogs.push(cur);
+                  const rv = (m[1] || '').trim();
+                  cur = {
+                    version: rv.toLowerCase() === 'unreleased' ? version : rv,
+                    date: (m[2] || '').trim(),
+                    title: (m[3] || '').trim(),
+                    changes: [],
+                  };
+                } else if (cur && (line.startsWith('- ') || line.startsWith('* '))) {
+                  const cleaned = line.slice(2).replace(/\*\*([^*]+)\*\*/g, '\$1').replace(/\`([^\`]+)\`/g, '\$1').trim();
+                  if (cleaned) cur.changes.push(cleaned);
+                }
+              }
+              if (cur && cur.changes.length) changelogs.push(cur);
+              changelogs = changelogs.slice(0, 15);
+            } catch {}
+            const notes = changelogs[0] ? changelogs[0].changes.map((c) => '• ' + c).join('\n') : '';
             const payload = {
               version,
               tag,
@@ -265,7 +290,8 @@ jobs:
               sha256,
               sizeBytes: Number(sizeBytes),
               publishedAt,
-              notes: '',
+              notes,
+              changelogs,
             };
             fs.writeFileSync(metaTmp, JSON.stringify(payload, null, 2) + '\n', 'utf8');
           " "${RELEASES_DIR}/latest-release.json.tmp" "${VERSION}" "${TAG}" "${SHA256}" "${SIZE_BYTES}" "${PUBLISHED_AT}"

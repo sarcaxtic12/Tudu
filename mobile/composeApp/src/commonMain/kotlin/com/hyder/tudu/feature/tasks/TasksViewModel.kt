@@ -259,6 +259,7 @@ data class TasksUiState(
     val todayTasks: List<TaskItem> = emptyList(),
     val displayTodayTasks: List<TaskItem> = emptyList(),
     val upcomingTasks: List<TaskItem> = emptyList(),
+    val noDueDateTasks: List<TaskItem> = emptyList(),
     val archivedTasksLocal: List<TaskItem> = emptyList(),
     val yesterdayArchivedTasks: List<YesterdayArchiveItem> = emptyList(),
     val isYesterdayArchiveExpanded: Boolean = false,
@@ -900,7 +901,8 @@ class TasksViewModel(
                     .thenByDescending { it.completedAtUtc ?: it.createdAtUtc },
             )
 
-        val todayScopeOpen = allOpen.filter { it.dueLocalDate == null || it.dueLocalDate <= today }
+        val todayScopeOpen = allOpen.filter { it.dueLocalDate != null && it.dueLocalDate <= today }
+        val noDueDateOpen = allOpen.filter { it.dueLocalDate == null }
         val totalTodayCount = todayScopeOpen.size + completedToday.size
         val completedTodayCount = completedToday.size
 
@@ -916,7 +918,7 @@ class TasksViewModel(
             .sortedWith(comparator)
 
         val todayOpenNonPinned = allOpen
-            .filter { !it.isPinned && (it.dueLocalDate == null || it.dueLocalDate <= today) && matchesFilter(it) }
+            .filter { !it.isPinned && it.dueLocalDate != null && it.dueLocalDate <= today && matchesFilter(it) }
             .sortedWith(
                 if (autoOrderByPriority) {
                     comparator
@@ -938,8 +940,12 @@ class TasksViewModel(
         val displayToday = displayTodayOpen + todayCompletedFiltered
 
         val upcoming = allOpen
-            .filter { !it.isPinned && it.dueLocalDate != null && it.dueLocalDate > today && matchesFilter(it) }
+            .filter { it.dueLocalDate != null && it.dueLocalDate > today && matchesFilter(it) }
             .sortedWith(compareBy<TaskItem> { it.dueLocalDate }.then(comparator))
+
+        val noDueDate = noDueDateOpen
+            .filter { matchesFilter(it) }
+            .sortedWith(comparator)
 
         val yesterdayTasks = allRawTasks
             .filter { (it.isArchived || it.isCompleted) && it.completedLogicalDate == yesterday }
@@ -980,6 +986,7 @@ class TasksViewModel(
                 todayTasks = todayOpenNonPinned + todayCompletedFiltered,
                 displayTodayTasks = displayToday,
                 upcomingTasks = upcoming,
+                noDueDateTasks = noDueDate,
                 archivedTasksLocal = archivedLocal,
                 yesterdayArchivedTasks = yesterdayTasks,
                 allOpenTasks = allOpen,

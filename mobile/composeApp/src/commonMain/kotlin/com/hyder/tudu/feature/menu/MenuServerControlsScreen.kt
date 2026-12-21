@@ -314,7 +314,6 @@ fun MenuServerControlsScreen(
                                         }
                                     },
                                     labelFor = { it.label },
-                                    compactRectangular = true,
                                     modifier = Modifier.weight(1f),
                                 )
                                 TuduPill(

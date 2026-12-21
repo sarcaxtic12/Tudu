@@ -135,7 +135,20 @@ fun TransactionDetailSheet(
                     )
                 }
                 TuduPill(
-                    onClick = onClose,
+                    onClick = {
+                        if (merchantInput.trim().isNotEmpty()) {
+                            onSaveEdits(
+                                item.idBytes,
+                                merchantInput.trim(),
+                                selectedCategory,
+                                notesInput.trim().takeIf { it.isNotEmpty() },
+                                isExcludedLarge,
+                                saveMerchantRule,
+                            )
+                        } else {
+                            onClose()
+                        }
+                    },
                     size = TuduPillSize.MD,
                     variant = TuduPillVariant.GLASS,
                     label = "Done",

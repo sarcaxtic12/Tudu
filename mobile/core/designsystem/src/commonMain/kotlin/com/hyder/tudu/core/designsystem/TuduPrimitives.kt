@@ -86,6 +86,7 @@ import com.hyder.tudu.tactile.compose.motion.LocalTuduAnimationEngine
 import com.hyder.tudu.tactile.compose.motion.toComposeSpec
 import com.hyder.tudu.tactile.compose.overlay.LocalTuduModalOverlayHost
 import com.hyder.tudu.tactile.compose.overlay.TuduAnchoredDropdownOverlay
+import com.hyder.tudu.tactile.compose.shape.ConcentricShape
 import com.hyder.tudu.tactile.compose.shape.ContinuousSquircleShape
 import com.hyder.tudu.tactile.compose.shape.ProvideConcentricContainerRadius
 import com.hyder.tudu.tactile.haptics.HapticDebounceGate
@@ -1682,7 +1683,7 @@ private fun DropdownMenuRow(
 ) {
     val colors = AppTheme.colors
     val interactionSource = remember(text) { MutableInteractionSource() }
-    val rowShape = AppTheme.shapes.subCard
+    val rowShape = ConcentricShape(inset = 6.dp)
 
     Row(
         modifier = Modifier
