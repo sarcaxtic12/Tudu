@@ -60,7 +60,7 @@ fun Modifier.verticalScrollFadeMask(
     bottomFade: Dp = 16.dp,
     fadeTop: () -> Boolean = { true },
     fadeBottom: () -> Boolean = { true },
-    edgeColor: Color = Color.Unspecified,
+    edgeColor: Color = Color(0xFF141416),
 ): Modifier = this.drawWithContent {
     drawContent()
     val h = size.height
@@ -71,7 +71,7 @@ fun Modifier.verticalScrollFadeMask(
             val topFadePx = topFade.toPx().coerceAtMost(h * 0.2f)
             drawRect(
                 brush = Brush.verticalGradient(
-                    colors = listOf(edgeColor, Color.Transparent),
+                    colors = listOf(edgeColor, edgeColor.copy(alpha = 0f)),
                     startY = 0f,
                     endY = topFadePx,
                 ),
@@ -83,7 +83,7 @@ fun Modifier.verticalScrollFadeMask(
             val bottomFadePx = bottomFade.toPx().coerceAtMost(h * 0.35f)
             drawRect(
                 brush = Brush.verticalGradient(
-                    colors = listOf(Color.Transparent, edgeColor),
+                    colors = listOf(edgeColor.copy(alpha = 0f), edgeColor),
                     startY = h - bottomFadePx,
                     endY = h,
                 ),

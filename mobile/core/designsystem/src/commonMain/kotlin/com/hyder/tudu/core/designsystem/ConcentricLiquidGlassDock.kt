@@ -398,20 +398,36 @@ fun FloatingBottomNavBar(
                 ) {
                     val activeContent = retainedComposerContent
                     if (activeContent != null) {
-                        Column(
+                        val composerScrollState = rememberScrollState()
+                        val fadeEdgeColor = colors.bgSurface1
+                        Box(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .then(if (retainedFullHeight) Modifier.fillMaxHeight() else Modifier)
-                                .verticalScroll(rememberScrollState())
-                                .padding(
-                                    start = safePadH,
-                                    end = safePadH,
-                                    top = safePadTop,
-                                    bottom = embeddedNavClearance,
+                                .padding(top = if (hasConcentricSheet) 12.dp else 0.dp)
+                                .verticalScrollFadeMask(
+                                    topFade = 24.dp,
+                                    bottomFade = embeddedNavClearance + 24.dp,
+                                    fadeTop = { composerScrollState.canScrollBackward },
+                                    fadeBottom = { true },
+                                    edgeColor = fadeEdgeColor,
                                 ),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                            content = activeContent,
-                        )
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .then(if (retainedFullHeight) Modifier.fillMaxHeight() else Modifier)
+                                    .verticalScroll(composerScrollState)
+                                    .padding(
+                                        start = safePadH,
+                                        end = safePadH,
+                                        top = (safePadTop - 12.dp).coerceAtLeast(8.dp),
+                                        bottom = embeddedNavClearance,
+                                    ),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                                content = activeContent,
+                            )
+                        }
                     }
                 }
 
@@ -484,7 +500,7 @@ fun FloatingBottomNavBar(
                         TuduPill(
                             onClick = onCloseComposer,
                             size = TuduPillSize.FAB,
-                            variant = TuduPillVariant.GLASS,
+                            variant = TuduPillVariant.GHOST,
                             leadingGlyph = TuduIconGlyph.CLOSE,
                             contentColor = colors.textPrimary,
                             animationPreset = PillAnimationPreset.POP,
@@ -638,9 +654,9 @@ private fun FloatingNavPill(
         TuduFrostedGlassSurface(
             modifier = Modifier.height(navHeight),
             shape = CircleShape,
-            baseColor = colors.glassDockBase,
+            baseColor = if (hasConcentricSheet) colors.bgSurface2.copy(alpha = 0.86f) else colors.glassDockBase,
             rimColor = colors.borderOutline,
-            blurRadius = if (hasConcentricSheet) 0.dp else AppTheme.spacing.dockGlassBlurRadius,
+            blurRadius = AppTheme.spacing.dockGlassBlurRadius,
             rimProfile = dockRimProfile,
             cornerRadius = navHeight / 2,
             activeMotionProgress = {
