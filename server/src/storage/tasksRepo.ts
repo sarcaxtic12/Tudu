@@ -10,9 +10,12 @@ import {
 export const VALID_REMINDER_PRESETS = [
   'off',
   'at_due_time',
+  '5m_before',
+  '10m_before',
   '15m_before',
   '30m_before',
   '1h_before',
+  '2h_before',
   '1d_9am',
   '2d_9am',
   '1w_before',

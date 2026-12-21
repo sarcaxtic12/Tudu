@@ -190,6 +190,7 @@ fun TuduPill(
     enabled: Boolean = true,
     selected: Boolean = false,
     contentDescription: String? = null,
+    spreadContent: Boolean = false,
 ) {
     TuduPillCore(
         onClick = onClick,
@@ -213,6 +214,7 @@ fun TuduPill(
         selected = selected,
         contentDescription = contentDescription,
         role = Role.Button,
+        spreadContent = spreadContent,
     )
 }
 
@@ -239,6 +241,7 @@ private fun TuduPillCore(
     selected: Boolean,
     contentDescription: String?,
     role: Role,
+    spreadContent: Boolean = false,
 ) {
     val colors = AppTheme.colors
     val haptics = LocalTuduHaptics.current
@@ -416,8 +419,8 @@ private fun TuduPillCore(
         }
         val hasLeading = leadingGlyph != null || leadingDotColor != null
         val hasTrailing = trailingGlyph != null
-        val startPad = if (hasLeading) size.padIconH else size.padTextH
-        val endPad = if (hasTrailing) size.padIconH else size.padTextH
+        val startPad = if (spreadContent) size.padTextH else if (hasLeading) size.padIconH else size.padTextH
+        val endPad = if (spreadContent) size.padTextH else if (hasTrailing) size.padIconH else size.padTextH
         val itemGap = if (size == TuduPillSize.SM) 5.dp else 6.dp
         val prefixColor = if (variant == TuduPillVariant.PRIMARY) {
             resolvedFg.copy(alpha = 0.72f)
@@ -435,53 +438,102 @@ private fun TuduPillCore(
         ) {
             Row(
                 modifier = Modifier
+                    .then(if (spreadContent) Modifier.fillMaxWidth() else Modifier)
                     .defaultMinSize(minWidth = size.minTextPillWidth)
                     .height(size.visualHeight)
                     .then(motionMod)
                     .then(surfaceMod)
                     .padding(start = startPad, end = endPad),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center,
+                horizontalArrangement = if (spreadContent) Arrangement.SpaceBetween else Arrangement.Center,
             ) {
-                if (leadingGlyph != null) {
-                    TuduIcon(
-                        glyph = leadingGlyph,
-                        tint = resolvedFg,
-                        size = size.iconSize,
-                    )
-                    Spacer(modifier = Modifier.width(itemGap))
-                } else if (leadingDotColor != null) {
-                    Box(
-                        modifier = Modifier
-                            .size(6.dp)
-                            .clip(CircleShape)
-                            .background(leadingDotColor, CircleShape),
-                    )
-                    Spacer(modifier = Modifier.width(itemGap))
-                }
+                if (spreadContent) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (leadingGlyph != null) {
+                            TuduIcon(
+                                glyph = leadingGlyph,
+                                tint = resolvedFg,
+                                size = size.iconSize,
+                            )
+                            Spacer(modifier = Modifier.width(itemGap))
+                        } else if (leadingDotColor != null) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(leadingDotColor, CircleShape),
+                            )
+                            Spacer(modifier = Modifier.width(itemGap))
+                        }
 
-                if (prefixLabel != null && label != null) {
-                    BasicText(
-                        text = "$prefixLabel:",
-                        style = textStyle.copy(color = if (enabled) prefixColor else colors.textMuted),
-                        maxLines = 1,
-                        overflow = TextOverflow.Clip,
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    BasicText(
-                        text = label,
-                        style = textStyle.copy(color = resolvedFg),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                        if (prefixLabel != null && label != null) {
+                            BasicText(
+                                text = "$prefixLabel:",
+                                style = textStyle.copy(color = if (enabled) prefixColor else colors.textMuted),
+                                maxLines = 1,
+                                overflow = TextOverflow.Clip,
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            BasicText(
+                                text = label,
+                                style = textStyle.copy(color = resolvedFg),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        } else {
+                            val text = label ?: prefixLabel.orEmpty()
+                            BasicText(
+                                text = text,
+                                style = textStyle.copy(color = resolvedFg),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
                 } else {
-                    val text = label ?: prefixLabel.orEmpty()
-                    BasicText(
-                        text = text,
-                        style = textStyle.copy(color = resolvedFg),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    if (leadingGlyph != null) {
+                        TuduIcon(
+                            glyph = leadingGlyph,
+                            tint = resolvedFg,
+                            size = size.iconSize,
+                        )
+                        Spacer(modifier = Modifier.width(itemGap))
+                    } else if (leadingDotColor != null) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(leadingDotColor, CircleShape),
+                        )
+                        Spacer(modifier = Modifier.width(itemGap))
+                    }
+
+                    if (prefixLabel != null && label != null) {
+                        BasicText(
+                            text = "$prefixLabel:",
+                            style = textStyle.copy(color = if (enabled) prefixColor else colors.textMuted),
+                            maxLines = 1,
+                            overflow = TextOverflow.Clip,
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        BasicText(
+                            text = label,
+                            style = textStyle.copy(color = resolvedFg),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    } else {
+                        val text = label ?: prefixLabel.orEmpty()
+                        BasicText(
+                            text = text,
+                            style = textStyle.copy(color = resolvedFg),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
 
                 if (trailingGlyph != null) {
@@ -1283,6 +1335,7 @@ private fun <T> TuduDropdownInternal(
             selected = expanded,
             contentDescription = null,
             role = Role.DropdownList,
+            spreadContent = fillWidth,
         )
 
         if (expanded) {

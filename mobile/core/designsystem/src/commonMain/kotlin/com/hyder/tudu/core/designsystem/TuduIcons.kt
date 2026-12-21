@@ -18,6 +18,9 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 
 enum class TuduIconGlyph {
     TASKS,
@@ -71,6 +74,7 @@ enum class TuduIconGlyph {
     SLIDERS,
     PALETTE,
     CHEVRON_RIGHT,
+    CHEVRON_LEFT,
     ARROW_LEFT,
     TUNE,
     CHEVRONS_UP_DOWN,
@@ -203,17 +207,53 @@ fun TuduIcon(
                 drawPath(check, color = tint, style = stroke)
             }
             TuduIconGlyph.SYNC -> {
+                // Balanced dual-arc refresh/sync icon: two opposing 135° arcs with symmetric arrowheads
+                val arcTopLeft = Offset(w * 0.18f, h * 0.18f)
+                val arcSize = Size(w * 0.64f, h * 0.64f)
+                val cx = w * 0.5f
+                val cy = h * 0.5f
+                val radius = w * 0.32f
+                val wingLen = w * 0.155f
+
+                // Top arc: -160° -> -25° (135° sweep, ends top-right)
                 drawArc(
                     color = tint,
-                    startAngle = -140f,
-                    sweepAngle = 220f,
+                    startAngle = -160f,
+                    sweepAngle = 135f,
                     useCenter = false,
-                    topLeft = Offset(w * 0.18f, h * 0.18f),
-                    size = Size(w * 0.64f, h * 0.64f),
+                    topLeft = arcTopLeft,
+                    size = arcSize,
                     style = stroke,
                 )
-                drawLine(tint, Offset(w * 0.68f, h * 0.16f), Offset(w * 0.82f, h * 0.30f), strokeWidth = stroke.width, cap = StrokeCap.Round)
-                drawLine(tint, Offset(w * 0.82f, h * 0.30f), Offset(w * 0.64f, h * 0.36f), strokeWidth = stroke.width, cap = StrokeCap.Round)
+                // Bottom arc: +20° -> +155° (135° sweep, ends bottom-left)
+                drawArc(
+                    color = tint,
+                    startAngle = 20f,
+                    sweepAngle = 135f,
+                    useCenter = false,
+                    topLeft = arcTopLeft,
+                    size = arcSize,
+                    style = stroke,
+                )
+
+                fun drawSymmetricArrowhead(endAngleDeg: Double) {
+                    val endRad = endAngleDeg * PI / 180.0
+                    val tipX = cx + (radius * cos(endRad)).toFloat()
+                    val tipY = cy + (radius * sin(endRad)).toFloat()
+                    // Backward from clockwise tangent is endAngle - 90°
+                    val backDeg = endAngleDeg - 90.0
+                    val w1Rad = (backDeg - 40.0) * PI / 180.0
+                    val w2Rad = (backDeg + 40.0) * PI / 180.0
+                    val head = Path().apply {
+                        moveTo(tipX + (wingLen * cos(w1Rad)).toFloat(), tipY + (wingLen * sin(w1Rad)).toFloat())
+                        lineTo(tipX, tipY)
+                        lineTo(tipX + (wingLen * cos(w2Rad)).toFloat(), tipY + (wingLen * sin(w2Rad)).toFloat())
+                    }
+                    drawPath(head, color = tint, style = stroke)
+                }
+
+                drawSymmetricArrowhead(-25.0)
+                drawSymmetricArrowhead(155.0)
             }
             TuduIconGlyph.FILTER -> {
                 drawLine(tint, Offset(w * 0.16f, h * 0.30f), Offset(w * 0.84f, h * 0.30f), strokeWidth = stroke.width, cap = StrokeCap.Round)
@@ -688,6 +728,14 @@ fun TuduIcon(
                     moveTo(w * 0.38f, h * 0.24f)
                     lineTo(w * 0.64f, h * 0.50f)
                     lineTo(w * 0.38f, h * 0.76f)
+                }
+                drawPath(chev, color = tint, style = stroke)
+            }
+            TuduIconGlyph.CHEVRON_LEFT -> {
+                val chev = Path().apply {
+                    moveTo(w * 0.62f, h * 0.24f)
+                    lineTo(w * 0.36f, h * 0.50f)
+                    lineTo(w * 0.62f, h * 0.76f)
                 }
                 drawPath(chev, color = tint, style = stroke)
             }

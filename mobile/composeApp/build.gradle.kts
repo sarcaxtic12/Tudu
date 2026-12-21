@@ -8,6 +8,45 @@ plugins {
     alias(libs.plugins.room3)
 }
 
+val resolvedAppVersion: String = providers.gradleProperty("tuduAppVersion").orNull
+    ?.trim()
+    ?.takeIf { it.isNotEmpty() }
+    ?: run {
+        val packageJson = rootProject.file("../package.json")
+        if (packageJson.isFile) {
+            Regex(""""version"\s*:\s*"([^"]+)"""")
+                .find(packageJson.readText())
+                ?.groupValues
+                ?.get(1)
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+        } else {
+            null
+        }
+    }
+    ?: "0.4.0"
+
+val generateAppBuildInfo = tasks.register("generateAppBuildInfo") {
+    val outputDir = layout.buildDirectory.dir("generated/tuduVersion/commonMain/kotlin")
+    val versionName = resolvedAppVersion
+    inputs.property("versionName", versionName)
+    outputs.dir(outputDir)
+    doLast {
+        val targetFile = outputDir.get().file("com/hyder/tudu/app/AppBuildInfo.kt").asFile
+        targetFile.parentFile.mkdirs()
+        targetFile.writeText(
+            """
+            |package com.hyder.tudu.app
+            |
+            |object AppBuildInfo {
+            |    const val VERSION_NAME: String = "$versionName"
+            |    const val DISPLAY_VERSION: String = "v$versionName"
+            |}
+            |""".trimMargin(),
+        )
+    }
+}
+
 kotlin {
     jvm()
 
@@ -35,19 +74,22 @@ kotlin {
     }
 
     sourceSets {
-        commonMain.dependencies {
-            implementation(project(":shared"))
-            implementation(project(":core:designsystem"))
-            implementation(libs.compose.runtime)
-            implementation(libs.compose.ui)
-            implementation(libs.compose.foundation)
-            implementation(libs.compose.animation)
-            implementation(libs.compose.components.resources)
-            implementation(libs.navigationevent.compose)
-            implementation(libs.kotlinx.coroutines.core)
-            implementation(libs.kotlinx.serialization.json)
-            implementation(libs.androidx.room3.runtime)
-            implementation(libs.androidx.sqlite.bundled)
+        commonMain {
+            kotlin.srcDir(generateAppBuildInfo)
+            dependencies {
+                implementation(project(":shared"))
+                implementation(project(":core:designsystem"))
+                implementation(libs.compose.runtime)
+                implementation(libs.compose.ui)
+                implementation(libs.compose.foundation)
+                implementation(libs.compose.animation)
+                implementation(libs.compose.components.resources)
+                implementation(libs.navigationevent.compose)
+                implementation(libs.kotlinx.coroutines.core)
+                implementation(libs.kotlinx.serialization.json)
+                implementation(libs.androidx.room3.runtime)
+                implementation(libs.androidx.sqlite.bundled)
+            }
         }
         androidMain.dependencies {
             implementation(libs.androidx.activity.compose)

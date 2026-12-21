@@ -40,9 +40,12 @@ enum class TaskPriority(val value: Int, val label: String) {
 enum class ReminderPreset(val wireValue: String, val label: String) {
     OFF("off", "Off"),
     AT_DUE_TIME("at_due_time", "At due time"),
+    MINUTES_5_BEFORE("5m_before", "5 min before"),
+    MINUTES_10_BEFORE("10m_before", "10 min before"),
     MINUTES_15_BEFORE("15m_before", "15m before"),
     MINUTES_30_BEFORE("30m_before", "30m before"),
     HOUR_1_BEFORE("1h_before", "1h before"),
+    HOURS_2_BEFORE("2h_before", "2 hours before"),
     DAY_1_9AM("1d_9am", "1d before · 9 AM"),
     DAYS_2_9AM("2d_9am", "2d before · 9 AM"),
     WEEK_1_BEFORE("1w_before", "1w before"),
@@ -62,8 +65,18 @@ enum class ReminderOffsetUnit(val wireValue: String, val label: String) {
     ;
 
     companion object {
+        val MINUTES: ReminderOffsetUnit get() = MIN
+        val HOURS: ReminderOffsetUnit get() = HR
+        val DAYS: ReminderOffsetUnit get() = DAY
+
         fun fromWire(raw: String?): ReminderOffsetUnit? =
             entries.firstOrNull { it.wireValue.equals(raw?.trim(), ignoreCase = true) }
+                ?: when (raw?.trim()?.lowercase()) {
+                    "minutes", "minute" -> MIN
+                    "hours", "hour" -> HR
+                    "days", "day" -> DAY
+                    else -> null
+                }
     }
 }
 
@@ -97,9 +110,12 @@ fun computeReminderAtUtcMillis(
     val target: Instant = when (preset) {
         ReminderPreset.OFF -> return null
         ReminderPreset.AT_DUE_TIME -> anchorInstant
+        ReminderPreset.MINUTES_5_BEFORE -> anchorInstant - 5.minutes
+        ReminderPreset.MINUTES_10_BEFORE -> anchorInstant - 10.minutes
         ReminderPreset.MINUTES_15_BEFORE -> anchorInstant - 15.minutes
         ReminderPreset.MINUTES_30_BEFORE -> anchorInstant - 30.minutes
         ReminderPreset.HOUR_1_BEFORE -> anchorInstant - 1.hours
+        ReminderPreset.HOURS_2_BEFORE -> anchorInstant - 2.hours
         ReminderPreset.DAY_1_9AM -> {
             LocalDateTime(date.minus(DatePeriod(days = 1)), LocalTime(9, 0)).toInstant(tz)
         }
@@ -523,5 +539,120 @@ object TaskLifecycleEngine {
         val h = normalized / 60
         val m = normalized % 60
         return "${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}"
+    }
+}
+
+/**
+ * Shared immutable domain Task model mapped cleanly from [TaskDraft.toTask].
+ */
+@Serializable
+data class Task(
+    val id: String,
+    val title: String,
+    val priority: TaskPriority = TaskPriority.NONE,
+    val status: String = TaskLifecycleEngine.STATUS_OPEN,
+    val estimatedSec: Int? = null,
+    val initialDueLocalDate: String? = null,
+    val dueLocalDate: String? = null,
+    val dueTimeLocal: String? = null,
+    val rescheduleCount: Int = 0,
+    val reminderAtUtc: Long? = null,
+    val reminderPreset: ReminderPreset = ReminderPreset.OFF,
+    val reminderCustomValue: Int? = null,
+    val reminderCustomUnit: ReminderOffsetUnit? = null,
+    val notes: String? = null,
+    val subtasks: List<TaskSubtask> = emptyList(),
+    val tags: List<String> = emptyList(),
+    val recurrenceRuleWire: String? = null,
+    val createdAtUtc: Long,
+    val createdTzIana: String = Temporal.DEFAULT_TZ_IANA,
+    val createdLogicalDate: String,
+    val firstStartedAtUtc: Long? = null,
+    val completedAtUtc: Long? = null,
+    val completedLogicalDate: String? = null,
+    val version: Int = 1,
+) {
+    val recurrence: RecurrenceRule? get() = RecurrenceRule.parse(recurrenceRuleWire)
+    val isOpen: Boolean get() = status == TaskLifecycleEngine.STATUS_OPEN
+    val isCompleted: Boolean get() = status == TaskLifecycleEngine.STATUS_COMPLETED
+    val isArchived: Boolean get() = status == TaskLifecycleEngine.STATUS_ARCHIVED
+}
+
+/**
+ * Single domain draft object for task creation and editing.
+ * Defaults strictly to no due date, no due time, no reminder (`OFF`), and `NONE` priority so
+ * blank task creation never invents phantom dates or alarms.
+ */
+data class TaskDraft(
+    val id: String? = null,
+    val title: String = "",
+    val priority: TaskPriority = TaskPriority.NONE,
+    val dueLocalDate: String? = null,
+    val dueTimeLocal: String? = null,
+    val estimatedMinutes: Int? = null,
+    val notes: String = "",
+    val subtasks: List<TaskSubtask> = emptyList(),
+    val tags: List<String> = emptyList(),
+    val recurrence: RecurrenceRule? = null,
+    val reminderAtUtc: Long? = null,
+    val reminderPreset: ReminderPreset = ReminderPreset.OFF,
+    val reminderCustomValue: Int? = null,
+    val reminderCustomUnit: ReminderOffsetUnit = ReminderOffsetUnit.MINUTES,
+    val scheduleIntoFocus: Boolean = false,
+) {
+    fun toTask(
+        nowUtc: Long,
+        tzIana: String = Temporal.DEFAULT_TZ_IANA,
+        cutoffHour: Int = Temporal.DEFAULT_CUTOFF_HOUR,
+        idOverride: String? = null,
+    ): Task {
+        val cleanTitle = title.trim()
+        require(cleanTitle.isNotEmpty()) { "Task title must not be blank" }
+
+        val cleanDueDate = dueLocalDate?.trim()?.takeIf { it.isNotEmpty() }
+        val cleanDueTime = dueTimeLocal?.trim()?.takeIf { it.isNotEmpty() }
+        val cleanTags = tags.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        val cleanSubtasks = subtasks.filter { it.title.trim().isNotEmpty() }
+
+        val resolvedReminderAtUtc = if (reminderPreset != ReminderPreset.OFF) {
+            computeReminderAtUtcMillis(
+                dueDate = cleanDueDate,
+                dueTime = cleanDueTime,
+                timeZoneId = tzIana,
+                preset = reminderPreset,
+                customValue = if (reminderPreset == ReminderPreset.CUSTOM) reminderCustomValue else null,
+                customUnit = if (reminderPreset == ReminderPreset.CUSTOM) reminderCustomUnit else null,
+            ) ?: reminderAtUtc
+        } else {
+            null
+        }
+
+        val resolvedId = idOverride?.trim()?.takeIf { it.isNotEmpty() }
+            ?: id?.trim()?.takeIf { it.isNotEmpty() }
+            ?: UuidV7.generate(nowUtc)
+        val logicalDate = Temporal.computeLogicalDate(nowUtc, tzIana, cutoffHour)
+
+        return Task(
+            id = resolvedId,
+            title = cleanTitle,
+            priority = priority,
+            status = TaskLifecycleEngine.STATUS_OPEN,
+            estimatedSec = estimatedMinutes?.takeIf { it > 0 }?.times(60),
+            initialDueLocalDate = cleanDueDate,
+            dueLocalDate = cleanDueDate,
+            dueTimeLocal = cleanDueTime,
+            rescheduleCount = 0,
+            reminderAtUtc = resolvedReminderAtUtc,
+            reminderPreset = reminderPreset,
+            reminderCustomValue = if (reminderPreset == ReminderPreset.CUSTOM) reminderCustomValue else null,
+            reminderCustomUnit = if (reminderPreset == ReminderPreset.CUSTOM) reminderCustomUnit else null,
+            notes = notes.trim().takeIf { it.isNotEmpty() },
+            subtasks = cleanSubtasks,
+            tags = cleanTags,
+            recurrenceRuleWire = recurrence?.toWireString(),
+            createdAtUtc = nowUtc,
+            createdTzIana = tzIana,
+            createdLogicalDate = logicalDate,
+        )
     }
 }

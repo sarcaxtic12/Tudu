@@ -3,6 +3,36 @@ plugins {
     alias(libs.plugins.composeCompiler)
 }
 
+val resolvedAppVersion: String = providers.gradleProperty("tuduAppVersion").orNull
+    ?.trim()
+    ?.takeIf { it.isNotEmpty() }
+    ?: run {
+        val packageJson = rootProject.file("../package.json")
+        if (packageJson.isFile) {
+            Regex(""""version"\s*:\s*"([^"]+)"""")
+                .find(packageJson.readText())
+                ?.groupValues
+                ?.get(1)
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+        } else {
+            null
+        }
+    }
+    ?: "0.4.0"
+
+val resolvedVersionCode: Int = run {
+    val parts = Regex("""^(\d+)\.(\d+)\.(\d+)""").find(resolvedAppVersion)?.groupValues
+    if (parts != null) {
+        val major = parts[1].toIntOrNull() ?: 0
+        val minor = parts[2].toIntOrNull() ?: 0
+        val patch = parts[3].toIntOrNull() ?: 0
+        (major * 10000 + minor * 100 + patch).coerceAtLeast(1)
+    } else {
+        1
+    }
+}
+
 android {
     namespace = "com.hyder.tudu"
     compileSdk {
@@ -15,8 +45,8 @@ android {
         applicationId = "com.hyder.tudu"
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = resolvedVersionCode
+        versionName = resolvedAppVersion
     }
 
     val keystorePath = System.getenv("TUDU_KEYSTORE_PATH")

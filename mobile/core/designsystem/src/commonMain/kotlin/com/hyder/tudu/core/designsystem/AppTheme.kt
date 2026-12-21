@@ -338,6 +338,8 @@ data class AppSpacing(
     val dockTrayHeight: Dp = 44.dp,
     val timelineGutter: Dp = 48.dp,
     val minTouchTarget: Dp = 48.dp,
+    val modalBackdropBlurRadius: Dp = 7.dp,
+    val dockGlassBlurRadius: Dp = 18.dp,
 )
 
 /**

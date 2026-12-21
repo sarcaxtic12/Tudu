@@ -73,6 +73,20 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          node-version: '22'
+      - name: Compute pending app version from Conventional Commits
+        id: version_preview
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          node scripts/auto-version.mjs --dry-run
+      - name: Export pending app version for Gradle
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.version_preview.outputs.released == 'true'
+        run: echo "TUDU_APP_VERSION=${{ steps.version_preview.outputs.version }}" >> "${GITHUB_ENV}"
       - uses: actions/setup-java@v5
         with:
           distribution: 'temurin'
@@ -92,7 +106,7 @@ jobs:
           "${SDKMANAGER}" "platform-tools" "platforms;android-37.1" "build-tools;37.0.0"
       - name: Run KMP & Android JVM unit tests (shared, designsystem, composeApp, androidApp)
         working-directory: mobile
-        run: gradle :shared:jvmTest :core:designsystem:jvmTest :composeApp:jvmTest :androidApp:testDebugUnitTest --stacktrace
+        run: gradle :shared:jvmTest :core:designsystem:jvmTest :composeApp:jvmTest :androidApp:testDebugUnitTest ${TUDU_APP_VERSION:+-PtuduAppVersion=${TUDU_APP_VERSION}} --stacktrace
       - name: Decode Android release keystore (if configured)
         env:
           TUDU_KEYSTORE_BASE64: ${{ secrets.TUDU_KEYSTORE_BASE64 }}
@@ -112,7 +126,7 @@ jobs:
           TUDU_KEYSTORE_PASSWORD: ${{ secrets.TUDU_KEYSTORE_PASSWORD }}
           TUDU_KEY_ALIAS: ${{ secrets.TUDU_KEY_ALIAS }}
           TUDU_KEY_PASSWORD: ${{ secrets.TUDU_KEY_PASSWORD }}
-        run: gradle :androidApp:assembleRelease --stacktrace
+        run: gradle :androidApp:assembleRelease ${TUDU_APP_VERSION:+-PtuduAppVersion=${TUDU_APP_VERSION}} --stacktrace
       - name: Clean up decoded release keystore
         if: always()
         run: rm -f "${{ runner.temp }}/tudu-release.keystore"
