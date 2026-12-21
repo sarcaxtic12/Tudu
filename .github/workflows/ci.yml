@@ -231,7 +231,7 @@ jobs:
           set -euo pipefail
           export PATH="/home/hyder/.local/node/bin:${PATH}"
           APK_TMP_DIR="${{ runner.temp }}/tudu-release-apk"
-          RELEASES_DIR="${TUDU_RELEASES_DIR:-/var/lib/tudu/releases}"
+          RELEASES_DIR="${TUDU_RELEASES_DIR:-/home/hyder/tudu/server/data/releases}"
           mkdir -p "${RELEASES_DIR}"
 
           SRC_APK=""
