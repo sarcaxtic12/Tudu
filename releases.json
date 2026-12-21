@@ -1,6 +1,15 @@
 {
-  "latest": "0.6.0",
+  "latest": "0.7.0",
   "releases": [
+    {
+      "version": "0.7.0",
+      "tag": "v0.7.0",
+      "date": "2026-12-21",
+      "highlights": [
+        "feat(ui,updates): fix composer crash, true frosted glass blur, anchored dropdowns, pager-synced nav, and labserver in-app updates",
+        "feat(ui,server): fix liquid glass blur, composer crash, picker UX, and add labserver update backend"
+      ]
+    },
     {
       "version": "0.6.0",
       "tag": "v0.6.0",
