@@ -298,9 +298,8 @@ fun MenuServerControlsScreen(
                                 }
 
                                 if (!caps.fanControlSupported) {
-                                    BasicText(
-                                        text = caps.reason ?: "Fan control is not supported on this host.",
-                                        style = AppTheme.typography.bodySm.copy(color = colors.textMuted),
+                                    HelperSetupHint(
+                                        reason = caps.reason ?: "Fan control is not supported on this host.",
                                     )
                                 }
                             }
@@ -436,48 +435,46 @@ fun MenuServerControlsScreen(
 
                     // 7. Server Power Controls Card
                     item(key = "server_power_controls") {
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            BasicText(
-                                text = "Server Power Controls",
-                                style = AppTheme.typography.labelSm.copy(color = colors.textMuted),
-                                modifier = Modifier.padding(horizontal = 4.dp),
-                            )
-                            TuduDestructivePill(
-                                label = "Restart Tudu",
-                                onClick = {
-                                    powerConfirmText = ""
-                                    pendingPowerAction = PowerActionKind.RESTART_TUDU
-                                },
-                                enabled = report.capabilities.hostControlAvailable && !state.serverControlBusy,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            TuduDestructivePill(
-                                label = "Reboot Server",
-                                onClick = {
-                                    powerConfirmText = ""
-                                    pendingPowerAction = PowerActionKind.REBOOT
-                                },
-                                enabled = report.capabilities.hostControlAvailable && !state.serverControlBusy,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            TuduDestructivePill(
-                                label = "Power Off Server",
-                                onClick = {
-                                    powerConfirmText = ""
-                                    pendingPowerAction = PowerActionKind.SHUTDOWN
-                                },
-                                enabled = report.capabilities.hostControlAvailable && !state.serverControlBusy,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            if (!report.capabilities.hostControlAvailable) {
-                                BasicText(
-                                    text = report.capabilities.reason ?: "Host helper unavailable for power controls.",
-                                    style = AppTheme.typography.bodySm.copy(color = colors.textMuted),
-                                    modifier = Modifier.padding(horizontal = 4.dp),
+                        TuduGroupedCard(sectionTitle = "Server Power Controls") {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                TuduDestructivePill(
+                                    label = "Restart Tudu",
+                                    leadingGlyph = TuduIconGlyph.SYNC,
+                                    onClick = {
+                                        powerConfirmText = ""
+                                        pendingPowerAction = PowerActionKind.RESTART_TUDU
+                                    },
+                                    enabled = report.capabilities.hostControlAvailable && !state.serverControlBusy,
+                                    modifier = Modifier.fillMaxWidth(),
                                 )
+                                TuduDestructivePill(
+                                    label = "Reboot Server",
+                                    onClick = {
+                                        powerConfirmText = ""
+                                        pendingPowerAction = PowerActionKind.REBOOT
+                                    },
+                                    enabled = report.capabilities.hostControlAvailable && !state.serverControlBusy,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                TuduDestructivePill(
+                                    label = "Power Off Server",
+                                    onClick = {
+                                        powerConfirmText = ""
+                                        pendingPowerAction = PowerActionKind.SHUTDOWN
+                                    },
+                                    enabled = report.capabilities.hostControlAvailable && !state.serverControlBusy,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                if (!report.capabilities.hostControlAvailable) {
+                                    HelperSetupHint(
+                                        reason = report.capabilities.reason ?: "Host helper unavailable for power controls.",
+                                    )
+                                }
                             }
                         }
                     }
@@ -784,6 +781,23 @@ private fun ServiceRowItem(
                     enabled = !busy,
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun HelperSetupHint(reason: String) {
+    val colors = AppTheme.colors
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        BasicText(
+            text = reason,
+            style = AppTheme.typography.bodySm.copy(color = colors.textMuted),
+        )
+        if (reason.contains("socket not found", ignoreCase = true)) {
+            BasicText(
+                text = "Run once on labserver: sudo bash ~/tudu/ops/setup-host-helper.sh",
+                style = AppTheme.typography.monoSm.tabular().copy(color = colors.textSecondary),
+            )
         }
     }
 }

@@ -191,6 +191,7 @@ fun TuduPill(
     selected: Boolean = false,
     contentDescription: String? = null,
     spreadContent: Boolean = false,
+    fillWidth: Boolean = false,
 ) {
     TuduPillCore(
         onClick = onClick,
@@ -215,6 +216,7 @@ fun TuduPill(
         contentDescription = contentDescription,
         role = Role.Button,
         spreadContent = spreadContent,
+        fillWidth = fillWidth,
     )
 }
 
@@ -242,6 +244,7 @@ private fun TuduPillCore(
     contentDescription: String?,
     role: Role,
     spreadContent: Boolean = false,
+    fillWidth: Boolean = false,
 ) {
     val colors = AppTheme.colors
     val haptics = LocalTuduHaptics.current
@@ -285,9 +288,16 @@ private fun TuduPillCore(
     }
 
     val resolvedBgBase = containerColor ?: defaultBg
-    val resolvedBg = if (enabled) resolvedBgBase else resolvedBgBase.copy(alpha = resolvedBgBase.alpha * 0.6f)
+    val resolvedBg = when {
+        enabled -> resolvedBgBase
+        variant == TuduPillVariant.PRIMARY -> colors.bgSurface3.copy(alpha = 0.72f)
+        else -> resolvedBgBase.copy(alpha = resolvedBgBase.alpha * 0.6f)
+    }
     val resolvedFg = if (enabled) (contentColor ?: defaultFg) else colors.textMuted
-    val resolvedOutline = outlineColor ?: defaultOutline
+    val resolvedOutline = when {
+        !enabled && variant == TuduPillVariant.PRIMARY -> colors.borderHairline
+        else -> outlineColor ?: defaultOutline
+    }
     val resolvedBadgeColor = badgeColor ?: colors.priorityPin
 
     val textStyle = when (size) {
@@ -438,7 +448,7 @@ private fun TuduPillCore(
         ) {
             Row(
                 modifier = Modifier
-                    .then(if (spreadContent) Modifier.fillMaxWidth() else Modifier)
+                    .then(if (spreadContent || fillWidth) Modifier.fillMaxWidth() else Modifier)
                     .defaultMinSize(minWidth = size.minTextPillWidth)
                     .height(size.visualHeight)
                     .then(motionMod)
@@ -2027,6 +2037,7 @@ fun TuduDestructivePill(
     modifier: Modifier = Modifier,
     leadingGlyph: TuduIconGlyph? = null,
     enabled: Boolean = true,
+    fillWidth: Boolean = true,
 ) {
     val colors = AppTheme.colors
     TuduPill(
@@ -2038,6 +2049,7 @@ fun TuduDestructivePill(
         label = label,
         containerColor = colors.alertContainer,
         contentColor = colors.alertAccent,
+        fillWidth = fillWidth,
         outlineColor = colors.alertAccent.copy(alpha = 0.40f),
         animationPreset = PillAnimationPreset.SETTLE,
         enabled = enabled,
