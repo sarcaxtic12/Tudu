@@ -1,6 +1,14 @@
 {
-  "latest": "0.9.3",
+  "latest": "0.9.4",
   "releases": [
+    {
+      "version": "0.9.4",
+      "tag": "v0.9.4",
+      "date": "2026-12-21",
+      "highlights": [
+        "fix(server): resolve default releasesDir to server/data/releases independent of TUDU_DB_PATH"
+      ]
+    },
     {
       "version": "0.9.3",
       "tag": "v0.9.3",
