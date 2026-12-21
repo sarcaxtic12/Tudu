@@ -458,12 +458,13 @@ fun TuduDatePickerModal(
                     .widthIn(max = 352.dp)
                     .liquidGlassSurface(
                         shape = modalShape,
-                        baseColor = colors.bgSurface1.copy(alpha = 0.90f),
+                        baseColor = colors.bgSurface1,
                         rimColor = colors.borderOutline,
                         borderWidth = 1.dp,
-                        blurRadius = AppTheme.spacing.dockGlassBlurRadius,
+                        blurRadius = 0.dp,
                         rimProfile = LiquidGlassRimProfile.SMOOTH,
                         cornerRadius = TactileTokens.RadiusDp.sheetTop.dp,
+                        opaque = true,
                     )
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
@@ -917,12 +918,13 @@ fun TuduTimePickerModal(
                     .widthIn(max = 340.dp)
                     .liquidGlassSurface(
                         shape = modalShape,
-                        baseColor = colors.bgSurface1.copy(alpha = 0.90f),
+                        baseColor = colors.bgSurface1,
                         rimColor = colors.borderOutline,
                         borderWidth = 1.dp,
-                        blurRadius = AppTheme.spacing.dockGlassBlurRadius,
+                        blurRadius = 0.dp,
                         rimProfile = LiquidGlassRimProfile.SMOOTH,
                         cornerRadius = TactileTokens.RadiusDp.sheetTop.dp,
+                        opaque = true,
                     )
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },

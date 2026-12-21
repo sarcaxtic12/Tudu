@@ -207,16 +207,17 @@ fun TuduFrostedGlassSurface(
     cornerRadius: Dp = TactileTokens.RadiusDp.dockOuter.dp,
     activeMotionProgress: () -> Float = { 0f },
     enabled: Boolean = true,
+    opaque: Boolean = false,
     content: @Composable BoxScope.() -> Unit,
 ) {
-    val clarity = LocalGlassClarity.current
+    val clarity = if (opaque) GlassClarity.SOLID else LocalGlassClarity.current
     val currentTier = LocalGlassRenderTier.current
-    val effectiveTier = if (reducedTransparency || !supportsGlassBlur || clarity == GlassClarity.SOLID) {
+    val effectiveTier = if (opaque || reducedTransparency || !supportsGlassBlur || clarity == GlassClarity.SOLID) {
         GlassRenderTier.STATIC_MATTE
     } else {
         currentTier
     }
-    val effectiveClarity = if (reducedTransparency) GlassClarity.SOLID else clarity
+    val effectiveClarity = if (opaque || reducedTransparency) GlassClarity.SOLID else clarity
 
     CompositionLocalProvider(
         LocalGlassRenderTier provides effectiveTier,
@@ -228,7 +229,7 @@ fun TuduFrostedGlassSurface(
                 baseColor = baseColor,
                 rimColor = rimColor,
                 borderWidth = borderWidth,
-                blurRadius = blurRadius,
+                blurRadius = if (opaque) 0.dp else blurRadius,
                 isDark = isDark,
                 reducedTransparency = reducedTransparency,
                 supportsGlassBlur = supportsGlassBlur,
@@ -236,6 +237,7 @@ fun TuduFrostedGlassSurface(
                 cornerRadius = cornerRadius,
                 activeMotionProgress = activeMotionProgress,
                 enabled = enabled,
+                opaque = opaque,
             ),
             contentAlignment = contentAlignment,
             content = content,
@@ -263,20 +265,22 @@ fun Modifier.liquidGlassSurface(
     cornerRadius: Dp = TactileTokens.RadiusDp.card.dp,
     activeMotionProgress: () -> Float = { 0f },
     enabled: Boolean = true,
+    opaque: Boolean = false,
 ): Modifier {
     val backdropState = LocalLiquidGlassBackdropState.current
     val legacyBackdropLayer = LocalGlassBackdropLayer.current
     val resolvedBackdrop = backdropState ?: remember(legacyBackdropLayer) {
         legacyBackdropLayer?.let { LiquidGlassBackdropState(it) }
     }
-    val clarity = if (reducedTransparency) GlassClarity.SOLID else LocalGlassClarity.current
+    val clarity = if (opaque || reducedTransparency) GlassClarity.SOLID else LocalGlassClarity.current
     val currentTier = LocalGlassRenderTier.current
-    val effectiveTier = if (reducedTransparency || !supportsGlassBlur || clarity == GlassClarity.SOLID) {
+    val effectiveTier = if (opaque || reducedTransparency || !supportsGlassBlur || clarity == GlassClarity.SOLID) {
         GlassRenderTier.STATIC_MATTE
     } else {
         currentTier
     }
-    val liveBlurActive = resolvedBackdrop != null &&
+    val liveBlurActive = !opaque &&
+        resolvedBackdrop != null &&
         effectiveTier != GlassRenderTier.STATIC_MATTE &&
         blurRadius > 0.dp
 
@@ -297,43 +301,23 @@ fun Modifier.liquidGlassSurface(
         return if (enabled) glassMod.clip(shape) else glassMod
     }
 
-    val effectiveAlpha = resolveLiquidGlassTintAlpha(
-        baseAlpha = baseColor.alpha,
-        isDark = isDark,
-        hasLiveBackdropBlur = false,
-        reducedTransparency = reducedTransparency,
-        supportsGlassBlur = supportsGlassBlur,
-        blurRequested = blurRadius > 0.dp,
-        clarity = clarity,
-    )
+    val effectiveAlpha = if (opaque) {
+        1f
+    } else {
+        resolveLiquidGlassTintAlpha(
+            baseAlpha = baseColor.alpha,
+            isDark = isDark,
+            hasLiveBackdropBlur = false,
+            reducedTransparency = reducedTransparency,
+            supportsGlassBlur = supportsGlassBlur,
+            blurRequested = blurRadius > 0.dp,
+            clarity = clarity,
+        )
+    }
     val resolvedBase = baseColor.copy(alpha = effectiveAlpha)
 
-    val frostSheenMod = if (!reducedTransparency && effectiveTier != GlassRenderTier.STATIC_MATTE) {
-        val sheenTopLeft = Color.White.copy(alpha = if (isDark) 0.05f else 0.24f)
-        val sheenBottomRight = Color.White.copy(alpha = if (isDark) 0.015f else 0.07f)
-        Modifier.background(
-            brush = Brush.linearGradient(
-                colors = listOf(sheenTopLeft, Color.Transparent, sheenBottomRight),
-            ),
-            shape = shape,
-        )
-    } else {
-        Modifier
-    }
-
     val rimMod = if (borderWidth > 0.dp && rimColor != Color.Transparent) {
-        val rimHighlight = if (isDark) {
-            Color.White.copy(alpha = (rimColor.alpha * 0.30f).coerceIn(0.08f, 0.32f))
-        } else {
-            Color.White.copy(alpha = (rimColor.alpha * 0.75f).coerceIn(0.24f, 0.82f))
-        }
-        val rimMid = rimColor.copy(alpha = (rimColor.alpha * 0.72f).coerceIn(0.20f, 0.85f))
-        val rimBounce = rimColor.copy(alpha = (rimColor.alpha * 0.90f).coerceIn(0.24f, 0.92f))
-        Modifier.border(
-            width = borderWidth,
-            brush = Brush.linearGradient(colors = listOf(rimHighlight, rimMid, rimBounce)),
-            shape = shape,
-        )
+        Modifier.border(borderWidth, rimColor, shape)
     } else {
         Modifier
     }
@@ -341,7 +325,6 @@ fun Modifier.liquidGlassSurface(
     return this
         .clip(shape)
         .background(resolvedBase, shape)
-        .then(frostSheenMod)
         .then(rimMod)
 }
 

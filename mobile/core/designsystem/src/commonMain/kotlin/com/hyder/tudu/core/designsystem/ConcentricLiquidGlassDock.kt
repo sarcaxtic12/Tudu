@@ -282,17 +282,24 @@ fun FloatingBottomNavBar(
         animationSpec = safeDpSpec,
         label = "sheetPadH",
     )
+    // Exact concentric footer inset: 36dp sheetOuter - 8dp = 28dp (matches 56dp FloatingNavPill & Close pill)
+    val footerPadH by animateDpAsState(
+        targetValue = if (hasConcentricSheet) 8.dp else 0.dp,
+        animationSpec = safeDpSpec,
+        label = "footerPadH",
+    )
     val sheetPadTop by animateDpAsState(
         targetValue = if (hasConcentricSheet) 20.dp else 0.dp,
         animationSpec = safeDpSpec,
         label = "sheetPadTop",
     )
     val sheetPadBottom by animateDpAsState(
-        targetValue = if (hasConcentricSheet) 10.dp else 0.dp,
+        targetValue = if (hasConcentricSheet) 8.dp else 0.dp,
         animationSpec = safeDpSpec,
         label = "sheetPadBottom",
     )
     val safePadH = sheetPadH.coerceAtLeast(0.dp)
+    val safeFooterPadH = footerPadH.coerceAtLeast(0.dp)
     val safePadTop = sheetPadTop.coerceAtLeast(0.dp)
     val safePadBottom = sheetPadBottom.coerceAtLeast(0.dp)
 
@@ -344,7 +351,7 @@ fun FloatingBottomNavBar(
             } else {
                 Modifier
             }
-            val embeddedNavClearance = TactileTokens.SpacingDp.composerNavHeight.dp + 16.dp + safePadBottom
+            val embeddedNavClearance = TactileTokens.SpacingDp.dockNavHeight.dp + 16.dp + safePadBottom
 
             Box(
                 modifier = Modifier
@@ -395,26 +402,6 @@ fun FloatingBottomNavBar(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .then(if (retainedFullHeight) Modifier.fillMaxHeight() else Modifier)
-                                .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
-                                .drawWithContent {
-                                    drawContent()
-                                    val h = size.height
-                                    if (h > 1f) {
-                                        val topFadePx = 18.dp.toPx().coerceAtMost(h * 0.2f)
-                                        val bottomFadePx = 68.dp.toPx().coerceAtMost(h * 0.35f)
-                                        val topStop = (topFadePx / h).coerceIn(0f, 0.45f)
-                                        val bottomStop = (1f - bottomFadePx / h).coerceIn(topStop, 1f)
-                                        drawRect(
-                                            brush = Brush.verticalGradient(
-                                                0f to Color.Transparent,
-                                                topStop to Color.Black,
-                                                bottomStop to Color.Black,
-                                                1f to Color.Transparent,
-                                            ),
-                                            blendMode = BlendMode.DstIn,
-                                        )
-                                    }
-                                }
                                 .verticalScroll(rememberScrollState())
                                 .padding(
                                     start = safePadH,
@@ -428,19 +415,20 @@ fun FloatingBottomNavBar(
                     }
                 }
 
-                // Persistent Footer Row: Single FloatingNavPill smoothly morphs 56dp <-> 48dp
+                // Persistent Footer Row: Full-size 56dp FloatingNavPill & concentric 56dp Close pill
+                // matching the 36dp sheetOuter curve with 8dp inset (36 - 8 = 28dp = 56dp / 2).
                 Row(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
                         .padding(
-                            start = safePadH,
-                            end = safePadH,
+                            start = safeFooterPadH,
+                            end = safeFooterPadH,
                             bottom = safePadBottom,
                         ),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = if (hasConcentricSheet) {
-                        Arrangement.spacedBy(6.dp)
+                        Arrangement.spacedBy(8.dp)
                     } else {
                         Arrangement.Center
                     },
@@ -495,10 +483,10 @@ fun FloatingBottomNavBar(
 
                         TuduPill(
                             onClick = onCloseComposer,
-                            size = TuduPillSize.MD,
-                            variant = TuduPillVariant.GHOST,
+                            size = TuduPillSize.FAB,
+                            variant = TuduPillVariant.GLASS,
                             leadingGlyph = TuduIconGlyph.CLOSE,
-                            contentColor = colors.textSecondary,
+                            contentColor = colors.textPrimary,
                             animationPreset = PillAnimationPreset.POP,
                             contentDescription = "Close composer",
                         )
@@ -612,11 +600,9 @@ private fun FloatingNavPill(
     val tabWidths = remember { FloatArray(tabs.size) }
     var tabBoundsVersion by remember { mutableIntStateOf(0) }
 
-    val targetNavHeight = if (isComposerOpen) {
-        TactileTokens.SpacingDp.composerNavHeight.dp
-    } else {
-        TactileTokens.SpacingDp.dockNavHeight.dp
-    }
+    // Keep normal 56dp dock height inside composer sheets so its 28dp radius concentrically
+    // hugs the 36dp sheetOuter curve with 8dp inset across every composer universally.
+    val targetNavHeight = TactileTokens.SpacingDp.dockNavHeight.dp
     val safeSizeSpec: FiniteAnimationSpec<IntSize> = if (reducedMotion) {
         snap()
     } else {

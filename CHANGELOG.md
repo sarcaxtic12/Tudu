@@ -2,14 +2,12 @@
 
 All notable changes to Tudu (Android KMP client & self-hosted Node.js server) are documented here.
 
-## [Unreleased] - 2026-12-21 — Full-Surface Popup Blur, Instant Sync, Pull-to-Refresh & Polish
-- **Uniform Full-Surface Popup Blur:** Fixed `Modifier.liquidGlass` slice clipping (`sliceLayer.clip = true`) and full-slice opaque base fill so dropdowns and popovers blur uniformly from top to bottom without bottom transparency, and refreshed backdrop captures on overlay open.
-- **Universal Pull-to-Refresh Sync:** Added zero-Material-3 `TuduPullToRefreshBox` (powered by `HyperbolicRubberBand` and haptic detents) across all 4 top-level pages (Tasks, Focus, Spend, Menu) so pulling down from any page immediately pushes and pulls changes with `labserver`.
-- **Immediate In-Process Sync:** Upgraded `AndroidSyncTrigger.requestImmediateSync()` to run a debounced (`300ms`) in-process sync immediately when adding/updating tasks or merchant rules, with WorkManager as offline retry fallback.
-- **Self-Hosted Setup Layout & 120 FPS Sheets:** Aligned Self-Hosted Setup action pills into balanced equal-width 2-column rows, eliminated redundant full-screen double-blur lag on dimmed sheets, and faded outer composer sheet chrome cleanly during dock open/close transitions.
-- **Merchant Rule Sync & Persistence:** "Save rule for future captures" in Transaction Detail and Pending Inbox now persists to local Room storage, syncs `user_merchant_rule` bidirectionally with `labserver`, reflects existing rule state on reopen, and saves when tapping Done.
-- **Dynamic Task Date Grouping:** Undated tasks are no longer grouped under Today. The Tasks screen now dynamically displays Today, Future, and No due date mini-headers only when matching tasks exist.
-- **Universal Dropdowns & Updates Changelogs:** Converted multi-option controls across Spend Settings, Preferences, Settings, and Spend Composer into anchored frosted glass dropdowns, unified pill segmented switchers, and added a dedicated Menu `Check updates` screen with detailed changelogs.
+## [Unreleased] - 2026-12-21 — 120Hz Popups, Opaque Pickers, Drag-to-Dismiss Sheets & Concentric Dock
+- **120Hz Popup Scrolling & Instant Modal Open:** Removed per-frame offscreen DstIn readbacks in `verticalScrollFadeMask` and composer scroll containers, paused backdrop re-recording while modals are open, and eliminated redundant double-blur on dimmed sheets and dialogs so every popup opens and scrolls at 120Hz.
+- **Engine-Level Opaque Mode for Date & Time Pickers:** Added `opaque: Boolean = false` to `TuduFrostedGlassSurface`, `Modifier.liquidGlassSurface`, `TuduFloatingSheetModal`, and `TuduFloatingDialogModal`, and enabled `opaque = true` on `TuduDatePickerModal` and `TuduTimePickerModal` for crisp opaque surfaces at 120 FPS.
+- **Universal Drag-to-Dismiss Sheets & Blurred Nav Backdrop:** Every `TuduFloatingSheetModal` with a top handle now supports smooth vertical drag-to-dismiss with `HyperbolicRubberBand` resistance, flows up from the bottom nav bar, and blurs the underlying `FloatingBottomNavBar` so unblurred nav chrome never bleeds through the bottom of sheets.
+- **Normal-Size Concentric Composer Nav & Clean Pill Surfaces:** Kept the embedded composer nav pill and `×` close button at full `56dp` height with `8dp` inset (`36dp - 8dp = 28dp` exact concentric match), removed inconsistent diagonal gradients on non-blurred `GLASS` pills (`Add date` / `Add time`), and upgraded `Daily Work Window` Start/End time to use `TuduTimePickerField`.
+- **Uniform Full-Surface Popup Blur & Pull-to-Refresh Sync:** Fixed `Modifier.liquidGlass` slice clipping + opaque base fill, added universal pull-to-refresh sync (`TuduPullToRefreshBox`) across all 4 tabs, immediate debounced in-process sync on task/rule changes, and balanced Self-Hosted Setup button spacing.
 
 ## [0.5.3] - 2026-12-20 — True Frosted Liquid Glass & In-App Updates
 - **Anchored Frosted Dropdowns:** Introduced `TuduAnchoredDropdownOverlay` inside `TuduModalOverlayHost` with real frosted blur and spring physics.

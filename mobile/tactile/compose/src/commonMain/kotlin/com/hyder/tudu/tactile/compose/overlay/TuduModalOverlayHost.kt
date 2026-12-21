@@ -288,25 +288,27 @@ fun TuduModalOverlayHost(
             )
         }
 
-        // Centered modal / picker stack
+        // Centered modal / sheet stack — flows smoothly up from / back down toward the nav bar
         AnimatedVisibility(
             visibleState = modalVisibleState,
             enter = fadeIn(
                 animationSpec = popups.enterFadeSpring.toComposeSpec(reducedMotion),
             ) + scaleIn(
                 animationSpec = popups.enterSpatialSpring.toComposeSpec(reducedMotion),
-                initialScale = if (reducedMotion) 1f else popups.enterScaleFrom,
+                initialScale = if (reducedMotion) 1f else 0.96f,
+                transformOrigin = TransformOrigin(0.5f, 1f),
             ) + slideInVertically(
                 animationSpec = popups.enterSpatialSpring.toComposeSpec<IntOffset>(reducedMotion),
-            ) { if (reducedMotion) 0 else offsetYPx },
+            ) { fullHeight -> if (reducedMotion) 0 else (fullHeight / 8).coerceAtLeast(offsetYPx) },
             exit = fadeOut(
                 animationSpec = popups.exitFadeSpring.toComposeSpec(reducedMotion),
             ) + scaleOut(
                 animationSpec = popups.exitSpatialSpring.toComposeSpec(reducedMotion),
-                targetScale = if (reducedMotion) 1f else popups.enterScaleFrom,
+                targetScale = if (reducedMotion) 1f else 0.96f,
+                transformOrigin = TransformOrigin(0.5f, 1f),
             ) + slideOutVertically(
                 animationSpec = popups.exitSpatialSpring.toComposeSpec<IntOffset>(reducedMotion),
-            ) { if (reducedMotion) 0 else offsetYPx },
+            ) { fullHeight -> if (reducedMotion) 0 else (fullHeight / 8).coerceAtLeast(offsetYPx) },
         ) {
             Box(
                 modifier = Modifier.fillMaxSize(),

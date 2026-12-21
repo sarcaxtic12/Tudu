@@ -1,7 +1,9 @@
 package com.hyder.tudu.core.designsystem
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,21 +23,32 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.hyder.tudu.tactile.compose.motion.LocalTactileHaptics
+import com.hyder.tudu.tactile.compose.motion.LocalTactileReducedMotion
+import com.hyder.tudu.tactile.compose.motion.LocalTuduAnimationEngine
+import com.hyder.tudu.tactile.compose.motion.toComposeSpec
 import com.hyder.tudu.tactile.compose.overlay.TuduOverlayModal
 import com.hyder.tudu.tactile.compose.shape.ProvideConcentricContainerRadius
+import com.hyder.tudu.tactile.haptics.HapticToken
+import com.hyder.tudu.tactile.physics.HyperbolicRubberBand
 import com.hyder.tudu.tactile.tokens.TactileTokens
+import kotlinx.coroutines.launch
 
 /**
  * Draw-phase deferred vertical progressive fade mask for scrollable sheet & composer bodies.
@@ -47,31 +60,39 @@ fun Modifier.verticalScrollFadeMask(
     bottomFade: Dp = 16.dp,
     fadeTop: () -> Boolean = { true },
     fadeBottom: () -> Boolean = { true },
-): Modifier = this
-    .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
-    .drawWithContent {
-        drawContent()
-        val h = size.height
-        val applyTop = fadeTop() && topFade > 0.dp
-        val applyBottom = fadeBottom() && bottomFade > 0.dp
-        if (h > 1f && (applyTop || applyBottom)) {
-            val topFadePx = if (applyTop) topFade.toPx().coerceAtMost(h * 0.2f) else 0f
-            val bottomFadePx = if (applyBottom) bottomFade.toPx().coerceAtMost(h * 0.35f) else 0f
-            val topStop = (topFadePx / h).coerceIn(0f, 0.45f)
-            val bottomStop = (1f - bottomFadePx / h).coerceIn(topStop, 1f)
-            val topColor = if (applyTop) Color.Transparent else Color.Black
-            val bottomColor = if (applyBottom) Color.Transparent else Color.Black
+    edgeColor: Color = Color.Unspecified,
+): Modifier = this.drawWithContent {
+    drawContent()
+    val h = size.height
+    val applyTop = fadeTop() && topFade > 0.dp
+    val applyBottom = fadeBottom() && bottomFade > 0.dp
+    if (h > 1f && edgeColor != Color.Unspecified && (applyTop || applyBottom)) {
+        if (applyTop) {
+            val topFadePx = topFade.toPx().coerceAtMost(h * 0.2f)
             drawRect(
                 brush = Brush.verticalGradient(
-                    0f to topColor,
-                    topStop to Color.Black,
-                    bottomStop to Color.Black,
-                    1f to bottomColor,
+                    colors = listOf(edgeColor, Color.Transparent),
+                    startY = 0f,
+                    endY = topFadePx,
                 ),
-                blendMode = BlendMode.DstIn,
+                topLeft = Offset.Zero,
+                size = Size(size.width, topFadePx),
+            )
+        }
+        if (applyBottom) {
+            val bottomFadePx = bottomFade.toPx().coerceAtMost(h * 0.35f)
+            drawRect(
+                brush = Brush.verticalGradient(
+                    colors = listOf(Color.Transparent, edgeColor),
+                    startY = h - bottomFadePx,
+                    endY = h,
+                ),
+                topLeft = Offset(0f, h - bottomFadePx),
+                size = Size(size.width, bottomFadePx),
             )
         }
     }
+}
 
 /**
  * Universal floating concentric Liquid Glass modal sheet routed through [TuduOverlayModal].
@@ -93,13 +114,24 @@ fun TuduFloatingSheetModal(
     dimBackdrop: Boolean = true,
     dismissOnBackdropTap: Boolean = true,
     showDragHandle: Boolean = true,
+    opaque: Boolean = false,
     contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
     verticalSpacing: Dp = 12.dp,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val colors = AppTheme.colors
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+    val tactileHaptics = LocalTactileHaptics.current
+    val legacyHaptics = LocalTuduHaptics.current
+    val reducedMotion = LocalTactileReducedMotion.current || AppTheme.motion.reducedMotion
+    val popupsConfig = LocalTuduAnimationEngine.current.popups
     val backdropInteractionSource = remember { MutableInteractionSource() }
     val sheetInteractionSource = remember { MutableInteractionSource() }
+    val dragOffsetY = remember { Animatable(0f) }
+    val dismissThresholdPx = with(density) { 96.dp.toPx() }
+    val upwardRubberDimPx = with(density) { 120.dp.toPx() }
+    val currentOnDismiss = rememberUpdatedState(onDismiss)
 
     TuduOverlayModal(
         onDismissRequest = if (dismissOnBackdropTap) onDismiss else ({}),
@@ -129,15 +161,19 @@ fun TuduFloatingSheetModal(
                         } else {
                             Modifier
                         },
-                    ),
+                    )
+                    .graphicsLayer {
+                        translationY = dragOffsetY.value
+                    },
                 shape = AppTheme.shapes.sheetOuter,
-                baseColor = colors.bgSurface1.copy(alpha = if (dimBackdrop) 0.94f else 0.86f),
+                baseColor = colors.bgSurface1.copy(alpha = if (opaque) 1f else if (dimBackdrop) 0.94f else 0.86f),
                 rimColor = colors.borderOutline,
                 borderWidth = 2.dp,
                 // Root backdrop is already blurred/dimmed when dimBackdrop = true; skipping
-                // redundant full-screen per-frame re-blur keeps sheet open/close locked at 120 FPS.
-                blurRadius = if (dimBackdrop) 0.dp else AppTheme.spacing.dockGlassBlurRadius,
+                // redundant full-screen per-frame re-blur keeps sheet open/close & scroll at 120 FPS.
+                blurRadius = if (dimBackdrop || opaque) 0.dp else AppTheme.spacing.dockGlassBlurRadius,
                 cornerRadius = TactileTokens.RadiusDp.sheetOuter.dp,
+                opaque = opaque,
                 contentAlignment = Alignment.TopStart,
             ) {
                 ProvideConcentricContainerRadius(TactileTokens.RadiusDp.sheetOuter.dp) {
@@ -160,16 +196,67 @@ fun TuduFloatingSheetModal(
                         verticalArrangement = Arrangement.spacedBy(verticalSpacing),
                     ) {
                         if (showDragHandle) {
+                            val dragMod = if (dismissOnBackdropTap) {
+                                Modifier.pointerInput(dismissThresholdPx) {
+                                    var totalDrag = 0f
+                                    detectVerticalDragGestures(
+                                        onDragStart = { totalDrag = dragOffsetY.value },
+                                        onVerticalDrag = { change, dragAmount ->
+                                            change.consume()
+                                            totalDrag += dragAmount
+                                            val visualOffset = if (totalDrag >= 0f) {
+                                                totalDrag
+                                            } else {
+                                                HyperbolicRubberBand.clamp(
+                                                    totalDrag.toDouble(),
+                                                    upwardRubberDimPx.toDouble(),
+                                                ).toFloat()
+                                            }
+                                            scope.launch { dragOffsetY.snapTo(visualOffset) }
+                                        },
+                                        onDragEnd = {
+                                            if (dragOffsetY.value >= dismissThresholdPx) {
+                                                performTactileOrLegacyHaptic(
+                                                    tactileHaptics,
+                                                    legacyHaptics,
+                                                    HapticToken.DETENT_TICK,
+                                                )
+                                                currentOnDismiss.value()
+                                            } else {
+                                                scope.launch {
+                                                    dragOffsetY.animateTo(
+                                                        targetValue = 0f,
+                                                        animationSpec = popupsConfig.enterSpatialSpring.toComposeSpec(reducedMotion),
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        onDragCancel = {
+                                            scope.launch {
+                                                dragOffsetY.animateTo(
+                                                    targetValue = 0f,
+                                                    animationSpec = popupsConfig.enterSpatialSpring.toComposeSpec(reducedMotion),
+                                                )
+                                            }
+                                        },
+                                    )
+                                }
+                            } else {
+                                Modifier
+                            }
                             Box(
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .then(dragMod)
+                                    .padding(vertical = 6.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .width(36.dp)
+                                        .width(40.dp)
                                         .height(4.dp)
                                         .clip(CircleShape)
-                                        .background(colors.textMuted.copy(alpha = 0.40f), CircleShape),
+                                        .background(colors.textMuted.copy(alpha = 0.45f), CircleShape),
                                 )
                             }
                         }
@@ -202,6 +289,7 @@ fun TuduFloatingDialogModal(
     borderWidth: Dp = 1.dp,
     dimBackdrop: Boolean = true,
     dismissOnBackdropTap: Boolean = true,
+    opaque: Boolean = false,
     horizontalPadding: Dp = 24.dp,
     maxWidth: Dp = 420.dp,
     contentPadding: PaddingValues = PaddingValues(20.dp),
@@ -236,11 +324,12 @@ fun TuduFloatingDialogModal(
                     .fillMaxWidth()
                     .widthIn(max = maxWidth),
                 shape = shape,
-                baseColor = colors.bgSurface1.copy(alpha = 0.90f),
+                baseColor = colors.bgSurface1.copy(alpha = if (opaque) 1f else 0.94f),
                 rimColor = rimColor,
                 borderWidth = borderWidth,
-                blurRadius = AppTheme.spacing.dockGlassBlurRadius,
+                blurRadius = if (dimBackdrop || opaque) 0.dp else AppTheme.spacing.dockGlassBlurRadius,
                 cornerRadius = cornerRadius,
+                opaque = opaque,
                 contentAlignment = Alignment.TopStart,
             ) {
                 ProvideConcentricContainerRadius(cornerRadius) {

@@ -37,6 +37,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -293,6 +294,7 @@ fun TuduApp(
             val isOnMenuSubpage = selectedTab == TuduTab.MENU && menuState.currentRoute != MenuRoute.ROOT
             val isSubpageOpen = isOnMenuSubpage || spendState.isSpendSettingsOpen
             val hasBlockingOverlay = isComposerOpen || modalOverlayController.hasDimmedOverlay
+            val currentHasBlockingOverlay by rememberUpdatedState(hasBlockingOverlay)
             val backdropScrollNotifier = remember(backdropState) {
                 object : NestedScrollConnection {
                     override fun onPostScroll(
@@ -300,7 +302,7 @@ fun TuduApp(
                         available: Offset,
                         source: NestedScrollSource,
                     ): Offset {
-                        if (consumed != Offset.Zero) {
+                        if (consumed != Offset.Zero && !currentHasBlockingOverlay) {
                             backdropState.notifyContentChanged()
                         }
                         return Offset.Zero
@@ -876,11 +878,18 @@ fun TuduApp(
             val dockExitSlideSpec = dockMotion.collapseSpring.toComposeSpec<IntOffset>(menuState.reducedMotion)
             val dockFadeSpec = dockMotion.fadeSpring.toComposeSpec<Float>(menuState.reducedMotion)
             val showFloatingDock = !(isSubpageOpen && !isComposerOpen)
+            val modalDockBlurMod = if (modalOverlayController.hasDimmedOverlay && backdropBlurRadius > 0.dp) {
+                Modifier.blur(backdropBlurRadius)
+            } else {
+                Modifier
+            }
             AnimatedVisibility(
                 visible = showFloatingDock,
                 enter = slideInVertically(animationSpec = dockEnterSlideSpec) { it } + fadeIn(animationSpec = dockFadeSpec),
                 exit = slideOutVertically(animationSpec = dockExitSlideSpec) { it } + fadeOut(animationSpec = dockFadeSpec),
-                modifier = Modifier.align(Alignment.BottomCenter),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .then(modalDockBlurMod),
             ) {
                 FloatingBottomNavBar(
                         selectedTab = selectedTab,

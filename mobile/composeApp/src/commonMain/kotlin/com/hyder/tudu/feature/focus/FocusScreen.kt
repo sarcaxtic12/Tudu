@@ -58,6 +58,7 @@ import com.hyder.tudu.core.designsystem.TuduPill
 import com.hyder.tudu.core.designsystem.TuduPillSize
 import com.hyder.tudu.core.designsystem.TuduPillVariant
 import com.hyder.tudu.core.designsystem.TuduSegmentedSwitcher
+import com.hyder.tudu.core.designsystem.TuduTimePickerField
 import com.hyder.tudu.core.designsystem.tabular
 import com.hyder.tudu.core.designsystem.verticalScrollFadeMask
 import com.hyder.tudu.data.DailySessionSummary
@@ -1320,20 +1321,49 @@ private fun WorkWindowEditorSheet(
                 style = AppTheme.typography.headlineMd.copy(color = colors.textPrimary),
             )
 
-            StepperRow(
-                label = "Start Time",
-                valueText = TaskLifecycleEngine.formatMinuteOfDay(startMin),
-                onMinus = { startMin = (startMin - 30).coerceAtLeast(0) },
-                onPlus = {
-                    startMin = (startMin + 30).coerceAtMost(endMin - 30)
-                },
-            )
-            StepperRow(
-                label = "End Time",
-                valueText = TaskLifecycleEngine.formatMinuteOfDay(endMin),
-                onMinus = { endMin = (endMin - 30).coerceAtLeast(startMin + 30) },
-                onPlus = { endMin = (endMin + 30).coerceAtMost(23 * 60 + 30) },
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    BasicText(
+                        text = "Start Time",
+                        style = AppTheme.typography.labelMd.copy(color = colors.textMuted),
+                    )
+                    TuduTimePickerField(
+                        value24h = TaskLifecycleEngine.formatMinuteOfDay(startMin),
+                        onValueChange = { next24h ->
+                            parse24hToMinuteOfDay(next24h)?.let { parsed ->
+                                startMin = parsed.coerceIn(0, (endMin - 15).coerceAtLeast(0))
+                            }
+                        },
+                        placeholder = "09:00",
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    BasicText(
+                        text = "End Time",
+                        style = AppTheme.typography.labelMd.copy(color = colors.textMuted),
+                    )
+                    TuduTimePickerField(
+                        value24h = TaskLifecycleEngine.formatMinuteOfDay(endMin),
+                        onValueChange = { next24h ->
+                            parse24hToMinuteOfDay(next24h)?.let { parsed ->
+                                endMin = parsed.coerceIn((startMin + 15).coerceAtMost(23 * 60 + 59), 23 * 60 + 59)
+                            }
+                        },
+                        placeholder = "17:30",
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -1369,6 +1399,15 @@ private fun WorkWindowEditorSheet(
                 )
             }
     }
+}
+
+private fun parse24hToMinuteOfDay(raw: String?): Int? {
+    val parts = raw?.trim()?.split(":") ?: return null
+    if (parts.size != 2) return null
+    val h = parts[0].toIntOrNull() ?: return null
+    val m = parts[1].toIntOrNull() ?: return null
+    if (h !in 0..23 || m !in 0..59) return null
+    return h * 60 + m
 }
 
 @Composable
