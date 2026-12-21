@@ -2,20 +2,15 @@ package com.hyder.tudu.feature.spend
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -41,9 +36,11 @@ import com.hyder.tudu.core.designsystem.PillAnimationPreset
 import com.hyder.tudu.core.designsystem.TuduButton
 import com.hyder.tudu.core.designsystem.TuduButtonStyle
 import com.hyder.tudu.core.designsystem.TuduChip
+import com.hyder.tudu.core.designsystem.TuduChipFlowRow
 import com.hyder.tudu.core.designsystem.TuduChipStyle
 import com.hyder.tudu.core.designsystem.TuduDestructivePill
 import com.hyder.tudu.core.designsystem.TuduDropdown
+import com.hyder.tudu.core.designsystem.TuduFloatingDialogModal
 import com.hyder.tudu.core.designsystem.TuduGroupedCard
 import com.hyder.tudu.core.designsystem.TuduIcon
 import com.hyder.tudu.core.designsystem.TuduIconGlyph
@@ -53,7 +50,6 @@ import com.hyder.tudu.core.designsystem.TuduPillVariant
 import com.hyder.tudu.core.designsystem.TuduSettingsRow
 import com.hyder.tudu.core.designsystem.TuduSwitch
 import com.hyder.tudu.core.designsystem.TuduTextField
-import com.hyder.tudu.core.designsystem.liquidGlassSurface
 import com.hyder.tudu.core.designsystem.tabular
 import com.hyder.tudu.data.CORE_SPEND_CATEGORIES
 import com.hyder.tudu.data.local.UserMerchantRuleEntity
@@ -63,7 +59,6 @@ import com.hyder.tudu.shared.MoneyFormatter
 import com.hyder.tudu.shared.OverspendHandling
 import com.hyder.tudu.shared.SpendSettingsConfig
 import com.hyder.tudu.shared.Temporal
-import com.hyder.tudu.tactile.compose.overlay.TuduOverlayModal
 
 private val DAILY_ALLOWANCE_PRESETS: List<Long?> = listOf(2_000L, 2_500L, 3_000L, 4_000L, 5_000L, null)
 private val MONTHLY_CAP_PRESETS: List<Long?> = listOf(45_000L, 55_000L, 65_000L, 80_000L, 100_000L, null)
@@ -76,7 +71,6 @@ private const val ACTIVE_DAYS_WEEKENDS = 0b1000001
  * Dedicated full-screen Spend Settings route (`14_spend_settings`) with sticky header,
  * Predictive Back support, 5 grouped Obsidian sections, and an isolated destructive reset zone.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SpendSettingsScreen(
     config: SpendSettingsConfig,
@@ -461,12 +455,10 @@ fun SpendSettingsScreen(
                             },
                         )
                         if (showCategoriesPreview) {
-                            FlowRow(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            TuduChipFlowRow(
+                                modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+                                horizontalSpacing = 6.dp,
+                                verticalSpacing = 6.dp,
                             ) {
                                 CORE_SPEND_CATEGORIES.forEach { cat ->
                                     TuduChip(text = cat, style = TuduChipStyle.NEUTRAL)
@@ -704,9 +696,9 @@ fun SpendSettingsScreen(
                                     )
                                 }
                                 if (ignoreKeywords.isNotEmpty()) {
-                                    FlowRow(
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    TuduChipFlowRow(
+                                        horizontalSpacing = 6.dp,
+                                        verticalSpacing = 6.dp,
                                     ) {
                                         ignoreKeywords.forEach { kw ->
                                             TuduPill(
@@ -715,6 +707,7 @@ fun SpendSettingsScreen(
                                                 variant = TuduPillVariant.TONAL,
                                                 trailingGlyph = TuduIconGlyph.CLOSE,
                                                 label = kw,
+                                                compactVerticalApron = true,
                                             )
                                         }
                                     }
@@ -821,69 +814,51 @@ fun SpendSettingsScreen(
             }
         }
 
-        // Explicit Reset Confirmation Dialog Overlay (rendered via root TuduOverlayModal for live glass backdrop)
+        // Explicit Reset Confirmation Dialog Overlay (rendered via TuduFloatingDialogModal for live glass backdrop)
         if (showResetConfirm) {
-            TuduOverlayModal(
-                onDismissRequest = { showResetConfirm = false },
+            TuduFloatingDialogModal(
+                onDismiss = { showResetConfirm = false },
+                rimColor = colors.alertAccent.copy(alpha = 0.45f),
+                horizontalPadding = 20.dp,
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp)
-                        .liquidGlassSurface(
-                            shape = AppTheme.shapes.card,
-                            baseColor = colors.bgSurface1.copy(alpha = 0.96f),
-                            rimColor = colors.alertAccent.copy(alpha = 0.45f),
-                            blurRadius = AppTheme.spacing.dockGlassBlurRadius,
-                        )
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = {},
-                        )
-                        .navigationBarsPadding()
-                        .padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        TuduIcon(glyph = TuduIconGlyph.WARNING, tint = colors.alertAccent, size = 20.dp)
-                        BasicText(
-                            text = "Reset Spend Ledger?",
-                            style = AppTheme.typography.headlineMd.copy(color = colors.textPrimary),
-                        )
-                    }
+                    TuduIcon(glyph = TuduIconGlyph.WARNING, tint = colors.alertAccent, size = 20.dp)
                     BasicText(
-                        text = "Choose whether to clear spend transactions and rollover checkpoints on this device only, or also wipe Spend history on labserver.",
-                        style = AppTheme.typography.bodySm.copy(color = colors.textSecondary),
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    TuduButton(
-                        text = "Local only (keep labserver)",
-                        style = TuduButtonStyle.SECONDARY_GLASS,
-                        onClick = {
-                            showResetConfirm = false
-                            onResetLedger(false)
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    TuduDestructivePill(
-                        label = "Local + labserver",
-                        onClick = {
-                            showResetConfirm = false
-                            onResetLedger(true)
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    TuduButton(
-                        text = "Cancel",
-                        style = TuduButtonStyle.GHOST,
-                        onClick = { showResetConfirm = false },
-                        modifier = Modifier.fillMaxWidth(),
+                        text = "Reset Spend Ledger?",
+                        style = AppTheme.typography.headlineMd.copy(color = colors.textPrimary),
                     )
                 }
+                BasicText(
+                    text = "Choose whether to clear spend transactions and rollover checkpoints on this device only, or also wipe Spend history on labserver.",
+                    style = AppTheme.typography.bodySm.copy(color = colors.textSecondary),
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                TuduButton(
+                    text = "Local only (keep labserver)",
+                    style = TuduButtonStyle.SECONDARY_GLASS,
+                    onClick = {
+                        showResetConfirm = false
+                        onResetLedger(false)
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                TuduDestructivePill(
+                    label = "Local + labserver",
+                    onClick = {
+                        showResetConfirm = false
+                        onResetLedger(true)
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                TuduButton(
+                    text = "Cancel",
+                    style = TuduButtonStyle.GHOST,
+                    onClick = { showResetConfirm = false },
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
         }
     }

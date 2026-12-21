@@ -64,6 +64,8 @@ import com.hyder.tudu.tactile.compose.motion.LocalTactileReducedMotion
 import com.hyder.tudu.tactile.compose.motion.LocalTuduAnimationEngine
 import com.hyder.tudu.tactile.compose.motion.toComposeSpec
 import com.hyder.tudu.tactile.compose.overlay.TuduAnchoredDropdownOverlay
+import com.hyder.tudu.tactile.compose.shape.ProvideConcentricContainerRadius
+import com.hyder.tudu.tactile.tokens.TactileTokens
 
 private val DEFAULT_SPEND_ACCOUNTS: List<String> = listOf("CIBC", "Google Wallet", "Cash")
 
@@ -238,19 +240,21 @@ fun SpendComposerCard(
                         anchorBoundsInRoot = categoryAnchorBounds,
                         onDismissRequest = { categoryMenuOpen = false },
                     ) {
-                        Column(
-                            modifier = Modifier
-                                .widthIn(min = 180.dp, max = 240.dp)
-                                .heightIn(max = 228.dp)
-                                .liquidGlassSurface(
-                                    shape = AppTheme.shapes.popover,
-                                    baseColor = colors.bgSurface1.copy(alpha = 0.90f),
-                                    rimColor = colors.borderOutline,
-                                    blurRadius = AppTheme.spacing.dockGlassBlurRadius,
-                                )
-                                .verticalScroll(rememberScrollState())
-                                .padding(vertical = 6.dp),
-                        ) {
+                        ProvideConcentricContainerRadius(TactileTokens.RadiusDp.popover.dp) {
+                            Column(
+                                modifier = Modifier
+                                    .widthIn(min = 180.dp, max = 240.dp)
+                                    .heightIn(max = 228.dp)
+                                    .liquidGlassSurface(
+                                        shape = AppTheme.shapes.popover,
+                                        baseColor = colors.bgSurface1.copy(alpha = 0.90f),
+                                        rimColor = colors.borderOutline,
+                                        blurRadius = AppTheme.spacing.dockGlassBlurRadius,
+                                        cornerRadius = TactileTokens.RadiusDp.popover.dp,
+                                    )
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(vertical = 6.dp),
+                            ) {
                             CORE_SPEND_CATEGORIES.forEach { category ->
                                 val isSelected = category.equals(activeCategoryLabel, ignoreCase = true)
                                 Row(
@@ -282,6 +286,7 @@ fun SpendComposerCard(
                                         )
                                     }
                                 }
+                            }
                             }
                         }
                     }

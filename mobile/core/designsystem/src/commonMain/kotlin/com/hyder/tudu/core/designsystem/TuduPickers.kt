@@ -24,8 +24,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
@@ -64,6 +67,7 @@ import com.hyder.tudu.tactile.compose.motion.toComposeSpec
 import com.hyder.tudu.tactile.compose.overlay.LocalTuduModalOverlayHost
 import com.hyder.tudu.tactile.compose.overlay.TuduOverlayModal
 import com.hyder.tudu.tactile.compose.shape.ContinuousSquircleShape
+import com.hyder.tudu.tactile.compose.shape.ProvideConcentricContainerRadius
 import com.hyder.tudu.tactile.haptics.HapticToken
 import com.hyder.tudu.tactile.tokens.TactileTokens
 import kotlin.time.Clock
@@ -443,28 +447,32 @@ fun TuduDatePickerModal(
     )
 
     TuduPickerModalHost(onDismiss = onDismiss) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 28.dp)
-                .widthIn(max = 352.dp)
-                .liquidGlassSurface(
-                    shape = modalShape,
-                    baseColor = colors.bgSurface1.copy(alpha = 0.96f),
-                    rimColor = colors.borderGlassRim,
-                    borderWidth = 1.dp,
-                    blurRadius = AppTheme.spacing.modalBackdropBlurRadius,
-                    rimProfile = LiquidGlassRimProfile.SMOOTH,
-                    cornerRadius = TactileTokens.RadiusDp.sheetTop.dp,
-                )
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = {},
-                )
-                .padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
+        ProvideConcentricContainerRadius(TactileTokens.RadiusDp.sheetTop.dp) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .imePadding()
+                    .padding(horizontal = 28.dp, vertical = 12.dp)
+                    .widthIn(max = 352.dp)
+                    .liquidGlassSurface(
+                        shape = modalShape,
+                        baseColor = colors.bgSurface1.copy(alpha = 0.90f),
+                        rimColor = colors.borderOutline,
+                        borderWidth = 1.dp,
+                        blurRadius = AppTheme.spacing.dockGlassBlurRadius,
+                        rimProfile = LiquidGlassRimProfile.SMOOTH,
+                        cornerRadius = TactileTokens.RadiusDp.sheetTop.dp,
+                    )
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {},
+                    )
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
             // Month & Year Header with < / > navigation
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -751,6 +759,7 @@ fun TuduDatePickerModal(
                     animationPreset = PillAnimationPreset.POP,
                 )
             }
+            }
         }
     }
 }
@@ -897,28 +906,32 @@ fun TuduTimePickerModal(
     )
 
     TuduPickerModalHost(onDismiss = onDismiss) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 28.dp)
-                .widthIn(max = 340.dp)
-                .liquidGlassSurface(
-                    shape = modalShape,
-                    baseColor = colors.bgSurface1.copy(alpha = 0.96f),
-                    rimColor = colors.borderGlassRim,
-                    borderWidth = 1.dp,
-                    blurRadius = AppTheme.spacing.modalBackdropBlurRadius,
-                    rimProfile = LiquidGlassRimProfile.SMOOTH,
-                    cornerRadius = TactileTokens.RadiusDp.sheetTop.dp,
-                )
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = {},
-                )
-                .padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
+        ProvideConcentricContainerRadius(TactileTokens.RadiusDp.sheetTop.dp) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .imePadding()
+                    .padding(horizontal = 28.dp, vertical = 12.dp)
+                    .widthIn(max = 340.dp)
+                    .liquidGlassSurface(
+                        shape = modalShape,
+                        baseColor = colors.bgSurface1.copy(alpha = 0.90f),
+                        rimColor = colors.borderOutline,
+                        borderWidth = 1.dp,
+                        blurRadius = AppTheme.spacing.dockGlassBlurRadius,
+                        rimProfile = LiquidGlassRimProfile.SMOOTH,
+                        cornerRadius = TactileTokens.RadiusDp.sheetTop.dp,
+                    )
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {},
+                    )
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
             // Header & live tabular readout
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1215,6 +1228,7 @@ fun TuduTimePickerModal(
                     label = "Done",
                     animationPreset = PillAnimationPreset.POP,
                 )
+            }
             }
         }
     }

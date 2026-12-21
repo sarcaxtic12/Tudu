@@ -16,8 +16,6 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
@@ -54,6 +52,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.hyder.tudu.core.designsystem.AppTheme
 import com.hyder.tudu.core.designsystem.PillAnimationPreset
+import com.hyder.tudu.core.designsystem.TuduChipFlowRow
 import com.hyder.tudu.core.designsystem.TuduDatePickerField
 import com.hyder.tudu.core.designsystem.TuduDestructivePill
 import com.hyder.tudu.core.designsystem.TuduDoublePillSelector
@@ -79,6 +78,8 @@ import com.hyder.tudu.tactile.compose.motion.LocalTactileReducedMotion
 import com.hyder.tudu.tactile.compose.motion.LocalTuduAnimationEngine
 import com.hyder.tudu.tactile.compose.motion.toComposeSpec
 import com.hyder.tudu.tactile.compose.overlay.TuduAnchoredDropdownOverlay
+import com.hyder.tudu.tactile.compose.shape.ProvideConcentricContainerRadius
+import com.hyder.tudu.tactile.tokens.TactileTokens
 
 private val FOCUS_PRESET_MINUTES = listOf(15, 25, 45, 60)
 
@@ -137,7 +138,6 @@ fun TaskComposerDueDateFooterButton(
  * Concentric D1 / D1+ / D2 Task Composer & Edit Task sheet body (Stitch screens 03, 04, 05, 06, 11, 12).
  * Lives inside [FloatingBottomNavBar]'s concentric 36dp frosted housing.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TaskComposerCard(
     state: TaskComposerState,
@@ -237,18 +237,20 @@ fun TaskComposerCard(
                         anchorBoundsInRoot = priorityAnchorBounds,
                         onDismissRequest = { priorityMenuOpen = false },
                     ) {
-                        Column(
-                            modifier = Modifier
-                                .width(176.dp)
-                                .liquidGlassSurface(
-                                    shape = AppTheme.shapes.popover,
-                                    baseColor = colors.bgSurface2.copy(alpha = 0.90f),
-                                    rimColor = colors.borderOutline,
-                                    blurRadius = AppTheme.spacing.dockGlassBlurRadius,
-                                )
-                                .padding(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                        ) {
+                        ProvideConcentricContainerRadius(TactileTokens.RadiusDp.popover.dp) {
+                            Column(
+                                modifier = Modifier
+                                    .width(176.dp)
+                                    .liquidGlassSurface(
+                                        shape = AppTheme.shapes.popover,
+                                        baseColor = colors.bgSurface2.copy(alpha = 0.90f),
+                                        rimColor = colors.borderOutline,
+                                        blurRadius = AppTheme.spacing.dockGlassBlurRadius,
+                                        cornerRadius = TactileTokens.RadiusDp.popover.dp,
+                                    )
+                                    .padding(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
                             listOf(TaskPriority.NONE, TaskPriority.MEDIUM, TaskPriority.HIGH).forEach { tier ->
                                 val selected = state.priority == tier
                                 Row(
@@ -283,6 +285,7 @@ fun TaskComposerCard(
                                         TuduIcon(glyph = TuduIconGlyph.CHECK, tint = colors.textPrimary, size = 14.dp)
                                     }
                                 }
+                            }
                             }
                         }
                     }
@@ -703,10 +706,9 @@ fun TaskComposerCard(
                     val displayTags = remember(availableTags, state.selectedTags) {
                         (availableTags + state.selectedTags).distinct()
                     }
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    TuduChipFlowRow(
+                        horizontalSpacing = 6.dp,
+                        verticalSpacing = 6.dp,
                     ) {
                         displayTags.forEach { tag ->
                             TuduTagChip(
@@ -903,18 +905,20 @@ private fun CustomReminderOffsetRow(
                     anchorBoundsInRoot = unitAnchorBounds,
                     onDismissRequest = { unitMenuOpen = false },
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .width(156.dp)
-                            .liquidGlassSurface(
-                                shape = AppTheme.shapes.popover,
-                                baseColor = colors.bgSurface2.copy(alpha = 0.90f),
-                                rimColor = colors.borderOutline,
-                                blurRadius = AppTheme.spacing.dockGlassBlurRadius,
-                            )
-                            .padding(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
+                    ProvideConcentricContainerRadius(TactileTokens.RadiusDp.popover.dp) {
+                        Column(
+                            modifier = Modifier
+                                .width(156.dp)
+                                .liquidGlassSurface(
+                                    shape = AppTheme.shapes.popover,
+                                    baseColor = colors.bgSurface2.copy(alpha = 0.90f),
+                                    rimColor = colors.borderOutline,
+                                    blurRadius = AppTheme.spacing.dockGlassBlurRadius,
+                                    cornerRadius = TactileTokens.RadiusDp.popover.dp,
+                                )
+                                .padding(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
                         ReminderOffsetUnit.entries.forEach { option ->
                             val isSelected = option == unit
                             Row(
@@ -944,6 +948,7 @@ private fun CustomReminderOffsetRow(
                                     TuduIcon(glyph = TuduIconGlyph.CHECK, tint = colors.textPrimary, size = 14.dp)
                                 }
                             }
+                        }
                         }
                     }
                 }

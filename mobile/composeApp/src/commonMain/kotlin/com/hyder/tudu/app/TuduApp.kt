@@ -12,7 +12,6 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -44,6 +43,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -55,6 +57,7 @@ import com.hyder.tudu.core.designsystem.PillAnimationPreset
 import com.hyder.tudu.core.designsystem.TuduChip
 import com.hyder.tudu.core.designsystem.TuduChipFlowRow
 import com.hyder.tudu.core.designsystem.TuduChipStyle
+import com.hyder.tudu.core.designsystem.TuduFloatingDialogModal
 import com.hyder.tudu.core.designsystem.TuduFloatingSheetModal
 import com.hyder.tudu.core.designsystem.TuduHapticFeedback
 import com.hyder.tudu.core.designsystem.TuduPill
@@ -113,7 +116,6 @@ import com.hyder.tudu.tactile.compose.motion.LocalTuduAnimationEngine
 import com.hyder.tudu.tactile.compose.motion.toComposeSpec
 import com.hyder.tudu.tactile.compose.overlay.LocalTuduModalOverlayHost
 import com.hyder.tudu.tactile.compose.overlay.TuduModalOverlayHost
-import com.hyder.tudu.tactile.compose.overlay.TuduOverlayModal
 import com.hyder.tudu.tactile.compose.overlay.rememberTuduModalOverlayController
 import com.hyder.tudu.tactile.haptics.NoOpTactileHapticsEngine
 import com.hyder.tudu.tactile.haptics.TactileHapticsEngine
@@ -287,7 +289,22 @@ fun TuduApp(
             val animationEngine = LocalTuduAnimationEngine.current
             val isComposerOpen = activeComposer != ActiveComposer.NONE
             val isOnMenuSubpage = selectedTab == TuduTab.MENU && menuState.currentRoute != MenuRoute.ROOT
+            val isSubpageOpen = isOnMenuSubpage || spendState.isSpendSettingsOpen
             val hasBlockingOverlay = isComposerOpen || modalOverlayController.hasDimmedOverlay
+            val backdropScrollNotifier = remember(backdropState) {
+                object : NestedScrollConnection {
+                    override fun onPostScroll(
+                        consumed: Offset,
+                        available: Offset,
+                        source: NestedScrollSource,
+                    ): Offset {
+                        if (consumed != Offset.Zero) {
+                            backdropState.notifyContentChanged()
+                        }
+                        return Offset.Zero
+                    }
+                }
+            }
 
             val pagerState = rememberPagerState(
                 initialPage = selectedTab.ordinal,
@@ -308,6 +325,9 @@ fun TuduApp(
             LaunchedEffect(pagerState, backdropState) {
                 snapshotFlow { pagerState.currentPage + pagerState.currentPageOffsetFraction }
                     .collect { backdropState.notifyContentChanged() }
+            }
+            LaunchedEffect(spendState.isSpendSettingsOpen, spendState.tabMode, menuState.currentRoute, backdropState) {
+                backdropState.notifyContentChanged()
             }
 
             val modalBlurTarget = AppTheme.spacing.modalBackdropBlurRadius
@@ -331,9 +351,10 @@ fun TuduApp(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(colors.bgCanvas)
+                    .nestedScroll(backdropScrollNotifier)
                     .nestedScroll(scrollCollapse.nestedScrollConnection),
             ) {
-            // Active Tab Viewport (recorded into backdropState for live frosted glass dock & blurred behind modals)
+            // Active Tab Viewport & Full-Screen Subpages (recorded into backdropState for live frosted glass & blurred behind modals)
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -342,7 +363,7 @@ fun TuduApp(
             ) {
             HorizontalPager(
                 state = pagerState,
-                userScrollEnabled = !hasBlockingOverlay && !isOnMenuSubpage,
+                userScrollEnabled = !hasBlockingOverlay && !isSubpageOpen,
                 modifier = Modifier.fillMaxSize(),
             ) { page ->
             when (TuduTab.entries[page]) {
@@ -627,6 +648,62 @@ fun TuduApp(
                 }
             }
             }
+
+            // Dedicated Full-Screen Spend Settings Route (inside liquidGlassBackdrop so overlays blur Spend Settings live)
+            val spendSettingsSlideSpec = animationEngine.pages.navLensSpring.toComposeSpec<IntOffset>(menuState.reducedMotion)
+            val spendSettingsFadeSpec = animationEngine.pages.contentFadeSpring.toComposeSpec<Float>(menuState.reducedMotion)
+            AnimatedVisibility(
+                visible = spendState.isSpendSettingsOpen,
+                enter = slideInHorizontally(animationSpec = spendSettingsSlideSpec) { width -> width / 3 } +
+                    fadeIn(animationSpec = spendSettingsFadeSpec),
+                exit = slideOutHorizontally(animationSpec = spendSettingsSlideSpec) { width -> width / 3 } +
+                    fadeOut(animationSpec = spendSettingsFadeSpec),
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                SpendSettingsScreen(
+                    config = spendState.spendSettings,
+                    currentMonthlyBudgetMinor = spendState.monthlyBudgetMinor,
+                    merchantRules = spendState.merchantRules,
+                    paymentInstruments = menuState.paymentInstruments,
+                    ignoreKeywords = menuState.ignoreKeywords,
+                    csvImportInProgress = menuState.csvImportInProgress,
+                    csvImportStatus = menuState.csvImportStatus,
+                    onSave = { updated ->
+                        effectiveHaptics?.perform(HapticCue.CONFIRM)
+                        spendViewModel.saveSpendSettings(updated)
+                    },
+                    onOpenBudgetCustomization = { spendViewModel.openBudgetSheet() },
+                    onImportCibcCsv = { menuViewModel.importCibcCsv() },
+                    onOpenRawNotificationLog = { menuViewModel.openRawNotificationLog() },
+                    onAddMerchantRule = { merchant, category ->
+                        effectiveHaptics?.perform(HapticCue.CONFIRM)
+                        spendViewModel.addOrUpdateMerchantRule(merchant, category)
+                    },
+                    onDeleteMerchantRule = { idBytes ->
+                        effectiveHaptics?.perform(HapticCue.SEGMENT_TICK)
+                        spendViewModel.deleteMerchantRule(idBytes)
+                    },
+                    onAddPaymentInstrument = { label, last4, kind ->
+                        menuViewModel.addPaymentInstrument(label, last4, kind)
+                    },
+                    onRemovePaymentInstrument = { menuViewModel.removePaymentInstrument(it) },
+                    onAddIgnoreKeyword = { menuViewModel.addIgnoreKeyword(it) },
+                    onRemoveIgnoreKeyword = { menuViewModel.removeIgnoreKeyword(it) },
+                    onExportCsv = {
+                        haptics?.perform(HapticCue.CONFIRM)
+                        spendViewModel.exportLedgerCsv()
+                    },
+                    onExportJson = {
+                        haptics?.perform(HapticCue.CONFIRM)
+                        spendViewModel.exportLedgerJson()
+                    },
+                    onResetLedger = { syncToServer ->
+                        haptics?.perform(HapticCue.REJECT)
+                        spendViewModel.resetRolloverAndLedger(syncToServer)
+                    },
+                    onBack = { spendViewModel.closeSpendSettings() },
+                )
+            }
             }
 
             // Show FloatingActiveTimerMiniBar across Tasks, Spend, and Menu (hidden on Focus where Hero Card is shown)
@@ -644,19 +721,23 @@ fun TuduApp(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                val bannerSlideSpec = animationEngine.feedback.bannerSlideSpring.toComposeSpec<IntOffset>(menuState.reducedMotion)
+                val bannerEnterFadeSpec = animationEngine.popups.enterFadeSpring.toComposeSpec<Float>(menuState.reducedMotion)
+                val bannerExitFadeSpec = animationEngine.popups.exitFadeSpring.toComposeSpec<Float>(menuState.reducedMotion)
                 AnimatedVisibility(
                     visible = focusState.undoDecision != null && !focusState.showBlockEndSheet,
-                    enter = fadeIn(),
-                    exit = fadeOut(),
+                    enter = slideInVertically(animationSpec = bannerSlideSpec) { it / 2 } + fadeIn(animationSpec = bannerEnterFadeSpec),
+                    exit = slideOutVertically(animationSpec = bannerSlideSpec) { it / 2 } + fadeOut(animationSpec = bannerExitFadeSpec),
                 ) {
                     focusState.undoDecision?.let { undo ->
                         Row(
                             modifier = Modifier
                                 .liquidGlassSurface(
                                     shape = AppTheme.shapes.pill,
-                                    baseColor = colors.bgSurface2.copy(alpha = 0.92f),
-                                    rimColor = colors.borderGlassRim,
+                                    baseColor = colors.bgSurface2.copy(alpha = 0.90f),
+                                    rimColor = colors.borderOutline,
                                     blurRadius = AppTheme.spacing.dockGlassBlurRadius,
+                                    cornerRadius = 24.dp,
                                 )
                                 .padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -680,15 +761,19 @@ fun TuduApp(
 
                 AnimatedVisibility(
                     visible = activeBanner != null && focusState.undoDecision == null,
-                    enter = fadeIn(),
-                    exit = fadeOut(),
+                    enter = slideInVertically(animationSpec = bannerSlideSpec) { it / 2 } + fadeIn(animationSpec = bannerEnterFadeSpec),
+                    exit = slideOutVertically(animationSpec = bannerSlideSpec) { it / 2 } + fadeOut(animationSpec = bannerExitFadeSpec),
                 ) {
                     activeBanner?.let { banner ->
                         Box(
                             modifier = Modifier
-                                .clip(AppTheme.shapes.pill)
-                                .background(colors.bgSurface2.copy(alpha = 0.92f), AppTheme.shapes.pill)
-                                .border(1.dp, colors.borderGlassRim, AppTheme.shapes.pill)
+                                .liquidGlassSurface(
+                                    shape = AppTheme.shapes.pill,
+                                    baseColor = colors.bgSurface2.copy(alpha = 0.90f),
+                                    rimColor = colors.borderOutline,
+                                    blurRadius = AppTheme.spacing.dockGlassBlurRadius,
+                                    cornerRadius = 24.dp,
+                                )
                                 .padding(horizontal = 14.dp, vertical = 8.dp),
                         ) {
                             BasicText(
@@ -775,7 +860,7 @@ fun TuduApp(
             val dockEnterSlideSpec = dockMotion.expandSpring.toComposeSpec<IntOffset>(menuState.reducedMotion)
             val dockExitSlideSpec = dockMotion.collapseSpring.toComposeSpec<IntOffset>(menuState.reducedMotion)
             val dockFadeSpec = dockMotion.fadeSpring.toComposeSpec<Float>(menuState.reducedMotion)
-            val showFloatingDock = !(isOnMenuSubpage && !isComposerOpen)
+            val showFloatingDock = !(isSubpageOpen && !isComposerOpen)
             AnimatedVisibility(
                 visible = showFloatingDock,
                 enter = slideInVertically(animationSpec = dockEnterSlideSpec) { it } + fadeIn(animationSpec = dockFadeSpec),
@@ -967,53 +1052,6 @@ fun TuduApp(
                 )
             }
 
-            // Dedicated Full-Screen Spend Settings Route (14_spend_settings)
-            if (spendState.isSpendSettingsOpen) {
-                SpendSettingsScreen(
-                    config = spendState.spendSettings,
-                    currentMonthlyBudgetMinor = spendState.monthlyBudgetMinor,
-                    merchantRules = spendState.merchantRules,
-                    paymentInstruments = menuState.paymentInstruments,
-                    ignoreKeywords = menuState.ignoreKeywords,
-                    csvImportInProgress = menuState.csvImportInProgress,
-                    csvImportStatus = menuState.csvImportStatus,
-                    onSave = { updated ->
-                        effectiveHaptics?.perform(HapticCue.CONFIRM)
-                        spendViewModel.saveSpendSettings(updated)
-                    },
-                    onOpenBudgetCustomization = { spendViewModel.openBudgetSheet() },
-                    onImportCibcCsv = { menuViewModel.importCibcCsv() },
-                    onOpenRawNotificationLog = { menuViewModel.openRawNotificationLog() },
-                    onAddMerchantRule = { merchant, category ->
-                        effectiveHaptics?.perform(HapticCue.CONFIRM)
-                        spendViewModel.addOrUpdateMerchantRule(merchant, category)
-                    },
-                    onDeleteMerchantRule = { idBytes ->
-                        effectiveHaptics?.perform(HapticCue.SEGMENT_TICK)
-                        spendViewModel.deleteMerchantRule(idBytes)
-                    },
-                    onAddPaymentInstrument = { label, last4, kind ->
-                        menuViewModel.addPaymentInstrument(label, last4, kind)
-                    },
-                    onRemovePaymentInstrument = { menuViewModel.removePaymentInstrument(it) },
-                    onAddIgnoreKeyword = { menuViewModel.addIgnoreKeyword(it) },
-                    onRemoveIgnoreKeyword = { menuViewModel.removeIgnoreKeyword(it) },
-                    onExportCsv = {
-                        haptics?.perform(HapticCue.CONFIRM)
-                        spendViewModel.exportLedgerCsv()
-                    },
-                    onExportJson = {
-                        haptics?.perform(HapticCue.CONFIRM)
-                        spendViewModel.exportLedgerJson()
-                    },
-                    onResetLedger = { syncToServer ->
-                        haptics?.perform(HapticCue.REJECT)
-                        spendViewModel.resetRolloverAndLedger(syncToServer)
-                    },
-                    onBack = { spendViewModel.closeSpendSettings() },
-                )
-            }
-
             // Tab 3 Per-Month Budget Customization & Active Days Sheet
             if (spendState.showBudgetSheet) {
                 BudgetCustomizationSheet(
@@ -1111,30 +1149,11 @@ fun TuduApp(
                 !availableUpdate.version.isNullOrBlank() &&
                 menuState.dismissedUpdateVersion != availableUpdate.version
             ) {
-                TuduOverlayModal(
-                    onDismissRequest = { menuViewModel.dismissUpdatePrompt() },
+                TuduFloatingDialogModal(
+                    onDismiss = { menuViewModel.dismissUpdatePrompt() },
                 ) {
                     val isDownloading = menuState.updateDownloadProgress != null
                     val progressFraction = (menuState.updateDownloadProgress ?: 0f).coerceIn(0f, 1f)
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 24.dp)
-                            .liquidGlassSurface(
-                                shape = AppTheme.shapes.sheetOuter,
-                                baseColor = colors.bgSurface1.copy(alpha = 0.90f),
-                                rimColor = colors.borderOutline,
-                                borderWidth = 1.dp,
-                                blurRadius = AppTheme.spacing.dockGlassBlurRadius,
-                            )
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                onClick = {},
-                            )
-                            .padding(20.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -1220,7 +1239,6 @@ fun TuduApp(
                                 enabled = !isDownloading,
                             )
                         }
-                    }
                 }
             }
 

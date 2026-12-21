@@ -1,8 +1,6 @@
 package com.hyder.tudu.feature.menu
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,15 +28,14 @@ import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
 import com.hyder.tudu.core.designsystem.AppTheme
 import com.hyder.tudu.core.designsystem.TuduDestructivePill
+import com.hyder.tudu.core.designsystem.TuduFloatingDialogModal
 import com.hyder.tudu.core.designsystem.TuduGroupedCard
 import com.hyder.tudu.core.designsystem.TuduPill
 import com.hyder.tudu.core.designsystem.TuduPillSize
 import com.hyder.tudu.core.designsystem.TuduPillVariant
 import com.hyder.tudu.core.designsystem.TuduSettingsRow
-import com.hyder.tudu.core.designsystem.liquidGlassSurface
 import com.hyder.tudu.core.designsystem.tabular
 import com.hyder.tudu.shared.Temporal
-import com.hyder.tudu.tactile.compose.overlay.TuduOverlayModal
 
 /**
  * Menu Account Screen (16_menu_account):
@@ -358,34 +355,19 @@ internal fun MenuConfirmationOverlay(
     actions: @Composable () -> Unit,
 ) {
     val colors = AppTheme.colors
-    TuduOverlayModal(onDismissRequest = onDismiss) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 24.dp)
-                .liquidGlassSurface(
-                    shape = AppTheme.shapes.card,
-                    baseColor = colors.bgSurface1.copy(alpha = 0.88f),
-                    rimColor = colors.borderOutline,
-                )
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = {},
-                )
-                .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            BasicText(
-                text = title,
-                style = AppTheme.typography.headlineSm.copy(color = colors.textPrimary),
-            )
-            BasicText(
-                text = body,
-                style = AppTheme.typography.bodyMd.copy(color = colors.textSecondary),
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            actions()
-        }
+    TuduFloatingDialogModal(
+        onDismiss = onDismiss,
+        verticalSpacing = 10.dp,
+    ) {
+        BasicText(
+            text = title,
+            style = AppTheme.typography.headlineSm.copy(color = colors.textPrimary),
+        )
+        BasicText(
+            text = body,
+            style = AppTheme.typography.bodyMd.copy(color = colors.textSecondary),
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        actions()
     }
 }

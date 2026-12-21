@@ -87,8 +87,10 @@ import com.hyder.tudu.tactile.compose.motion.toComposeSpec
 import com.hyder.tudu.tactile.compose.overlay.LocalTuduModalOverlayHost
 import com.hyder.tudu.tactile.compose.overlay.TuduAnchoredDropdownOverlay
 import com.hyder.tudu.tactile.compose.shape.ContinuousSquircleShape
+import com.hyder.tudu.tactile.compose.shape.ProvideConcentricContainerRadius
 import com.hyder.tudu.tactile.haptics.HapticDebounceGate
 import com.hyder.tudu.tactile.haptics.HapticToken
+import com.hyder.tudu.tactile.tokens.TactileTokens
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.floor
@@ -1597,20 +1599,22 @@ private fun <T> TuduDropdownInternal(
 
         if (expanded) {
             val menuContent: @Composable () -> Unit = {
-                Column(
-                    modifier = Modifier
-                        .width(popoverWidth)
-                        .heightIn(max = 280.dp)
-                        .liquidGlassSurface(
-                            shape = AppTheme.shapes.popover,
-                            baseColor = colors.bgSurface1.copy(alpha = 0.88f),
-                            rimColor = colors.borderOutline,
-                            blurRadius = AppTheme.spacing.dockGlassBlurRadius,
-                        )
-                        .verticalScroll(rememberScrollState())
-                        .padding(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
+                ProvideConcentricContainerRadius(TactileTokens.RadiusDp.popover.dp) {
+                    Column(
+                        modifier = Modifier
+                            .width(popoverWidth)
+                            .heightIn(max = 280.dp)
+                            .liquidGlassSurface(
+                                shape = AppTheme.shapes.popover,
+                                baseColor = colors.bgSurface1.copy(alpha = 0.88f),
+                                rimColor = colors.borderOutline,
+                                blurRadius = AppTheme.spacing.dockGlassBlurRadius,
+                                cornerRadius = TactileTokens.RadiusDp.popover.dp,
+                            )
+                            .verticalScroll(rememberScrollState())
+                            .padding(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
                     if (allowNone) {
                         DropdownMenuRow(
                             text = noneLabel,
@@ -1642,6 +1646,7 @@ private fun <T> TuduDropdownInternal(
                                 .background(colors.borderHairline),
                         )
                         footerContent()
+                    }
                     }
                 }
             }
@@ -1742,8 +1747,18 @@ fun TuduHelpPopover(
     val tactileHaptics = LocalTactileHaptics.current
     val legacyHaptics = LocalTuduHaptics.current
     var expanded by remember { mutableStateOf(false) }
+    var anchorBounds by remember { mutableStateOf(Rect.Zero) }
 
-    Box(modifier = modifier) {
+    Box(
+        modifier = modifier.onGloballyPositioned { coords ->
+            if (coords.isAttached) {
+                val bounds = coords.boundsInRoot()
+                if (anchorBounds != bounds) {
+                    anchorBounds = bounds
+                }
+            }
+        },
+    ) {
         TuduPill(
             onClick = {
                 expanded = !expanded
@@ -1760,48 +1775,64 @@ fun TuduHelpPopover(
         )
 
         if (expanded) {
-            val offsetY = with(LocalDensity.current) { 50.dp.roundToPx() }
-            Popup(
-                alignment = Alignment.TopEnd,
-                offset = IntOffset(0, offsetY),
-                onDismissRequest = { expanded = false },
-                properties = PopupProperties(focusable = true),
-            ) {
-                Column(
-                    modifier = Modifier
-                        .width(popoverWidth)
-                        .liquidGlassSurface(
-                            shape = AppTheme.shapes.popover,
-                            baseColor = colors.bgSurface2.copy(alpha = 0.95f),
-                            rimColor = colors.borderGlassRim,
-                        )
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
+            val popoverContent: @Composable () -> Unit = {
+                ProvideConcentricContainerRadius(TactileTokens.RadiusDp.popover.dp) {
+                    Column(
+                        modifier = Modifier
+                            .width(popoverWidth)
+                            .liquidGlassSurface(
+                                shape = AppTheme.shapes.popover,
+                                baseColor = colors.bgSurface1.copy(alpha = 0.90f),
+                                rimColor = colors.borderOutline,
+                                blurRadius = AppTheme.spacing.dockGlassBlurRadius,
+                                cornerRadius = TactileTokens.RadiusDp.popover.dp,
+                            )
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            BasicText(
+                                text = title,
+                                style = AppTheme.typography.titleMd.copy(color = colors.textPrimary),
+                                modifier = Modifier.weight(1f),
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            TuduPill(
+                                onClick = { expanded = false },
+                                size = TuduPillSize.SM,
+                                variant = TuduPillVariant.GHOST,
+                                leadingGlyph = TuduIconGlyph.CLOSE,
+                                animationPreset = PillAnimationPreset.SETTLE,
+                                contentDescription = "Close help",
+                            )
+                        }
                         BasicText(
-                            text = title,
-                            style = AppTheme.typography.titleMd.copy(color = colors.textPrimary),
-                            modifier = Modifier.weight(1f),
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        TuduPill(
-                            onClick = { expanded = false },
-                            size = TuduPillSize.SM,
-                            variant = TuduPillVariant.GHOST,
-                            leadingGlyph = TuduIconGlyph.CLOSE,
-                            animationPreset = PillAnimationPreset.SETTLE,
-                            contentDescription = "Close help",
+                            text = body,
+                            style = AppTheme.typography.bodySm.copy(color = colors.textSecondary),
                         )
                     }
-                    BasicText(
-                        text = body,
-                        style = AppTheme.typography.bodySm.copy(color = colors.textSecondary),
-                    )
+                }
+            }
+
+            if (LocalTuduModalOverlayHost.current != null && anchorBounds != Rect.Zero) {
+                TuduAnchoredDropdownOverlay(
+                    anchorBoundsInRoot = anchorBounds,
+                    onDismissRequest = { expanded = false },
+                    content = popoverContent,
+                )
+            } else {
+                val offsetY = with(LocalDensity.current) { 50.dp.roundToPx() }
+                Popup(
+                    alignment = Alignment.TopEnd,
+                    offset = IntOffset(0, offsetY),
+                    onDismissRequest = { expanded = false },
+                    properties = PopupProperties(focusable = true),
+                ) {
+                    popoverContent()
                 }
             }
         }

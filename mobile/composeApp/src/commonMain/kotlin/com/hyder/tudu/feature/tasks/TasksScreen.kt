@@ -12,8 +12,6 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -30,11 +28,17 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -49,6 +53,7 @@ import com.hyder.tudu.core.designsystem.AppTheme
 import com.hyder.tudu.core.designsystem.PillAnimationPreset
 import com.hyder.tudu.core.designsystem.TuduButton
 import com.hyder.tudu.core.designsystem.TuduButtonStyle
+import com.hyder.tudu.core.designsystem.TuduChipFlowRow
 import com.hyder.tudu.core.designsystem.TuduIcon
 import com.hyder.tudu.core.designsystem.TuduIconGlyph
 import com.hyder.tudu.core.designsystem.TuduMatteCard
@@ -67,6 +72,10 @@ import com.hyder.tudu.shared.AppHaptics
 import com.hyder.tudu.shared.HapticCue
 import com.hyder.tudu.shared.TaskLifecycleEngine
 import com.hyder.tudu.shared.TaskPriority
+import com.hyder.tudu.tactile.compose.overlay.LocalTuduModalOverlayHost
+import com.hyder.tudu.tactile.compose.overlay.TuduAnchoredDropdownOverlay
+import com.hyder.tudu.tactile.compose.shape.ProvideConcentricContainerRadius
+import com.hyder.tudu.tactile.tokens.TactileTokens
 
 /**
  * Tab 1 — Tasks Screen matching Stitch screens 01, 02, and 10:
@@ -243,7 +252,6 @@ fun TasksScreen(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TasksHeaderBar(
     dateLabel: String,
@@ -289,7 +297,17 @@ private fun TasksHeaderBar(
                 )
             }
 
-            Box {
+            var filterAnchorBounds by remember { mutableStateOf(Rect.Zero) }
+            Box(
+                modifier = Modifier.onGloballyPositioned { coords ->
+                    if (coords.isAttached) {
+                        val bounds = coords.boundsInRoot()
+                        if (filterAnchorBounds != bounds) {
+                            filterAnchorBounds = bounds
+                        }
+                    }
+                },
+            ) {
                 val filterActive = activeFilterCount > 0
                 TuduPill(
                     onClick = onToggleFilterMenu,
@@ -304,110 +322,126 @@ private fun TasksHeaderBar(
                 )
 
                 if (isFilterMenuOpen) {
-                    val offsetY = with(LocalDensity.current) { 52.dp.roundToPx() }
-                    Popup(
-                        alignment = Alignment.TopEnd,
-                        offset = IntOffset(0, offsetY),
-                        onDismissRequest = onCloseFilterMenu,
-                        properties = PopupProperties(focusable = true),
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .width(276.dp)
-                                .liquidGlassSurface(
-                                    shape = AppTheme.shapes.popover,
-                                    baseColor = colors.bgSurface2.copy(alpha = 0.96f),
-                                    rimColor = colors.borderOutline,
-                                )
-                                .padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
+                    val filterMenuContent: @Composable () -> Unit = {
+                        ProvideConcentricContainerRadius(TactileTokens.RadiusDp.popover.dp) {
+                            Column(
+                                modifier = Modifier
+                                    .width(276.dp)
+                                    .liquidGlassSurface(
+                                        shape = AppTheme.shapes.popover,
+                                        baseColor = colors.bgSurface1.copy(alpha = 0.90f),
+                                        rimColor = colors.borderOutline,
+                                        blurRadius = AppTheme.spacing.dockGlassBlurRadius,
+                                        cornerRadius = TactileTokens.RadiusDp.popover.dp,
+                                    )
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
-                                BasicText(
-                                    text = "Filter tasks",
-                                    style = AppTheme.typography.titleMd.copy(color = colors.textPrimary),
-                                )
-                                if (filterActive) {
-                                    TuduPill(
-                                        onClick = onClearFilters,
-                                        size = TuduPillSize.SM,
-                                        variant = TuduPillVariant.GHOST,
-                                        label = "Reset",
-                                    )
-                                }
-                            }
-
-                            // Priority Filter Row
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                BasicText(
-                                    text = "Priority",
-                                    style = AppTheme.typography.labelSm.copy(color = colors.textMuted),
-                                )
-                                FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    TuduTagChip(
-                                        label = "All",
-                                        selected = activePriorityFilter == null,
-                                        onClick = { onSelectPriorityFilter(null) },
+                                    BasicText(
+                                        text = "Filter tasks",
+                                        style = AppTheme.typography.titleMd.copy(color = colors.textPrimary),
                                     )
-                                    TaskPriority.entries.forEach { priority ->
-                                        TuduTagChip(
-                                            label = priority.label,
-                                            selected = activePriorityFilter == priority,
-                                            onClick = { onSelectPriorityFilter(priority) },
+                                    if (filterActive) {
+                                        TuduPill(
+                                            onClick = onClearFilters,
+                                            size = TuduPillSize.SM,
+                                            variant = TuduPillVariant.GHOST,
+                                            label = "Reset",
                                         )
                                     }
                                 }
-                            }
 
-                            // Tag Filter Row
-                            if (availableTags.isNotEmpty()) {
+                                // Priority Filter Row
                                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     BasicText(
-                                        text = "Tag",
+                                        text = "Priority",
                                         style = AppTheme.typography.labelSm.copy(color = colors.textMuted),
                                     )
-                                    FlowRow(
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    TuduChipFlowRow(
+                                        horizontalSpacing = 6.dp,
+                                        verticalSpacing = 6.dp,
                                     ) {
                                         TuduTagChip(
-                                            label = "Any",
-                                            selected = activeTagFilter == null,
-                                            onClick = { onSelectTagFilter(null) },
+                                            label = "All",
+                                            selected = activePriorityFilter == null,
+                                            onClick = { onSelectPriorityFilter(null) },
                                         )
-                                        availableTags.take(10).forEach { tag ->
+                                        TaskPriority.entries.forEach { priority ->
                                             TuduTagChip(
-                                                label = tag,
-                                                selected = activeTagFilter == tag,
-                                                onClick = { onSelectTagFilter(tag) },
+                                                label = priority.label,
+                                                selected = activePriorityFilter == priority,
+                                                onClick = { onSelectPriorityFilter(priority) },
                                             )
                                         }
                                     }
                                 }
-                            }
 
-                            // Show Completed Toggle
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                BasicText(
-                                    text = "Show completed",
-                                    style = AppTheme.typography.bodyMd.copy(color = colors.textPrimary),
-                                )
-                                TuduSwitch(
-                                    checked = showCompleted,
-                                    onCheckedChange = { onToggleShowCompleted() },
-                                )
+                                // Tag Filter Row
+                                if (availableTags.isNotEmpty()) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        BasicText(
+                                            text = "Tag",
+                                            style = AppTheme.typography.labelSm.copy(color = colors.textMuted),
+                                        )
+                                        TuduChipFlowRow(
+                                            horizontalSpacing = 6.dp,
+                                            verticalSpacing = 6.dp,
+                                        ) {
+                                            TuduTagChip(
+                                                label = "Any",
+                                                selected = activeTagFilter == null,
+                                                onClick = { onSelectTagFilter(null) },
+                                            )
+                                            availableTags.take(10).forEach { tag ->
+                                                TuduTagChip(
+                                                    label = tag,
+                                                    selected = activeTagFilter == tag,
+                                                    onClick = { onSelectTagFilter(tag) },
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // Show Completed Toggle
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    BasicText(
+                                        text = "Show completed",
+                                        style = AppTheme.typography.bodyMd.copy(color = colors.textPrimary),
+                                    )
+                                    TuduSwitch(
+                                        checked = showCompleted,
+                                        onCheckedChange = { onToggleShowCompleted() },
+                                    )
+                                }
                             }
+                        }
+                    }
+
+                    if (LocalTuduModalOverlayHost.current != null && filterAnchorBounds != Rect.Zero) {
+                        TuduAnchoredDropdownOverlay(
+                            anchorBoundsInRoot = filterAnchorBounds,
+                            onDismissRequest = onCloseFilterMenu,
+                            content = filterMenuContent,
+                        )
+                    } else {
+                        val offsetY = with(LocalDensity.current) { 52.dp.roundToPx() }
+                        Popup(
+                            alignment = Alignment.TopEnd,
+                            offset = IntOffset(0, offsetY),
+                            onDismissRequest = onCloseFilterMenu,
+                            properties = PopupProperties(focusable = true),
+                        ) {
+                            filterMenuContent()
                         }
                     }
                 }

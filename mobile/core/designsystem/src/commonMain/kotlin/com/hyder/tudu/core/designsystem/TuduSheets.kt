@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -28,6 +29,7 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -171,6 +173,87 @@ fun TuduFloatingSheetModal(
                         }
                         content()
                     }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Universal centered concentric Liquid Glass dialog routed through [TuduOverlayModal].
+ *
+ * Shares the same Tactile Engine guarantees as [TuduFloatingSheetModal]:
+ * - Root-scoped rendering above the live glass backdrop with [TuduAnimationEngine.popups]
+ *   spring choreography, open haptics, and predictive back.
+ * - Real 4-tier AGSL/SkSL frosted blur via [TuduFrostedGlassSurface] with matching [cornerRadius]
+ *   and [ProvideConcentricContainerRadius].
+ * - Full `statusBarsPadding()`, `navigationBarsPadding()`, and `imePadding()` clearance so
+ *   typed confirmation dialogs never clip under the status bar or soft keyboard.
+ */
+@Composable
+fun TuduFloatingDialogModal(
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+    shape: Shape = AppTheme.shapes.sheetOuter,
+    cornerRadius: Dp = TactileTokens.RadiusDp.sheetOuter.dp,
+    rimColor: Color = AppTheme.colors.borderOutline,
+    borderWidth: Dp = 1.dp,
+    dimBackdrop: Boolean = true,
+    dismissOnBackdropTap: Boolean = true,
+    horizontalPadding: Dp = 24.dp,
+    maxWidth: Dp = 420.dp,
+    contentPadding: PaddingValues = PaddingValues(20.dp),
+    verticalSpacing: Dp = 12.dp,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val colors = AppTheme.colors
+    val backdropInteractionSource = remember { MutableInteractionSource() }
+    val dialogInteractionSource = remember { MutableInteractionSource() }
+
+    TuduOverlayModal(
+        onDismissRequest = if (dismissOnBackdropTap) onDismiss else ({}),
+        dimBackdrop = dimBackdrop,
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clickable(
+                    interactionSource = backdropInteractionSource,
+                    indication = null,
+                    enabled = dismissOnBackdropTap,
+                    onClick = onDismiss,
+                )
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(horizontal = horizontalPadding, vertical = 16.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            TuduFrostedGlassSurface(
+                modifier = modifier
+                    .fillMaxWidth()
+                    .widthIn(max = maxWidth),
+                shape = shape,
+                baseColor = colors.bgSurface1.copy(alpha = 0.90f),
+                rimColor = rimColor,
+                borderWidth = borderWidth,
+                blurRadius = AppTheme.spacing.dockGlassBlurRadius,
+                cornerRadius = cornerRadius,
+                contentAlignment = Alignment.TopStart,
+            ) {
+                ProvideConcentricContainerRadius(cornerRadius) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(
+                                interactionSource = dialogInteractionSource,
+                                indication = null,
+                                onClick = {},
+                            )
+                            .padding(contentPadding),
+                        verticalArrangement = Arrangement.spacedBy(verticalSpacing),
+                        content = content,
+                    )
                 }
             }
         }

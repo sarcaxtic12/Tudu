@@ -9,8 +9,6 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -48,6 +46,7 @@ import com.hyder.tudu.core.designsystem.PillAnimationPreset
 import com.hyder.tudu.core.designsystem.TuduButton
 import com.hyder.tudu.core.designsystem.TuduButtonStyle
 import com.hyder.tudu.core.designsystem.TuduChip
+import com.hyder.tudu.core.designsystem.TuduChipFlowRow
 import com.hyder.tudu.core.designsystem.TuduChipStyle
 import com.hyder.tudu.core.designsystem.TuduDropdown
 import com.hyder.tudu.core.designsystem.TuduFloatingSheetModal
@@ -1020,7 +1019,6 @@ private fun WorkBlockTimelineRow(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun BreakConnectorTimelineRow(
     block: ScheduledBlock,
@@ -1110,10 +1108,9 @@ private fun BreakConnectorTimelineRow(
                     }
                 }
 
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                TuduChipFlowRow(
+                    horizontalSpacing = 6.dp,
+                    verticalSpacing = 6.dp,
                 ) {
                     BREAK_PRESET_MINUTES.forEach { preset ->
                         val selected = block.plannedMinutes == preset
@@ -1126,6 +1123,7 @@ private fun BreakConnectorTimelineRow(
                             contentColor = if (selected) colors.priorityAccent else null,
                             outlineColor = if (selected) colors.priorityAccent else null,
                             selected = selected,
+                            compactVerticalApron = true,
                         )
                     }
                 }
