@@ -862,6 +862,7 @@ class SpendRepository(
             coreCategory = cleanCategory,
             nowUtc = clockUtcMs(),
         )
+        syncTrigger?.requestImmediateSync()
     }
 
     suspend fun deleteMerchantRule(idBytes: ByteArray) {
@@ -869,6 +870,7 @@ class SpendRepository(
             idBytes = idBytes,
             nowUtc = clockUtcMs(),
         )
+        syncTrigger?.requestImmediateSync()
     }
 
     /**

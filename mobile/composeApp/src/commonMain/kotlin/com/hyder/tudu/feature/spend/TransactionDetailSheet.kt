@@ -72,12 +72,13 @@ fun TransactionDetailSheet(
     onUnmerge: (txIdOrPairId: String) -> Unit,
     onDelete: (txIdBytes: ByteArray) -> Unit,
     onClose: () -> Unit,
+    hasExistingMerchantRule: Boolean = false,
 ) {
     val colors = AppTheme.colors
 
     var merchantInput by remember(item.idHex) { mutableStateOf(item.merchantName) }
     var selectedCategory by remember(item.idHex) { mutableStateOf(item.category) }
-    var saveMerchantRule by remember(item.idHex) { mutableStateOf(false) }
+    var saveMerchantRule by remember(item.idHex, hasExistingMerchantRule) { mutableStateOf(hasExistingMerchantRule) }
     var notesInput by remember(item.idHex) { mutableStateOf(item.notes.orEmpty()) }
     var isExcludedLarge by remember(item.idHex) { mutableStateOf(item.isExcludedLarge) }
 

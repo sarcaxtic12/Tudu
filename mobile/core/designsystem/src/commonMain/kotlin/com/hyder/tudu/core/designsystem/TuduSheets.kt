@@ -131,10 +131,12 @@ fun TuduFloatingSheetModal(
                         },
                     ),
                 shape = AppTheme.shapes.sheetOuter,
-                baseColor = colors.bgSurface1.copy(alpha = 0.86f),
+                baseColor = colors.bgSurface1.copy(alpha = if (dimBackdrop) 0.94f else 0.86f),
                 rimColor = colors.borderOutline,
                 borderWidth = 2.dp,
-                blurRadius = AppTheme.spacing.dockGlassBlurRadius,
+                // Root backdrop is already blurred/dimmed when dimBackdrop = true; skipping
+                // redundant full-screen per-frame re-blur keeps sheet open/close locked at 120 FPS.
+                blurRadius = if (dimBackdrop) 0.dp else AppTheme.spacing.dockGlassBlurRadius,
                 cornerRadius = TactileTokens.RadiusDp.sheetOuter.dp,
                 contentAlignment = Alignment.TopStart,
             ) {

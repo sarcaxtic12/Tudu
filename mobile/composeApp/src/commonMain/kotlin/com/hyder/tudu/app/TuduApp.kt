@@ -1030,8 +1030,12 @@ fun TuduApp(
 
             // Tab 3 Transaction Detail & Multi-Category Splits Sheet
             spendState.selectedTransaction?.let { selectedTx ->
+                val hasExistingRule = spendState.merchantRules.any { rule ->
+                    rule.normalizedMerchant.equals(selectedTx.merchantName.trim(), ignoreCase = true)
+                }
                 TransactionDetailSheet(
                     item = selectedTx,
+                    hasExistingMerchantRule = hasExistingRule,
                     onSaveEdits = { txIdBytes, merchantName, category, notes, isExcludedLarge, saveRule ->
                         haptics?.perform(HapticCue.CONFIRM)
                         spendViewModel.saveTransactionEdits(

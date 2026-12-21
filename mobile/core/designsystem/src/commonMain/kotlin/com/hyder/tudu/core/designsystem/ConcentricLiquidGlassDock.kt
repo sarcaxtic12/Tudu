@@ -331,7 +331,14 @@ fun FloatingBottomNavBar(
             }
 
             // Single Unified Morphing Dock / Concentric Sheet Container
-            val sheetBase = colors.bgSurface1.copy(alpha = if (reducedTransparency) 1f else 0.86f)
+            // Fade outer sheet chrome cleanly with morph progress so it never draws a double-pill
+            // outline around the resting dock + FAB during open/close transitions.
+            val sheetChromeAlpha = ((sheetMorphProgressState.value - 0.18f) / 0.82f).coerceIn(0f, 1f)
+            val showSheetChrome = renderSheetChrome && sheetChromeAlpha > 0.02f
+            val sheetBase = colors.bgSurface1.copy(
+                alpha = (if (reducedTransparency) 1f else 0.88f) * sheetChromeAlpha,
+            )
+            val sheetRim = colors.borderOutline.copy(alpha = colors.borderOutline.alpha * sheetChromeAlpha)
             val sheetHeightMod = if ((hasConcentricSheet || retainedComposerContent != null) && retainedFullHeight) {
                 Modifier.fillMaxHeight(0.92f)
             } else {
@@ -347,21 +354,21 @@ fun FloatingBottomNavBar(
                     .liquidGlassSurface(
                         shape = AppTheme.shapes.sheetOuter,
                         baseColor = sheetBase,
-                        rimColor = colors.borderOutline,
+                        rimColor = sheetRim,
                         borderWidth = 2.dp,
-                        blurRadius = AppTheme.spacing.dockGlassBlurRadius,
+                        blurRadius = if (sheetChromeAlpha > 0.92f) AppTheme.spacing.dockGlassBlurRadius else 0.dp,
                         rimProfile = LiquidGlassRimProfile.SMOOTH,
                         cornerRadius = TactileTokens.RadiusDp.sheetOuter.dp,
                         activeMotionProgress = {
                             val p = sheetMorphProgressState.value.coerceIn(0f, 1f)
                             (1f - abs(2f * p - 1f)).coerceIn(0f, 1f)
                         },
-                        enabled = renderSheetChrome,
+                        enabled = showSheetChrome,
                     )
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
-                        enabled = renderSheetChrome,
+                        enabled = showSheetChrome,
                         onClick = {},
                     ),
                 contentAlignment = Alignment.BottomCenter,
