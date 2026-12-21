@@ -1,6 +1,15 @@
 {
-  "latest": "0.7.0",
+  "latest": "0.7.1",
   "releases": [
+    {
+      "version": "0.7.1",
+      "tag": "v0.7.1",
+      "date": "2026-12-21",
+      "highlights": [
+        "fix(mobile): restore missing remember import in RawNotificationLogSheet",
+        "fix(mobile): migrate modal sheets to TuduFloatingSheetModal tactile engine"
+      ]
+    },
     {
       "version": "0.7.0",
       "tag": "v0.7.0",
