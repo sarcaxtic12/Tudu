@@ -139,7 +139,7 @@ The 4th tab (`TuduTab.MENU`) centralizes all personal, sync, theme, and domain s
 - **Self-Hosted Setup:** Server URL, Keystore-backed Bearer token, Test Connection, Sync Now, and Resync All.
 - **Server Controls** *(visible only when connected)*: Live/24h host telemetry with Meridian-style silent auto-polling (`1s | 5s | 10s | Custom`, default `1s`, no `Manual`) in `MenuViewModel`, backed by a 5-minute `SAMPLE_MIN_INTERVAL_MS` throttle (`recordSampleIfDue`) in `server/src/services/hostHealthService.ts` protecting the 24h average ring buffer; fan speed control; allowlisted systemd services (chip flows using `TuduChipFlowRow` + `compactVerticalApron`); top processes; and typed-confirmation power controls (`RESTART` / `REBOOT` / `SHUTDOWN`).
 - **Preferences:** Theme polarity (`Dark Charcoal`, `Light Porcelain`, `System`), **Glass Clarity** (`Regular | Tinted | Solid` — enforcing Light Porcelain APCA `|Lc| >= 75` / WCAG `>= 4.5:1` scrim floors `0.82` / `0.86` adaptive / `0.90` / `0.98`), High-Contrast toggle, Reduced Motion / Reduced Transparency, `MenuDensityStyle`, logical day cutoff, base/custom task tags, and notification preferences.
-- **Settings:** Domain-specific controls including Focus window/breaks/late-start grace window, **Spend Settings (`14` synced fields)**, Android Setup Checklist, and Raw Notification Capture Log.
+- **Settings:** Domain-specific controls including Focus window/breaks/late-start grace window, **Spend Settings (`14` synced fields)**, Android Setup Checklist, Raw Notification Capture Log, and **Check for updates** (triggers manual check against `GET /api/v1/app/latest-release` and opens the in-app update popup when a newer APK is staged on `labserver`).
 
 ---
 
@@ -172,6 +172,8 @@ All `/api/*` routes except `GET /api/health` require `Authorization: Bearer <TUD
 | `POST /api/v1/admin/server/restart-tudu` | Fail-closed Bearer-auth typed-confirmation restart of the Tudu server service (`RESTART`) |
 | `POST /api/v1/admin/server/reboot` | Fail-closed Bearer-auth typed-confirmation host reboot (`REBOOT`) |
 | `POST /api/v1/admin/server/shutdown` | Fail-closed Bearer-auth typed-confirmation host shutdown (`SHUTDOWN`) |
+| `GET /api/v1/app/latest-release` | Fail-closed Bearer-auth latest Android release metadata staged in `TUDU_RELEASES_DIR` (powers startup in-app update popup & Settings "Check for updates") |
+| `GET /api/v1/app/latest-release/apk` | Fail-closed Bearer-auth APK download stream from `TUDU_RELEASES_DIR` for Android `FileProvider` + `REQUEST_INSTALL_PACKAGES` in-app install |
 
 ---
 

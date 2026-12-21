@@ -18,6 +18,7 @@ import androidx.compose.ui.unit.dp
 import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
+import com.hyder.tudu.app.AppBuildInfo
 import com.hyder.tudu.core.designsystem.AppTheme
 import com.hyder.tudu.core.designsystem.MenuDensityStyle
 import com.hyder.tudu.core.designsystem.ThemePolarity
@@ -78,6 +79,8 @@ fun MenuSettingsScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     onSetGlassClarity: (GlassClarity) -> Unit = {},
+    onCheckForUpdates: () -> Unit = {},
+    onInstallUpdate: () -> Unit = {},
 ) {
     val colors = AppTheme.colors
 
@@ -303,6 +306,57 @@ fun MenuSettingsScreen(
                             )
                         },
                     )
+                }
+            }
+
+            // 4. App Updates
+            item(key = "settings_app_updates") {
+                val downloadProgress = state.updateDownloadProgress
+                val hasUpdate = state.availableUpdate != null
+                val statusText = when {
+                    downloadProgress != null -> "Downloading ${(downloadProgress * 100).toInt()}%"
+                    state.updateStatusMessage != null -> state.updateStatusMessage
+                    else -> "Installed: ${AppBuildInfo.DISPLAY_VERSION}"
+                }
+                TuduGroupedCard(sectionTitle = "App updates") {
+                    TuduSettingsRow(
+                        title = "Version ${AppBuildInfo.DISPLAY_VERSION}",
+                        subtitle = statusText,
+                        trailing = {
+                            TuduPill(
+                                onClick = if (hasUpdate) onInstallUpdate else onCheckForUpdates,
+                                enabled = !state.updateCheckInProgress && downloadProgress == null,
+                                size = TuduPillSize.SM,
+                                variant = if (hasUpdate) TuduPillVariant.PRIMARY else TuduPillVariant.TONAL,
+                                outlineColor = if (hasUpdate) null else colors.borderOutline,
+                                label = when {
+                                    downloadProgress != null -> "${(downloadProgress * 100).toInt()}%"
+                                    hasUpdate -> "Update now"
+                                    state.updateCheckInProgress -> "Checking..."
+                                    else -> "Check for updates"
+                                },
+                            )
+                        },
+                    )
+
+                    state.updateError?.let { errorMsg ->
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(1.dp)
+                                .background(colors.borderHairline),
+                        )
+                        BasicText(
+                            text = errorMsg,
+                            style = AppTheme.typography.bodySm.copy(
+                                color = colors.alertAccent,
+                                fontFeatureSettings = "tnum",
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                        )
+                    }
                 }
             }
         }

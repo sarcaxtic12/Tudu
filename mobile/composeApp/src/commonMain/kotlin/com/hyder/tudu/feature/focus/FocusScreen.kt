@@ -79,6 +79,7 @@ import com.hyder.tudu.shared.SegmentKind
 import com.hyder.tudu.shared.SegmenterPrompt
 import com.hyder.tudu.shared.TaskLifecycleEngine
 import com.hyder.tudu.shared.WorkSegmenterEngine
+import com.hyder.tudu.tactile.compose.overlay.TuduOverlayModal
 import kotlin.math.abs
 
 private val FOCUS_BLOCK_DURATION_OPTIONS: List<Int> = listOf(15, 25, 30, 45, 60, 90)
@@ -1448,122 +1449,120 @@ private fun PullTasksPickerSheet(
 ) {
     val colors = AppTheme.colors
     val pinned = openTasks.filter { it.isPinned }
-    val backState = rememberNavigationEventState(NavigationEventInfo.None)
-    NavigationBackHandler(
-        state = backState,
-        isBackEnabled = true,
-        onBackCompleted = onDismiss,
-    )
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(colors.bgOuter.copy(alpha = 0.72f))
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onDismiss,
-            ),
-        contentAlignment = Alignment.BottomCenter,
-    ) {
-        Column(
+    TuduOverlayModal(onDismissRequest = onDismiss) {
+        Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .fillMaxHeight(0.70f)
-                .liquidGlassSurface(
-                    shape = AppTheme.shapes.sheetTop,
-                    baseColor = colors.bgSurface1.copy(alpha = 0.96f),
-                    rimColor = colors.borderOutline,
-                )
+                .fillMaxSize()
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
-                    onClick = {},
-                )
-                .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                BasicText(
-                    text = "Pull Tasks into Focus",
-                    style = AppTheme.typography.headlineMd.copy(color = colors.textPrimary),
-                )
-                TuduPill(
                     onClick = onDismiss,
-                    size = TuduPillSize.MD,
-                    variant = TuduPillVariant.GLASS,
-                    label = "Done",
-                    animationPreset = PillAnimationPreset.POP,
-                )
-            }
-
-            TuduDropdown(
-                selected = selectedSharedDurationMinutes,
-                options = FOCUS_BLOCK_DURATION_OPTIONS,
-                optionLabel = { "${it}m" },
-                onSelect = onSelectSharedDuration,
-                prefixLabel = "Default duration",
-                noneLabel = "Task est. (30m)",
-                allowNone = true,
-                size = TuduPillSize.SM,
-                fillWidth = true,
-            )
-
-            if (pinned.isNotEmpty()) {
-                TuduButton(
-                    text = "Pull All ${pinned.size} Pinned Tasks",
-                    style = TuduButtonStyle.PRIMARY_MONOCHROME,
-                    onClick = onPullAllPinned,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-
-            LazyColumn(
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                ),
+            contentAlignment = Alignment.BottomCenter,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .fillMaxHeight(0.70f)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                    .liquidGlassSurface(
+                        shape = AppTheme.shapes.sheetOuter,
+                        baseColor = colors.bgSurface1.copy(alpha = 0.86f),
+                        rimColor = colors.borderOutline,
+                        borderWidth = 2.dp,
+                        blurRadius = AppTheme.spacing.dockGlassBlurRadius,
+                    )
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {},
+                    )
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                if (openTasks.isEmpty()) {
-                    item {
-                        BasicText(
-                            text = "No open tasks in Tasks yet. Add a task first.",
-                            style = AppTheme.typography.bodyMd.copy(color = colors.textSecondary),
-                        )
-                    }
-                } else {
-                    items(openTasks, key = { it.id }) { task ->
-                        val alreadyQueued = task.id in queuedTaskIds
-                        TuduMatteCard(
-                            containerColor = colors.bgSurfaceLow,
-                            accentRailColor = if (task.isPinned) colors.priorityAccent else null,
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    BasicText(
+                        text = "Pull Tasks into Focus",
+                        style = AppTheme.typography.headlineMd.copy(color = colors.textPrimary),
+                    )
+                    TuduPill(
+                        onClick = onDismiss,
+                        size = TuduPillSize.MD,
+                        variant = TuduPillVariant.GLASS,
+                        label = "Done",
+                        animationPreset = PillAnimationPreset.POP,
+                    )
+                }
+
+                TuduDropdown(
+                    selected = selectedSharedDurationMinutes,
+                    options = FOCUS_BLOCK_DURATION_OPTIONS,
+                    optionLabel = { "${it}m" },
+                    onSelect = onSelectSharedDuration,
+                    prefixLabel = "Default duration",
+                    noneLabel = "Task est. (30m)",
+                    allowNone = true,
+                    size = TuduPillSize.SM,
+                    fillWidth = true,
+                )
+
+                if (pinned.isNotEmpty()) {
+                    TuduButton(
+                        text = "Pull All ${pinned.size} Pinned Tasks",
+                        style = TuduButtonStyle.PRIMARY_MONOCHROME,
+                        onClick = onPullAllPinned,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+
+                LazyColumn(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (openTasks.isEmpty()) {
+                        item {
+                            BasicText(
+                                text = "No open tasks in Tasks yet. Add a task first.",
+                                style = AppTheme.typography.bodyMd.copy(color = colors.textSecondary),
+                            )
+                        }
+                    } else {
+                        items(openTasks, key = { it.id }) { task ->
+                            val alreadyQueued = task.id in queuedTaskIds
+                            TuduMatteCard(
+                                containerColor = colors.bgSurfaceLow,
+                                accentRailColor = if (task.isPinned) colors.priorityAccent else null,
                             ) {
-                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                    BasicText(
-                                        text = task.title,
-                                        style = AppTheme.typography.titleMd.copy(color = colors.textPrimary),
-                                    )
-                                    val estText = task.estimatedSec?.let {
-                                        "Est ${TaskLifecycleEngine.formatDurationCompact(it.toLong())}"
-                                    } ?: "Default 30m"
-                                    BasicText(
-                                        text = estText,
-                                        style = AppTheme.typography.labelSm.tabular().copy(color = colors.textMuted),
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        BasicText(
+                                            text = task.title,
+                                            style = AppTheme.typography.titleMd.copy(color = colors.textPrimary),
+                                        )
+                                        val estText = task.estimatedSec?.let {
+                                            "Est ${TaskLifecycleEngine.formatDurationCompact(it.toLong())}"
+                                        } ?: "Default 30m"
+                                        BasicText(
+                                            text = estText,
+                                            style = AppTheme.typography.labelSm.tabular().copy(color = colors.textMuted),
+                                        )
+                                    }
+                                    TuduPill(
+                                        onClick = { onPullSingle(task) },
+                                        size = TuduPillSize.SM,
+                                        variant = if (alreadyQueued) TuduPillVariant.TONAL else TuduPillVariant.GLASS,
+                                        label = if (alreadyQueued) "Queued" else "+ Add",
                                     )
                                 }
-                                TuduPill(
-                                    onClick = { onPullSingle(task) },
-                                    size = TuduPillSize.SM,
-                                    variant = if (alreadyQueued) TuduPillVariant.TONAL else TuduPillVariant.GLASS,
-                                    label = if (alreadyQueued) "Queued" else "+ Add",
-                                )
                             }
                         }
                     }

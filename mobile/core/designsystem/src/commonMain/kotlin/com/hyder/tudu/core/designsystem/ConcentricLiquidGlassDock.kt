@@ -3,7 +3,7 @@ package com.hyder.tudu.core.designsystem
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.AnimationSpec
+import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -225,12 +225,12 @@ fun FloatingBottomNavBar(
     )
 
     // Critically damped IntSize/Dp spring prevents negative-size overshoot crashes on mid-flight reversal.
-    val safeSizeSpec: AnimationSpec<IntSize> = if (reducedMotion) {
+    val safeSizeSpec: FiniteAnimationSpec<IntSize> = if (reducedMotion) {
         snap()
     } else {
         spring(dampingRatio = 1.0f, stiffness = 500f)
     }
-    val safeDpSpec: AnimationSpec<Dp> = if (reducedMotion) {
+    val safeDpSpec: FiniteAnimationSpec<Dp> = if (reducedMotion) {
         snap()
     } else {
         spring(dampingRatio = 1.0f, stiffness = 500f)
@@ -367,7 +367,7 @@ fun FloatingBottomNavBar(
                 contentAlignment = Alignment.BottomCenter,
             ) {
                 // Expandable Composer Body inside the same concentric housing with top+bottom progressive depth fade
-                AnimatedVisibility(
+                androidx.compose.animation.AnimatedVisibility(
                     visibleState = composerVisibleState,
                     modifier = Modifier
                         .align(Alignment.TopCenter)
@@ -610,12 +610,12 @@ private fun FloatingNavPill(
     } else {
         TactileTokens.SpacingDp.dockNavHeight.dp
     }
-    val safeSizeSpec: AnimationSpec<IntSize> = if (reducedMotion) {
+    val safeSizeSpec: FiniteAnimationSpec<IntSize> = if (reducedMotion) {
         snap()
     } else {
         spring(dampingRatio = 1.0f, stiffness = 500f)
     }
-    val safeDpSpec: AnimationSpec<Dp> = if (reducedMotion) {
+    val safeDpSpec: FiniteAnimationSpec<Dp> = if (reducedMotion) {
         snap()
     } else {
         spring(dampingRatio = 1.0f, stiffness = 500f)

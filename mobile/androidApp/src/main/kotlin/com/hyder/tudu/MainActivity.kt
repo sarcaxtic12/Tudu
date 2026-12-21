@@ -12,6 +12,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import com.hyder.tudu.app.AndroidAppUpdateBridge
 import com.hyder.tudu.app.AndroidCsvFilePickerBridge
 import com.hyder.tudu.app.AndroidPlatformHaptics
 import com.hyder.tudu.app.TuduApp
@@ -118,6 +119,7 @@ class MainActivity : ComponentActivity() {
             viewProvider = { window?.decorView },
         )
         val haptics = AndroidPlatformHaptics(tactileHapticsEngine)
+        val appUpdateBridge = AndroidAppUpdateBridge(applicationContext)
 
         setContent {
             TuduApp(
@@ -125,6 +127,7 @@ class MainActivity : ComponentActivity() {
                 haptics = haptics,
                 supportsGlassBlur = supportsGlassBlur,
                 tactileHaptics = haptics.tactileEngine,
+                appUpdateBridge = appUpdateBridge,
                 resolveGlassRenderTier = { clarity, reducedTransparency ->
                     rememberAndroidGlassRenderTier(
                         clarity = clarity,

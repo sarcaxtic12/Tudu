@@ -1,5 +1,12 @@
 package com.hyder.tudu.feature.spend
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -28,7 +35,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -37,8 +46,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Popup
-import androidx.compose.ui.window.PopupProperties
 import com.hyder.tudu.core.designsystem.AppTheme
 import com.hyder.tudu.core.designsystem.PillAnimationPreset
 import com.hyder.tudu.core.designsystem.TuduDoublePillSelector
@@ -53,6 +60,10 @@ import com.hyder.tudu.core.designsystem.pillMotionFeedback
 import com.hyder.tudu.data.CORE_SPEND_CATEGORIES
 import com.hyder.tudu.feature.settings.PaymentInstrumentConfig
 import com.hyder.tudu.shared.CurrencyCode
+import com.hyder.tudu.tactile.compose.motion.LocalTactileReducedMotion
+import com.hyder.tudu.tactile.compose.motion.LocalTuduAnimationEngine
+import com.hyder.tudu.tactile.compose.motion.toComposeSpec
+import com.hyder.tudu.tactile.compose.overlay.TuduAnchoredDropdownOverlay
 
 private val DEFAULT_SPEND_ACCOUNTS: List<String> = listOf("CIBC", "Google Wallet", "Cash")
 
@@ -151,7 +162,8 @@ fun SpendComposerCard(
     modifier: Modifier = Modifier,
 ) {
     val colors = AppTheme.colors
-    val density = LocalDensity.current
+    val buttonsMotion = LocalTuduAnimationEngine.current.buttons
+    val reducedMotion = LocalTactileReducedMotion.current || AppTheme.motion.reducedMotion
     val parsedMinor = draft.parsedMinor
     val currency = CurrencyCode.fromWire(draft.currencyCode)
     val activeCategoryLabel = selectedCategory?.takeIf { it.isNotBlank() } ?: CORE_SPEND_CATEGORIES.first()
@@ -166,6 +178,7 @@ fun SpendComposerCard(
         }
     }
     var categoryMenuOpen by remember { mutableStateOf(false) }
+    var categoryAnchorBounds by remember { mutableStateOf(Rect.Zero) }
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -201,7 +214,18 @@ fun SpendComposerCard(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(modifier = Modifier.weight(1f)) {
+            Box(
+                modifier = Modifier
+                    .weight(1.25f)
+                    .onGloballyPositioned { coords ->
+                        if (coords.isAttached) {
+                            val bounds = coords.boundsInRoot()
+                            if (categoryAnchorBounds != bounds) {
+                                categoryAnchorBounds = bounds
+                            }
+                        }
+                    },
+            ) {
                 TuduDoublePillSelector(
                     label = "Category",
                     value = shortCategoryDisplay(activeCategoryLabel),
@@ -209,13 +233,10 @@ fun SpendComposerCard(
                     isCycle = false,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                if (categoryMenuOpen) {
-                    val popupOffsetY = with(density) { (-240).dp.roundToPx() }
-                    Popup(
-                        alignment = Alignment.TopStart,
-                        offset = IntOffset(0, popupOffsetY),
+                if (categoryMenuOpen && categoryAnchorBounds != Rect.Zero) {
+                    TuduAnchoredDropdownOverlay(
+                        anchorBoundsInRoot = categoryAnchorBounds,
                         onDismissRequest = { categoryMenuOpen = false },
-                        properties = PopupProperties(focusable = true),
                     ) {
                         Column(
                             modifier = Modifier
@@ -223,8 +244,9 @@ fun SpendComposerCard(
                                 .heightIn(max = 228.dp)
                                 .liquidGlassSurface(
                                     shape = AppTheme.shapes.popover,
-                                    baseColor = colors.bgSurface1.copy(alpha = 0.98f),
+                                    baseColor = colors.bgSurface1.copy(alpha = 0.90f),
                                     rimColor = colors.borderOutline,
+                                    blurRadius = AppTheme.spacing.dockGlassBlurRadius,
                                 )
                                 .verticalScroll(rememberScrollState())
                                 .padding(vertical = 6.dp),
@@ -266,25 +288,41 @@ fun SpendComposerCard(
                 }
             }
 
-            TuduDoublePillSelector(
-                label = "Account",
-                value = draft.accountLabel.ifBlank { "CIBC" },
-                onClick = {
-                    val currentIdx = accountOptions.indexOf(draft.accountLabel).coerceAtLeast(0)
-                    val nextLabel = accountOptions[(currentIdx + 1) % accountOptions.size]
-                    val matchedInstrument = paymentInstruments.firstOrNull {
-                        "${it.label} ••${it.last4}" == nextLabel
-                    }
-                    onDraftChange {
-                        it.copy(
-                            accountLabel = nextLabel,
-                            paymentInstrumentId = matchedInstrument?.id,
-                        )
+            AnimatedContent(
+                targetState = draft.accountLabel.ifBlank { "CIBC" },
+                modifier = Modifier.weight(0.95f),
+                transitionSpec = {
+                    val spatialSpec = buttonsMotion.releaseSpring.toComposeSpec<IntOffset>(reducedMotion)
+                    val fadeSpec = buttonsMotion.glowSpring.toComposeSpec<Float>(reducedMotion)
+                    if (reducedMotion) {
+                        fadeIn(animationSpec = snap()) togetherWith fadeOut(animationSpec = snap())
+                    } else {
+                        (slideInVertically(animationSpec = spatialSpec) { it / 3 } + fadeIn(animationSpec = fadeSpec)) togetherWith
+                            (slideOutVertically(animationSpec = spatialSpec) { -it / 3 } + fadeOut(animationSpec = fadeSpec))
                     }
                 },
-                isCycle = true,
-                modifier = Modifier.weight(1f),
-            )
+                label = "spendAccountCycle",
+            ) { activeAccountLabel ->
+                TuduDoublePillSelector(
+                    label = "Account",
+                    value = activeAccountLabel,
+                    onClick = {
+                        val currentIdx = accountOptions.indexOf(draft.accountLabel).coerceAtLeast(0)
+                        val nextLabel = accountOptions[(currentIdx + 1) % accountOptions.size]
+                        val matchedInstrument = paymentInstruments.firstOrNull {
+                            "${it.label} ••${it.last4}" == nextLabel
+                        }
+                        onDraftChange {
+                            it.copy(
+                                accountLabel = nextLabel,
+                                paymentInstrumentId = matchedInstrument?.id,
+                            )
+                        }
+                    },
+                    isCycle = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
         }
 
         // 3-col input row: Amount (1fr, decimal numeric, tnum) + Merchant or note (2fr)

@@ -1,10 +1,16 @@
 package com.hyder.tudu.app
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -36,11 +42,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.NavigationBackHandler
@@ -54,11 +62,15 @@ import com.hyder.tudu.core.designsystem.TuduButtonStyle
 import com.hyder.tudu.core.designsystem.TuduChip
 import com.hyder.tudu.core.designsystem.TuduChipStyle
 import com.hyder.tudu.core.designsystem.TuduHapticFeedback
+import com.hyder.tudu.core.designsystem.TuduPill
+import com.hyder.tudu.core.designsystem.TuduPillSize
+import com.hyder.tudu.core.designsystem.TuduPillVariant
 import com.hyder.tudu.core.designsystem.TuduTab
 import com.hyder.tudu.core.designsystem.TuduTheme
 import com.hyder.tudu.core.designsystem.liquidGlassSurface
 import com.hyder.tudu.core.designsystem.rememberDockScrollCollapseState
 import com.hyder.tudu.core.designsystem.resolveIsDarkTheme
+import com.hyder.tudu.core.designsystem.tabular
 import com.hyder.tudu.data.CORE_SPEND_CATEGORIES
 import com.hyder.tudu.feature.focus.BlockEndDecisionSheet
 import com.hyder.tudu.feature.focus.FocusScreen
@@ -91,8 +103,10 @@ import com.hyder.tudu.feature.tasks.TaskComposerDueDateFooterButton
 import com.hyder.tudu.feature.tasks.TaskTapOutcome
 import com.hyder.tudu.feature.tasks.TasksScreen
 import com.hyder.tudu.shared.AppHaptics
+import com.hyder.tudu.shared.AppUpdateBridge
 import com.hyder.tudu.shared.BlockEndAction
 import com.hyder.tudu.shared.HapticCue
+import com.hyder.tudu.shared.NoOpAppUpdateBridge
 import com.hyder.tudu.shared.TaskPriority
 import com.hyder.tudu.tactile.compose.glass.GlassClarity
 import com.hyder.tudu.tactile.compose.glass.GlassRenderTier
@@ -103,10 +117,12 @@ import com.hyder.tudu.tactile.compose.motion.LocalTuduAnimationEngine
 import com.hyder.tudu.tactile.compose.motion.toComposeSpec
 import com.hyder.tudu.tactile.compose.overlay.LocalTuduModalOverlayHost
 import com.hyder.tudu.tactile.compose.overlay.TuduModalOverlayHost
+import com.hyder.tudu.tactile.compose.overlay.TuduOverlayModal
 import com.hyder.tudu.tactile.compose.overlay.rememberTuduModalOverlayController
 import com.hyder.tudu.tactile.haptics.NoOpTactileHapticsEngine
 import com.hyder.tudu.tactile.haptics.TactileHapticsEngine
 import kotlinx.coroutines.delay
+import kotlin.math.roundToInt
 
 private enum class ActiveComposer {
     NONE,
@@ -121,6 +137,7 @@ fun TuduApp(
     supportsGlassBlur: Boolean = true,
     onResolvedDarkThemeChanged: (Boolean) -> Unit = {},
     tactileHaptics: TactileHapticsEngine = NoOpTactileHapticsEngine,
+    @Suppress("UNUSED_PARAMETER") appUpdateBridge: AppUpdateBridge = NoOpAppUpdateBridge,
     resolveGlassRenderTier: @Composable (GlassClarity, Boolean) -> GlassRenderTier = { clarity, reduced ->
         if (reduced || clarity == GlassClarity.SOLID) {
             GlassRenderTier.STATIC_MATTE
@@ -275,7 +292,7 @@ fun TuduApp(
             val isComposerOpen = activeComposer != ActiveComposer.NONE
             val isOnMenuSubpage = selectedTab == TuduTab.MENU && menuState.currentRoute != MenuRoute.ROOT
             val hasBlockingOverlay = isComposerOpen ||
-                modalOverlayController.hasActiveOverlay ||
+                modalOverlayController.hasDimmedOverlay ||
                 tasksState.showArchiveSheet ||
                 spendState.showInboxSheet ||
                 spendState.selectedTransaction != null ||
@@ -301,6 +318,10 @@ fun TuduApp(
                     selectedTab = settledTab
                     scrollCollapse.expand()
                 }
+            }
+            LaunchedEffect(pagerState, backdropState) {
+                snapshotFlow { pagerState.currentPage + pagerState.currentPageOffsetFraction }
+                    .collect { backdropState.notifyContentChanged() }
             }
 
             val modalBlurTarget = AppTheme.spacing.modalBackdropBlurRadius
@@ -330,7 +351,7 @@ fun TuduApp(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .liquidGlassBackdrop(backdropState)
+                    .liquidGlassBackdrop(backdropState, canvasColor = colors.bgCanvas)
                     .then(backdropBlurMod),
             ) {
             HorizontalPager(
@@ -507,89 +528,116 @@ fun TuduApp(
                     }
                 }
 
-                TuduTab.MENU -> when (menuState.currentRoute) {
-                    MenuRoute.ROOT -> MenuScreen(
-                        state = menuState,
-                        onOpenRoute = { menuViewModel.openRoute(it) },
-                        onTriggerServerBackup = { menuViewModel.triggerServerBackup() },
-                    )
-                    MenuRoute.PROFILE -> MenuProfileScreen(
-                        state = menuState,
-                        onSaveProfile = { name, handle, role ->
-                            menuViewModel.saveProfile(name, handle, role)
-                        },
-                        onPickAvatar = { menuViewModel.pickAvatar() },
-                        onBack = { menuViewModel.navigateBack() },
-                    )
-                    MenuRoute.ACCOUNT -> MenuAccountScreen(
-                        state = menuState,
-                        onTriggerServerBackup = { menuViewModel.triggerServerBackup() },
-                        onExportWorkspaceJson = { menuViewModel.exportWorkspaceSnapshotJson() },
-                        onImportWorkspaceJson = { menuViewModel.importWorkspaceSnapshotJson() },
-                        onClearCache = { menuViewModel.clearCache() },
-                        onClearCompletedAndArchive = { syncTombstones ->
-                            menuViewModel.clearCompletedAndArchive(syncTombstones)
-                        },
-                        onResetLocalWorkspace = { menuViewModel.resetLocalWorkspaceAndProfile() },
-                        onRefreshDbSize = { menuViewModel.refreshLocalDbSize() },
-                        onBack = { menuViewModel.navigateBack() },
-                    )
-                    MenuRoute.SELF_HOSTED_SETUP -> MenuSelfHostedSetupScreen(
-                        state = menuState,
-                        onServerUrlChange = { menuViewModel.onServerBaseUrlInput(it) },
-                        onApiTokenChange = { menuViewModel.onApiTokenInput(it) },
-                        onSaveCredentials = { menuViewModel.saveServerCredentials() },
-                        onClearToken = { menuViewModel.clearStoredToken() },
-                        onTestConnection = { menuViewModel.testConnectionHealth() },
-                        onSyncNow = { menuViewModel.syncNow() },
-                        onForceBootstrapResync = { menuViewModel.forceBootstrapResync() },
-                        onBack = { menuViewModel.navigateBack() },
-                    )
-                    MenuRoute.SERVER_CONTROLS -> MenuServerControlsScreen(
-                        state = menuState,
-                        onRefresh = { menuViewModel.refreshServerHealth() },
-                        onRefreshServerHealth = { silent -> menuViewModel.refreshServerHealth(silent = silent) },
-                        onSetRefreshIntervalSeconds = { menuViewModel.setServerRefreshIntervalSeconds(it) },
-                        onSetFanSpeed = { menuViewModel.setServerFanSpeed(it) },
-                        onControlService = { unit, action -> menuViewModel.controlServerService(unit, action) },
-                        onTriggerServerBackup = { menuViewModel.triggerServerBackup() },
-                        onRestartTudu = { menuViewModel.restartTuduServer(it) },
-                        onRebootServer = { menuViewModel.rebootHostServer(it) },
-                        onShutdownServer = { menuViewModel.shutdownHostServer(it) },
-                        onBack = { menuViewModel.navigateBack() },
-                    )
-                    MenuRoute.PREFERENCES -> MenuPreferencesScreen(
-                        state = menuState,
-                        onSelectReminderPreset = { menuViewModel.setDefaultReminderPreset(it) },
-                        onToggleAutoOrderByPriority = { menuViewModel.setAutoOrderByPriority(it) },
-                        onToggleArchiveYesterday = { menuViewModel.setArchiveYesterdayAtMidnight(it) },
-                        onSelectCutoffHour = { menuViewModel.setLogicalDayCutoffHour(it) },
-                        onAddBaseTag = { menuViewModel.addBaseTag(it) },
-                        onRemoveBaseTag = { menuViewModel.removeBaseTag(it) },
-                        onSelectScheduleMode = { menuViewModel.setDefaultSegmentationMode(it) },
-                        onSelectWorkBlockMinutes = { menuViewModel.setDefaultWorkBlockMinutes(it) },
-                        onSelectBreakIntervalMinutes = { menuViewModel.setDefaultBreakIntervalMinutes(it) },
-                        onSelectLateStartGraceMinutes = { menuViewModel.setLateStartThreshold(it) },
-                        onSelectLateStartDefaultAction = { menuViewModel.setLateStartDefaultAction(it) },
-                        onBack = { menuViewModel.navigateBack() },
-                    )
-                    MenuRoute.SETTINGS -> MenuSettingsScreen(
-                        state = menuState,
-                        onSelectMenuStyle = { menuViewModel.setMenuStyle(it) },
-                        onSelectPolarity = { menuViewModel.setPolarity(it) },
-                        onSetGlassClarity = { menuViewModel.setGlassClarity(it) },
-                        onToggleHighContrast = { menuViewModel.setHighContrast(it) },
-                        onToggleReducedMotion = { menuViewModel.setReducedMotion(it) },
-                        onToggleReducedTransparency = { menuViewModel.setReducedTransparency(it) },
-                        onToggleHapticsAndChimes = { menuViewModel.setHapticsAndChimes(it) },
-                        onToggleDockBadgeCounts = { menuViewModel.setDockBadgeCounts(it) },
-                        onRefreshPermissions = { menuViewModel.refreshPermissions() },
-                        onOpenNotificationAccess = { menuViewModel.openNotificationAccessSettings() },
-                        onOpenExactAlarms = { menuViewModel.openExactAlarmSettings() },
-                        onRequestNotifications = { menuViewModel.requestNotificationsPermission() },
-                        onOpenBatteryOptimization = { menuViewModel.openBatteryOptimizationSettings() },
-                        onBack = { menuViewModel.navigateBack() },
-                    )
+                TuduTab.MENU -> AnimatedContent(
+                    targetState = menuState.currentRoute,
+                    transitionSpec = {
+                        val pagesMotion = animationEngine.pages
+                        val slideSpec = pagesMotion.navLensSpring.toComposeSpec<IntOffset>(menuState.reducedMotion)
+                        val fadeSpec = pagesMotion.contentFadeSpring.toComposeSpec<Float>(menuState.reducedMotion)
+                        val enteringSubpage = initialState == MenuRoute.ROOT && targetState != MenuRoute.ROOT
+                        val returningToRoot = targetState == MenuRoute.ROOT && initialState != MenuRoute.ROOT
+                        when {
+                            enteringSubpage -> {
+                                (slideInHorizontally(animationSpec = slideSpec) { width -> width / 3 } + fadeIn(animationSpec = fadeSpec)) togetherWith
+                                    (slideOutHorizontally(animationSpec = slideSpec) { width -> -width / 4 } + fadeOut(animationSpec = fadeSpec))
+                            }
+                            returningToRoot -> {
+                                (slideInHorizontally(animationSpec = slideSpec) { width -> -width / 4 } + fadeIn(animationSpec = fadeSpec)) togetherWith
+                                    (slideOutHorizontally(animationSpec = slideSpec) { width -> width / 3 } + fadeOut(animationSpec = fadeSpec))
+                            }
+                            else -> {
+                                fadeIn(animationSpec = fadeSpec) togetherWith fadeOut(animationSpec = fadeSpec)
+                            }
+                        }
+                    },
+                    label = "menuRouteTransition",
+                ) { route ->
+                    when (route) {
+                        MenuRoute.ROOT -> MenuScreen(
+                            state = menuState,
+                            onOpenRoute = { menuViewModel.openRoute(it) },
+                            onTriggerServerBackup = { menuViewModel.triggerServerBackup() },
+                        )
+                        MenuRoute.PROFILE -> MenuProfileScreen(
+                            state = menuState,
+                            onSaveProfile = { name, handle, role ->
+                                menuViewModel.saveProfile(name, handle, role)
+                            },
+                            onPickAvatar = { menuViewModel.pickAvatar() },
+                            onBack = { menuViewModel.navigateBack() },
+                        )
+                        MenuRoute.ACCOUNT -> MenuAccountScreen(
+                            state = menuState,
+                            onTriggerServerBackup = { menuViewModel.triggerServerBackup() },
+                            onExportWorkspaceJson = { menuViewModel.exportWorkspaceSnapshotJson() },
+                            onImportWorkspaceJson = { menuViewModel.importWorkspaceSnapshotJson() },
+                            onClearCache = { menuViewModel.clearCache() },
+                            onClearCompletedAndArchive = { syncTombstones ->
+                                menuViewModel.clearCompletedAndArchive(syncTombstones)
+                            },
+                            onResetLocalWorkspace = { menuViewModel.resetLocalWorkspaceAndProfile() },
+                            onRefreshDbSize = { menuViewModel.refreshLocalDbSize() },
+                            onBack = { menuViewModel.navigateBack() },
+                        )
+                        MenuRoute.SELF_HOSTED_SETUP -> MenuSelfHostedSetupScreen(
+                            state = menuState,
+                            onServerUrlChange = { menuViewModel.onServerBaseUrlInput(it) },
+                            onApiTokenChange = { menuViewModel.onApiTokenInput(it) },
+                            onSaveCredentials = { menuViewModel.saveServerCredentials() },
+                            onClearToken = { menuViewModel.clearStoredToken() },
+                            onTestConnection = { menuViewModel.testConnectionHealth() },
+                            onSyncNow = { menuViewModel.syncNow() },
+                            onForceBootstrapResync = { menuViewModel.forceBootstrapResync() },
+                            onBack = { menuViewModel.navigateBack() },
+                        )
+                        MenuRoute.SERVER_CONTROLS -> MenuServerControlsScreen(
+                            state = menuState,
+                            onRefresh = { menuViewModel.refreshServerHealth() },
+                            onRefreshServerHealth = { silent -> menuViewModel.refreshServerHealth(silent = silent) },
+                            onSetRefreshIntervalSeconds = { menuViewModel.setServerRefreshIntervalSeconds(it) },
+                            onSetFanSpeed = { menuViewModel.setServerFanSpeed(it) },
+                            onControlService = { unit, action -> menuViewModel.controlServerService(unit, action) },
+                            onTriggerServerBackup = { menuViewModel.triggerServerBackup() },
+                            onRestartTudu = { menuViewModel.restartTuduServer(it) },
+                            onRebootServer = { menuViewModel.rebootHostServer(it) },
+                            onShutdownServer = { menuViewModel.shutdownHostServer(it) },
+                            onBack = { menuViewModel.navigateBack() },
+                        )
+                        MenuRoute.PREFERENCES -> MenuPreferencesScreen(
+                            state = menuState,
+                            onSelectReminderPreset = { menuViewModel.setDefaultReminderPreset(it) },
+                            onToggleAutoOrderByPriority = { menuViewModel.setAutoOrderByPriority(it) },
+                            onToggleArchiveYesterday = { menuViewModel.setArchiveYesterdayAtMidnight(it) },
+                            onSelectCutoffHour = { menuViewModel.setLogicalDayCutoffHour(it) },
+                            onAddBaseTag = { menuViewModel.addBaseTag(it) },
+                            onRemoveBaseTag = { menuViewModel.removeBaseTag(it) },
+                            onSelectScheduleMode = { menuViewModel.setDefaultSegmentationMode(it) },
+                            onSelectWorkBlockMinutes = { menuViewModel.setDefaultWorkBlockMinutes(it) },
+                            onSelectBreakIntervalMinutes = { menuViewModel.setDefaultBreakIntervalMinutes(it) },
+                            onSelectLateStartGraceMinutes = { menuViewModel.setLateStartThreshold(it) },
+                            onSelectLateStartDefaultAction = { menuViewModel.setLateStartDefaultAction(it) },
+                            onBack = { menuViewModel.navigateBack() },
+                        )
+                        MenuRoute.SETTINGS -> MenuSettingsScreen(
+                            state = menuState,
+                            onSelectMenuStyle = { menuViewModel.setMenuStyle(it) },
+                            onSelectPolarity = { menuViewModel.setPolarity(it) },
+                            onSetGlassClarity = { menuViewModel.setGlassClarity(it) },
+                            onToggleHighContrast = { menuViewModel.setHighContrast(it) },
+                            onToggleReducedMotion = { menuViewModel.setReducedMotion(it) },
+                            onToggleReducedTransparency = { menuViewModel.setReducedTransparency(it) },
+                            onToggleHapticsAndChimes = { menuViewModel.setHapticsAndChimes(it) },
+                            onToggleDockBadgeCounts = { menuViewModel.setDockBadgeCounts(it) },
+                            onRefreshPermissions = { menuViewModel.refreshPermissions() },
+                            onOpenNotificationAccess = { menuViewModel.openNotificationAccessSettings() },
+                            onOpenExactAlarms = { menuViewModel.openExactAlarmSettings() },
+                            onRequestNotifications = { menuViewModel.requestNotificationsPermission() },
+                            onOpenBatteryOptimization = { menuViewModel.openBatteryOptimizationSettings() },
+                            onCheckForUpdates = { menuViewModel.checkForUpdates(manual = true) },
+                            onInstallUpdate = { menuViewModel.installAvailableUpdate(appUpdateBridge) },
+                            onBack = { menuViewModel.navigateBack() },
+                        )
+                    }
                 }
             }
             }
@@ -622,6 +670,7 @@ fun TuduApp(
                                     shape = AppTheme.shapes.pill,
                                     baseColor = colors.bgSurface2.copy(alpha = 0.92f),
                                     rimColor = colors.borderGlassRim,
+                                    blurRadius = AppTheme.spacing.dockGlassBlurRadius,
                                 )
                                 .padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -736,11 +785,15 @@ fun TuduApp(
                 emptyMap()
             }
 
+            val dockMotion = animationEngine.dockComposer
+            val dockEnterSlideSpec = dockMotion.expandSpring.toComposeSpec<IntOffset>(menuState.reducedMotion)
+            val dockExitSlideSpec = dockMotion.collapseSpring.toComposeSpec<IntOffset>(menuState.reducedMotion)
+            val dockFadeSpec = dockMotion.fadeSpring.toComposeSpec<Float>(menuState.reducedMotion)
             val showFloatingDock = !(isOnMenuSubpage && !isComposerOpen)
             AnimatedVisibility(
                 visible = showFloatingDock,
-                enter = fadeIn(animationSpec = composerScrimFadeSpec),
-                exit = fadeOut(animationSpec = composerScrimFadeSpec),
+                enter = slideInVertically(animationSpec = dockEnterSlideSpec) { it } + fadeIn(animationSpec = dockFadeSpec),
+                exit = slideOutVertically(animationSpec = dockExitSlideSpec) { it } + fadeOut(animationSpec = dockFadeSpec),
                 modifier = Modifier.align(Alignment.BottomCenter),
             ) {
                 FloatingBottomNavBar(
@@ -777,6 +830,10 @@ fun TuduApp(
                         onActiveTimerClick = {
                             activeComposer = ActiveComposer.NONE
                             selectedTab = TuduTab.FOCUS
+                        },
+                        pagerProgress = {
+                            (pagerState.currentPage + pagerState.currentPageOffsetFraction)
+                                .coerceIn(0f, (TuduTab.entries.size - 1).toFloat())
                         },
                         composerContent = when (activeComposer) {
                             ActiveComposer.TASK -> {
@@ -1062,6 +1119,125 @@ fun TuduApp(
                 )
             }
 
+            // In-App Update Available Modal
+            val availableUpdate = menuState.availableUpdate
+            if (availableUpdate != null &&
+                !availableUpdate.version.isNullOrBlank() &&
+                menuState.dismissedUpdateVersion != availableUpdate.version
+            ) {
+                TuduOverlayModal(
+                    onDismissRequest = { menuViewModel.dismissUpdatePrompt() },
+                ) {
+                    val isDownloading = menuState.updateDownloadProgress != null
+                    val progressFraction = (menuState.updateDownloadProgress ?: 0f).coerceIn(0f, 1f)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp)
+                            .liquidGlassSurface(
+                                shape = AppTheme.shapes.sheetOuter,
+                                baseColor = colors.bgSurface1.copy(alpha = 0.90f),
+                                rimColor = colors.borderOutline,
+                                borderWidth = 1.dp,
+                                blurRadius = AppTheme.spacing.dockGlassBlurRadius,
+                            )
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = {},
+                            )
+                            .padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            BasicText(
+                                text = "Update available",
+                                style = AppTheme.typography.headlineSm.copy(color = colors.textPrimary),
+                            )
+                            TuduChip(
+                                text = "v${availableUpdate.version}",
+                                style = TuduChipStyle.GLASS_PILL,
+                            )
+                        }
+
+                        availableUpdate.notes?.trim()?.takeIf { it.isNotEmpty() }?.let { notes ->
+                            BasicText(
+                                text = notes,
+                                style = AppTheme.typography.bodySm.copy(color = colors.textSecondary),
+                            )
+                        }
+
+                        if (isDownloading) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    BasicText(
+                                        text = "Downloading update…",
+                                        style = AppTheme.typography.labelSm.copy(color = colors.textSecondary),
+                                    )
+                                    BasicText(
+                                        text = "${(progressFraction * 100f).roundToInt()}%",
+                                        style = AppTheme.typography.labelSm.tabular().copy(color = colors.textPrimary),
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(6.dp)
+                                        .clip(CircleShape)
+                                        .background(colors.bgSurface2, CircleShape),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth(progressFraction.coerceAtLeast(0.02f))
+                                            .height(6.dp)
+                                            .clip(CircleShape)
+                                            .background(colors.primaryAction, CircleShape),
+                                    )
+                                }
+                            }
+                        }
+
+                        menuState.updateError?.takeIf { it.isNotBlank() }?.let { err ->
+                            BasicText(
+                                text = err,
+                                style = AppTheme.typography.bodySm.copy(color = colors.alertAccent),
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            TuduPill(
+                                onClick = { menuViewModel.dismissUpdatePrompt() },
+                                size = TuduPillSize.MD,
+                                variant = TuduPillVariant.GHOST,
+                                label = "Later",
+                            )
+                            TuduPill(
+                                onClick = { menuViewModel.installAvailableUpdate(appUpdateBridge) },
+                                size = TuduPillSize.MD,
+                                variant = TuduPillVariant.PRIMARY,
+                                label = "Update now",
+                                enabled = !isDownloading,
+                            )
+                        }
+                    }
+                }
+            }
+
             // Root-scoped Modal Overlay Host (renders DatePicker, TimePicker & dialogs above viewport & dock)
             TuduModalOverlayHost(
                 controller = modalOverlayController,
@@ -1107,6 +1283,7 @@ private fun MerchantCategoryRuleEditorSheet(
                     shape = AppTheme.shapes.sheetTop,
                     baseColor = colors.bgSurface1.copy(alpha = 0.96f),
                     rimColor = colors.borderGlassRim,
+                    blurRadius = AppTheme.spacing.dockGlassBlurRadius,
                 )
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },

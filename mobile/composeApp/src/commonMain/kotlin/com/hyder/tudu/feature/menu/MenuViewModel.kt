@@ -10,9 +10,13 @@ import com.hyder.tudu.data.SpendRepository
 import com.hyder.tudu.data.UserSettingsRepository
 import com.hyder.tudu.feature.settings.PaymentInstrumentConfig
 import com.hyder.tudu.shared.AppPreferencesStore
+import com.hyder.tudu.shared.AppUpdateBridge
+import com.hyder.tudu.shared.AppUpdateInstallResult
 import com.hyder.tudu.shared.AvatarPickerBridge
 import com.hyder.tudu.shared.CsvFilePickerBridge
 import com.hyder.tudu.shared.LateStartDefaultAction
+import com.hyder.tudu.shared.LatestReleaseInfo
+import com.hyder.tudu.shared.NoOpAppUpdateBridge
 import com.hyder.tudu.shared.NoOpAvatarPickerBridge
 import com.hyder.tudu.shared.NoOpWorkspaceSnapshotBridge
 import com.hyder.tudu.shared.OsPermissionsStatus
@@ -20,6 +24,7 @@ import com.hyder.tudu.shared.PlatformPermissionsBridge
 import com.hyder.tudu.shared.ReminderPreset
 import com.hyder.tudu.shared.ScheduleMode
 import com.hyder.tudu.shared.SecureTokenStore
+import com.hyder.tudu.shared.SemverComparator
 import com.hyder.tudu.shared.ServerHealthReport
 import com.hyder.tudu.shared.SyncTrigger
 import com.hyder.tudu.shared.Temporal
@@ -31,6 +36,7 @@ import com.hyder.tudu.shared.WorkspaceSnapshotBridge
 import com.hyder.tudu.shared.sync.MutableServerEndpointProvider
 import com.hyder.tudu.shared.sync.TuduSyncApiClient
 import com.hyder.tudu.tactile.compose.glass.GlassClarity
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -126,6 +132,13 @@ data class MenuUiState(
     val showRawLogSheet: Boolean = false,
     val rawLogLoading: Boolean = false,
     val rawLogEntries: List<RawCaptureLogEntry> = emptyList(),
+    // App Updates
+    val availableUpdate: LatestReleaseInfo? = null,
+    val dismissedUpdateVersion: String? = null,
+    val updateCheckInProgress: Boolean = false,
+    val updateStatusMessage: String? = null,
+    val updateDownloadProgress: Float? = null,
+    val updateError: String? = null,
     val statusBanner: String? = null,
 ) {
     val resolvedDisplayName: String
@@ -210,6 +223,7 @@ class MenuViewModel(
     private val csvFilePicker: CsvFilePickerBridge? = null,
     private val clockUtcMs: () -> Long = { Clock.System.now().toEpochMilliseconds() },
     private val tzIanaProvider: () -> String = { Temporal.DEFAULT_TZ_IANA },
+    private val appUpdateBridge: AppUpdateBridge = NoOpAppUpdateBridge,
 ) {
     private var explicitReducedMotionOverride: Boolean? = preferencesStore?.load()?.reducedMotionOverride
     private val settingsWriteMutex = Mutex()
@@ -222,6 +236,7 @@ class MenuViewModel(
         observeUserSettings()
         observePendingSyncOutbox()
         probeServerConnectionSilently()
+        checkForUpdates(manual = false)
     }
 
     private fun loadInitialState(): MenuUiState {
@@ -323,6 +338,167 @@ class MenuViewModel(
 
     fun dismissStatusBanner() {
         _uiState.update { it.copy(statusBanner = null) }
+    }
+
+    // --- In-App Updates ---
+
+    fun checkForUpdates(manual: Boolean = false) {
+        if (_uiState.value.updateCheckInProgress) return
+        val baseUrl = endpointProvider?.getBaseUrl()?.trim().orEmpty()
+        val token = tokenStore?.getApiToken()?.trim().orEmpty()
+        if (baseUrl.isBlank() || token.isBlank()) {
+            if (manual) {
+                _uiState.update {
+                    it.copy(
+                        updateStatusMessage = "Connect your server first",
+                        updateError = null,
+                    )
+                }
+            }
+            return
+        }
+        val client = healthClientFactory()
+        if (client == null) {
+            if (manual) {
+                _uiState.update {
+                    it.copy(
+                        updateStatusMessage = "Connect your server first",
+                        updateError = null,
+                    )
+                }
+            }
+            return
+        }
+
+        _uiState.update {
+            it.copy(
+                updateCheckInProgress = true,
+                updateError = if (manual) null else it.updateError,
+            )
+        }
+
+        scope.launch {
+            try {
+                val release = client.fetchLatestRelease(baseUrl = baseUrl, token = token)
+                val isNewer = release.available && SemverComparator.isNewer(
+                    currentVersion = AppBuildInfo.VERSION_NAME,
+                    candidateVersion = release.version,
+                )
+                if (isNewer) {
+                    _uiState.update { cur ->
+                        cur.copy(
+                            updateCheckInProgress = false,
+                            availableUpdate = release,
+                            dismissedUpdateVersion = if (manual) null else cur.dismissedUpdateVersion,
+                            updateStatusMessage = "Update available: v${release.version}",
+                            updateError = null,
+                        )
+                    }
+                } else if (manual) {
+                    _uiState.update { cur ->
+                        cur.copy(
+                            updateCheckInProgress = false,
+                            availableUpdate = null,
+                            updateStatusMessage = "Up to date (v${AppBuildInfo.VERSION_NAME})",
+                            updateError = null,
+                        )
+                    }
+                } else {
+                    _uiState.update { cur ->
+                        cur.copy(
+                            updateCheckInProgress = false,
+                            availableUpdate = null,
+                        )
+                    }
+                }
+            } catch (c: CancellationException) {
+                _uiState.update { it.copy(updateCheckInProgress = false) }
+                throw c
+            } catch (e: Exception) {
+                _uiState.update { cur ->
+                    cur.copy(
+                        updateCheckInProgress = false,
+                        updateError = if (manual) (e.message ?: "Could not check for updates") else cur.updateError,
+                    )
+                }
+            } finally {
+                client.close()
+            }
+        }
+    }
+
+    fun dismissUpdatePrompt() {
+        _uiState.update { cur ->
+            cur.copy(
+                dismissedUpdateVersion = cur.availableUpdate?.version,
+                updateError = null,
+            )
+        }
+    }
+
+    fun installAvailableUpdate(bridge: AppUpdateBridge = appUpdateBridge) {
+        if (_uiState.value.updateDownloadProgress != null) return
+        val release = _uiState.value.availableUpdate ?: return
+        val baseUrl = endpointProvider?.getBaseUrl()?.trim().orEmpty()
+        val token = tokenStore?.getApiToken()?.trim().orEmpty()
+        if (baseUrl.isBlank() || token.isBlank()) {
+            _uiState.update { it.copy(updateError = "Connect your server first") }
+            return
+        }
+        val apkUrl = TuduSyncApiClient.latestReleaseApkUrl(baseUrl)
+        _uiState.update {
+            it.copy(
+                updateDownloadProgress = 0f,
+                updateError = null,
+                updateStatusMessage = "Downloading update...",
+            )
+        }
+        scope.launch {
+            val result = try {
+                bridge.downloadAndInstall(
+                    apkUrl = apkUrl,
+                    bearerToken = token,
+                    expectedSha256 = release.sha256,
+                    onProgress = { progress ->
+                        val clamped = progress.coerceIn(0f, 1f)
+                        _uiState.update { cur -> cur.copy(updateDownloadProgress = clamped) }
+                    },
+                )
+            } catch (c: CancellationException) {
+                _uiState.update { it.copy(updateDownloadProgress = null) }
+                throw c
+            } catch (e: Exception) {
+                AppUpdateInstallResult.Failed(e.message ?: "Update download failed")
+            }
+
+            when (result) {
+                AppUpdateInstallResult.InstallerLaunched -> {
+                    _uiState.update {
+                        it.copy(
+                            updateDownloadProgress = null,
+                            updateStatusMessage = "Installer opened",
+                            updateError = null,
+                        )
+                    }
+                }
+                AppUpdateInstallResult.PermissionRequired -> {
+                    _uiState.update {
+                        it.copy(
+                            updateDownloadProgress = null,
+                            updateError = "Allow installs from Tudu in Android Settings, then tap Update now again.",
+                        )
+                    }
+                }
+                is AppUpdateInstallResult.Failed -> {
+                    _uiState.update {
+                        it.copy(
+                            updateDownloadProgress = null,
+                            updateError = result.message,
+                        )
+                    }
+                }
+            }
+        }
     }
 
     fun refreshLocalDbSize() {

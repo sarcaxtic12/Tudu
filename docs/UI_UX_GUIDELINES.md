@@ -9,9 +9,11 @@ Concise operational contract for every mobile screen in `mobile/composeApp` and 
 Always call `:tactile:*` and `:core:designsystem` primitives — never hand-craft ad-hoc pill borders, toggles, dropdowns, sliders, modals, chip rows, or settings rows in `composeApp` or feature modules:
 
 - `TuduPill` — interactive or status pill surface (`SM=32dp`, `MD=40dp`, `LG=48dp`, `FAB=56dp`; variants `GLASS`, `PRIMARY`, `TONAL`, `OUTLINED`, `DANGER`, `GHOST`).
-- `TuduDropdown` / `TuduDropdownPill` — option selector backed by a translucent tinted menu (`popover` `16dp`); full-width dropdowns use `spreadContent` for left-label / right-chevron alignment.
-- `TuduDatePickerField` / `TuduDatePickerModal` — universal date selection field and modal picker (no raw date text fields), with directional month slide, `0.97f` depth scale, fade, and spring-gliding day selection indicator.
-- `TuduTimePickerField` / `TuduTimePickerModal` — universal time selection field and modal picker (no raw time text fields).
+- `TuduDropdown` / `TuduDropdownPill` — option selector anchored inside `TuduModalOverlayHost` (`TuduAnchoredDropdownOverlay`) for real frosted blur and spring animation (`popover` `16dp`); full-width dropdowns use `spreadContent` for left-label / right-chevron alignment.
+- `TuduDatePickerField` / `TuduDatePickerModal` — universal date selection field and modal picker (no raw date text fields), with directional month slide, `0.97f` depth scale, fade, spring-gliding day selection indicator, and a unified bottom-left `Clear` text button.
+- `TuduTimePickerField` / `TuduTimePickerModal` — universal time selection field and modal picker with 3 quick presets (`9:00 AM`, `2:00 PM`, `6:00 PM`), editable Hour/Minute fields with a pixel-centered colon, and a unified bottom-left `Clear` text button.
+- Custom Reminder units use plain-language labels (`min before` / `hr before` / `day before`).
+- `PullTasksPickerSheet` — floating concentric glass picker sheet rendered through `TuduModalOverlayHost`.
 - `TuduFrostedGlassSurface` — live frosted glass backdrop surface powered by the `:tactile:compose` 4-tier AGSL/SkSL pipeline (`HIGH` → `BALANCED` → `FROSTED_BLUR` → `STATIC_MATTE`), `LiquidGlassBackdropState`, `AndroidGlassEnvironment`, and Light Porcelain APCA scrim floors (`0.82` regular / `0.86` adaptive / `0.90` tinted / `0.98` solid).
 - `TuduModalOverlayHost` / `TuduOverlayModal` (`LocalTuduModalOverlayHost`) — root-scoped glass modal/picker/dialog host rendering overlays as siblings above the live glass backdrop with `NavigationBackHandler` predictive back.
 - `TuduAnimationEngine` (`LocalTuduAnimationEngine`) — centralized single-source-of-truth motion engine with 8 categories (`buttons`, `pages`, `popups`, `dockComposer`, `calendar`, `lists`, `numerics`, `feedback`).

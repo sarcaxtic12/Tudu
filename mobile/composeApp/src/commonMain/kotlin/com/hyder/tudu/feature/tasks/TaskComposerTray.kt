@@ -1,6 +1,9 @@
 package com.hyder.tudu.feature.tasks
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -22,6 +25,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
@@ -36,18 +40,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Popup
-import androidx.compose.ui.window.PopupProperties
 import com.hyder.tudu.core.designsystem.AppTheme
 import com.hyder.tudu.core.designsystem.PillAnimationPreset
 import com.hyder.tudu.core.designsystem.TuduDatePickerField
@@ -71,6 +75,10 @@ import com.hyder.tudu.shared.RecurrenceFrequency
 import com.hyder.tudu.shared.ReminderOffsetUnit
 import com.hyder.tudu.shared.ReminderPreset
 import com.hyder.tudu.shared.TaskPriority
+import com.hyder.tudu.tactile.compose.motion.LocalTactileReducedMotion
+import com.hyder.tudu.tactile.compose.motion.LocalTuduAnimationEngine
+import com.hyder.tudu.tactile.compose.motion.toComposeSpec
+import com.hyder.tudu.tactile.compose.overlay.TuduAnchoredDropdownOverlay
 
 private val FOCUS_PRESET_MINUTES = listOf(15, 25, 45, 60)
 
@@ -151,7 +159,15 @@ fun TaskComposerCard(
     modifier: Modifier = Modifier,
 ) {
     val colors = AppTheme.colors
+    val reducedMotion = LocalTactileReducedMotion.current || AppTheme.motion.reducedMotion
+    val dockFadeSpec = LocalTuduAnimationEngine.current.dockComposer.fadeSpring.toComposeSpec<Float>(reducedMotion)
+    val expandShrinkSpec: FiniteAnimationSpec<IntSize> = if (reducedMotion) {
+        snap()
+    } else {
+        spring(dampingRatio = 1.0f, stiffness = 500f)
+    }
     var priorityMenuOpen by remember { mutableStateOf(false) }
+    var priorityAnchorBounds by remember { mutableStateOf(Rect.Zero) }
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -190,7 +206,18 @@ fun TaskComposerCard(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(modifier = Modifier.weight(1f)) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .onGloballyPositioned { coords ->
+                        if (coords.isAttached) {
+                            val bounds = coords.boundsInRoot()
+                            if (priorityAnchorBounds != bounds) {
+                                priorityAnchorBounds = bounds
+                            }
+                        }
+                    },
+            ) {
                 val (pBg, pFg) = when (state.priority) {
                     TaskPriority.HIGH -> colors.priorityContainer to colors.priorityAccent
                     TaskPriority.MEDIUM -> colors.slateContainer to colors.slateFocus
@@ -205,21 +232,19 @@ fun TaskComposerCard(
                     valueContentColor = pFg,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                if (priorityMenuOpen) {
-                    val offsetY = with(LocalDensity.current) { 46.dp.roundToPx() }
-                    Popup(
-                        alignment = Alignment.TopStart,
-                        offset = IntOffset(0, offsetY),
+                if (priorityMenuOpen && priorityAnchorBounds != Rect.Zero) {
+                    TuduAnchoredDropdownOverlay(
+                        anchorBoundsInRoot = priorityAnchorBounds,
                         onDismissRequest = { priorityMenuOpen = false },
-                        properties = PopupProperties(focusable = true),
                     ) {
                         Column(
                             modifier = Modifier
                                 .width(176.dp)
                                 .liquidGlassSurface(
                                     shape = AppTheme.shapes.popover,
-                                    baseColor = colors.bgSurface2.copy(alpha = 0.96f),
+                                    baseColor = colors.bgSurface2.copy(alpha = 0.90f),
                                     rimColor = colors.borderOutline,
+                                    blurRadius = AppTheme.spacing.dockGlassBlurRadius,
                                 )
                                 .padding(6.dp),
                             verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -292,8 +317,8 @@ fun TaskComposerCard(
         // D1+ Inline Due Date & Reminder Expansion (Stitch screens 04 & 05)
         AnimatedVisibility(
             visible = !state.isFullHeight && state.isDueDateReminderExpanded,
-            enter = expandVertically() + fadeIn(),
-            exit = shrinkVertically() + fadeOut(),
+            enter = expandVertically(animationSpec = expandShrinkSpec) + fadeIn(animationSpec = dockFadeSpec),
+            exit = shrinkVertically(animationSpec = expandShrinkSpec) + fadeOut(animationSpec = dockFadeSpec),
         ) {
             Column(
                 modifier = Modifier.fillMaxWidth(),
@@ -378,8 +403,8 @@ fun TaskComposerCard(
         // D2 Advanced & Edit Mode Content (Stitch screens 06, 11, 12)
         AnimatedVisibility(
             visible = state.isFullHeight,
-            enter = expandVertically() + fadeIn(),
-            exit = shrinkVertically() + fadeOut(),
+            enter = expandVertically(animationSpec = expandShrinkSpec) + fadeIn(animationSpec = dockFadeSpec),
+            exit = shrinkVertically(animationSpec = expandShrinkSpec) + fadeOut(animationSpec = dockFadeSpec),
         ) {
             Column(
                 modifier = Modifier.fillMaxWidth(),
@@ -656,6 +681,7 @@ fun TaskComposerCard(
                                 CompactOptionPill(
                                     label = unit.label,
                                     selected = active,
+                                    compactInline = true,
                                     onClick = {
                                         onUpdateFocusDurationCustom(
                                             state.focusDurationValueInput.ifEmpty { "1" },
@@ -822,14 +848,16 @@ private fun CustomReminderOffsetRow(
 ) {
     val colors = AppTheme.colors
     var textValue by remember(value) { mutableStateOf(value.toString()) }
+    var unitMenuOpen by remember { mutableStateOf(false) }
+    var unitAnchorBounds by remember { mutableStateOf(Rect.Zero) }
 
     Row(
         modifier = modifier
-            .defaultMinSize(minHeight = 38.dp)
+            .height(40.dp)
             .clip(CircleShape)
             .background(colors.bgSurface1, CircleShape)
             .border(1.dp, colors.borderOutline, CircleShape)
-            .padding(start = 10.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+            .padding(start = 10.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -847,16 +875,80 @@ private fun CustomReminderOffsetRow(
             cursorBrush = SolidColor(colors.textPrimary),
             modifier = Modifier.width(34.dp),
         )
-        TuduDropdown(
-            selected = unit,
-            options = ReminderOffsetUnit.entries,
-            optionLabel = { "${it.label} pre" },
-            onSelect = { chosen -> if (chosen != null) onUnitChange(chosen) },
-            openUpward = true,
-            size = TuduPillSize.SM,
-            variant = TuduPillVariant.GHOST,
-            modifier = Modifier.weight(1f),
-        )
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .onGloballyPositioned { coords ->
+                    if (coords.isAttached) {
+                        val bounds = coords.boundsInRoot()
+                        if (unitAnchorBounds != bounds) {
+                            unitAnchorBounds = bounds
+                        }
+                    }
+                },
+        ) {
+            TuduPill(
+                onClick = { unitMenuOpen = !unitMenuOpen },
+                size = TuduPillSize.SM,
+                variant = TuduPillVariant.GHOST,
+                label = "${unit.label} before",
+                trailingGlyph = TuduIconGlyph.CHEVRON_DOWN,
+                fillWidth = true,
+                spreadContent = true,
+                compactVerticalApron = true,
+                selected = unitMenuOpen,
+            )
+            if (unitMenuOpen && unitAnchorBounds != Rect.Zero) {
+                TuduAnchoredDropdownOverlay(
+                    anchorBoundsInRoot = unitAnchorBounds,
+                    onDismissRequest = { unitMenuOpen = false },
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .width(156.dp)
+                            .liquidGlassSurface(
+                                shape = AppTheme.shapes.popover,
+                                baseColor = colors.bgSurface2.copy(alpha = 0.90f),
+                                rimColor = colors.borderOutline,
+                                blurRadius = AppTheme.spacing.dockGlassBlurRadius,
+                            )
+                            .padding(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        ReminderOffsetUnit.entries.forEach { option ->
+                            val isSelected = option == unit
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = 40.dp)
+                                    .clip(AppTheme.shapes.subCard)
+                                    .background(
+                                        if (isSelected) colors.bgSurface3 else colors.bgSurface2.copy(alpha = 0f),
+                                        AppTheme.shapes.subCard,
+                                    )
+                                    .clickable(role = Role.Button) {
+                                        unitMenuOpen = false
+                                        onUnitChange(option)
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                BasicText(
+                                    text = "${option.label} before",
+                                    style = AppTheme.typography.bodyMd.copy(
+                                        color = if (isSelected) colors.textPrimary else colors.textSecondary,
+                                    ),
+                                )
+                                if (isSelected) {
+                                    TuduIcon(glyph = TuduIconGlyph.CHECK, tint = colors.textPrimary, size = 14.dp)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -867,6 +959,7 @@ private fun CompactOptionPill(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     accentSlate: Boolean = false,
+    compactInline: Boolean = false,
 ) {
     val colors = AppTheme.colors
     val interactionSource = remember { MutableInteractionSource() }
@@ -885,10 +978,18 @@ private fun CompactOptionPill(
         selected -> colors.borderOutline
         else -> colors.borderHairline
     }
+    val sizeMod = if (compactInline) {
+        Modifier
+            .height(30.dp)
+            .widthIn(min = 42.dp)
+    } else {
+        Modifier.defaultMinSize(minHeight = 36.dp)
+    }
+    val padV = if (compactInline) 4.dp else 8.dp
 
     Box(
         modifier = modifier
-            .defaultMinSize(minHeight = 36.dp)
+            .then(sizeMod)
             .pillMotionFeedback(
                 interactionSource = interactionSource,
                 preset = PillAnimationPreset.SETTLE,
@@ -903,7 +1004,7 @@ private fun CompactOptionPill(
                 role = Role.Button,
                 onClick = onClick,
             )
-            .padding(horizontal = 10.dp, vertical = 8.dp),
+            .padding(horizontal = 10.dp, vertical = padV),
         contentAlignment = Alignment.Center,
     ) {
         BasicText(
