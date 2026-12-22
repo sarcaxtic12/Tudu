@@ -4,8 +4,6 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FiniteAnimationSpec
-import androidx.compose.animation.core.MutableTransitionState
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
@@ -13,8 +11,6 @@ import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
@@ -32,6 +28,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
@@ -60,19 +57,28 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -89,6 +95,8 @@ import com.hyder.tudu.tactile.compose.glass.curvedScrollEdgeFade
 import com.hyder.tudu.tactile.compose.motion.LocalTactileHaptics
 import com.hyder.tudu.tactile.compose.motion.LocalTactileReducedMotion
 import com.hyder.tudu.tactile.compose.motion.LocalTuduAnimationEngine
+import com.hyder.tudu.tactile.compose.motion.TuduBottomAnchoredMorphLayout
+import com.hyder.tudu.tactile.compose.motion.resolveDockFooterLayout
 import com.hyder.tudu.tactile.compose.motion.toComposeSpec
 import com.hyder.tudu.tactile.compose.shape.ProvideConcentricContainerRadius
 import com.hyder.tudu.tactile.haptics.HapticToken
@@ -213,6 +221,8 @@ fun FloatingBottomNavBar(
     val dockConfig = animEngine.dockComposer
     val reducedMotion = LocalTactileReducedMotion.current || AppTheme.motion.reducedMotion
     val reducedTransparency = LocalReducedTransparency.current
+    val density = LocalDensity.current
+    val focusManager = LocalFocusManager.current
 
     val navBackState = rememberNavigationEventState(NavigationEventInfo.None)
     NavigationBackHandler(
@@ -221,16 +231,17 @@ fun FloatingBottomNavBar(
         onBackCompleted = onCloseComposer,
     )
 
-    // Critically damped IntSize/Dp spring prevents negative-size overshoot crashes on mid-flight reversal.
+    // Dismiss any open IME cleanly in sync with composer close so keyboard never stalls dock packing.
+    LaunchedEffect(isComposerOpen) {
+        if (!isComposerOpen) {
+            focusManager.clearFocus(force = true)
+        }
+    }
+
     val safeSizeSpec: FiniteAnimationSpec<IntSize> = if (reducedMotion) {
         snap()
     } else {
-        spring(dampingRatio = 1.0f, stiffness = 500f)
-    }
-    val safeDpSpec: FiniteAnimationSpec<Dp> = if (reducedMotion) {
-        snap()
-    } else {
-        spring(dampingRatio = 1.0f, stiffness = 500f)
+        spring(dampingRatio = 1.0f, stiffness = dockConfig.collapseSpring.stiffness)
     }
     val expandFloatSpec = dockConfig.expandSpring.toComposeSpec<Float>(reducedMotion)
     val collapseFloatSpec = dockConfig.collapseSpring.toComposeSpec<Float>(reducedMotion)
@@ -242,63 +253,43 @@ fun FloatingBottomNavBar(
         animationSpec = if (hasConcentricSheet) expandFloatSpec else collapseFloatSpec,
         label = "dockComposerSheetMorph",
     )
-    val composerVisibleState = remember { MutableTransitionState(false) }
-    composerVisibleState.targetState = hasConcentricSheet
 
     val renderSheetChrome by remember(hasConcentricSheet) {
         derivedStateOf {
-            hasConcentricSheet ||
-                sheetMorphProgressState.value > 0.01f ||
-                composerVisibleState.currentState ||
-                composerVisibleState.targetState
+            hasConcentricSheet || sheetMorphProgressState.value > 0.005f
+        }
+    }
+    val insideBlurredSheet by remember(hasConcentricSheet) {
+        derivedStateOf {
+            hasConcentricSheet || sheetMorphProgressState.value > 0.35f
         }
     }
 
     var retainedComposerContent by remember { mutableStateOf<(@Composable ColumnScope.() -> Unit)?>(null) }
     var retainedFullHeight by remember { mutableStateOf(false) }
+    var retainedFooterAction by remember { mutableStateOf<(@Composable () -> Unit)?>(null) }
     if (hasConcentricSheet && composerContent != null) {
         retainedComposerContent = composerContent
         retainedFullHeight = composerIsFullHeight
-    } else if (!composerVisibleState.currentState && !composerVisibleState.targetState && !renderSheetChrome) {
+        retainedFooterAction = composerFooterAction
+    } else if (!renderSheetChrome) {
         retainedComposerContent = null
         retainedFullHeight = false
+        retainedFooterAction = null
     }
 
-    val showRightCluster = !hasConcentricSheet && (isComposerOpen || showPrimaryAddAction)
-    val rightClusterProgressState = animateFloatAsState(
-        targetValue = if (showRightCluster) 1f else 0f,
-        animationSpec = if (showRightCluster) expandFloatSpec else collapseFloatSpec,
-        label = "floatingNavRightCluster",
-    )
-    val renderRightCluster by remember(showRightCluster) {
-        derivedStateOf { showRightCluster || rightClusterProgressState.value > 0.01f }
-    }
-
-    val sheetPadH by animateDpAsState(
-        targetValue = if (hasConcentricSheet) 16.dp else 0.dp,
-        animationSpec = safeDpSpec,
-        label = "sheetPadH",
-    )
-    // Exact concentric footer inset: 36dp sheetOuter - 8dp = 28dp (matches 56dp FloatingNavPill & Close pill)
-    val footerPadH by animateDpAsState(
-        targetValue = if (hasConcentricSheet) 8.dp else 0.dp,
-        animationSpec = safeDpSpec,
-        label = "footerPadH",
-    )
-    val sheetPadTop by animateDpAsState(
-        targetValue = if (hasConcentricSheet) 20.dp else 0.dp,
-        animationSpec = safeDpSpec,
-        label = "sheetPadTop",
-    )
-    val sheetPadBottom by animateDpAsState(
-        targetValue = if (hasConcentricSheet) 8.dp else 0.dp,
-        animationSpec = safeDpSpec,
-        label = "sheetPadBottom",
-    )
-    val safePadH = sheetPadH.coerceAtLeast(0.dp)
-    val safeFooterPadH = footerPadH.coerceAtLeast(0.dp)
-    val safePadTop = sheetPadTop.coerceAtLeast(0.dp)
-    val safePadBottom = sheetPadBottom.coerceAtLeast(0.dp)
+    val navHeightDp = TactileTokens.SpacingDp.dockNavHeight.dp
+    // Exact concentric inset: 36dp sheetOuter - 8dp = 28dp (matches 56dp FloatingNavPill & Add/Close pill)
+    val openFooterInsetDp = 8.dp
+    val embeddedNavClearance = navHeightDp + 16.dp + openFooterInsetDp
+    val sheetShape = AppTheme.shapes.sheetOuter
+    val sheetBase = colors.bgSurface1.copy(alpha = if (reducedTransparency) 1f else 0.88f)
+    val sheetRim = colors.borderOutline
+    val openInsetPx = with(density) { openFooterInsetDp.roundToPx() }
+    val restGapPx = with(density) { 10.dp.roundToPx() }
+    val openGapPx = with(density) { 8.dp.roundToPx() }
+    val actionTuckPx = with(density) { 12.dp.roundToPx() }
+    val shellInteractionSource = remember { MutableInteractionSource() }
 
     Box(
         modifier = modifier.fillMaxWidth(),
@@ -334,67 +325,83 @@ fun FloatingBottomNavBar(
                 }
             }
 
-            // Single Unified Morphing Dock / Concentric Sheet Container
-            // Fade outer sheet chrome cleanly with morph progress so it never draws a double-pill
-            // outline around the resting dock + FAB during open/close transitions.
-            val sheetChromeAlpha = ((sheetMorphProgressState.value - 0.18f) / 0.82f).coerceIn(0f, 1f)
-            val showSheetChrome = renderSheetChrome && sheetChromeAlpha > 0.02f
-            val sheetBase = colors.bgSurface1.copy(
-                alpha = (if (reducedTransparency) 1f else 0.88f) * sheetChromeAlpha,
-            )
-            val sheetRim = colors.borderOutline.copy(alpha = colors.borderOutline.alpha * sheetChromeAlpha)
-            val sheetHeightMod = if ((hasConcentricSheet || retainedComposerContent != null) && retainedFullHeight) {
-                Modifier.fillMaxHeight(0.92f)
-            } else {
-                Modifier
-            }
-            val embeddedNavClearance = TactileTokens.SpacingDp.dockNavHeight.dp + 16.dp + safePadBottom
-
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .then(sheetHeightMod)
-                    .animateContentSize(animationSpec = safeSizeSpec)
-                    .liquidGlassSurface(
-                        shape = AppTheme.shapes.sheetOuter,
-                        baseColor = sheetBase,
-                        rimColor = sheetRim,
-                        borderWidth = 2.dp,
-                        blurRadius = if (sheetChromeAlpha > 0.92f) AppTheme.spacing.dockGlassBlurRadius else 0.dp,
-                        rimProfile = LiquidGlassRimProfile.SMOOTH,
-                        cornerRadius = TactileTokens.RadiusDp.sheetOuter.dp,
-                        activeMotionProgress = {
-                            val p = sheetMorphProgressState.value.coerceIn(0f, 1f)
-                            (1f - abs(2f * p - 1f)).coerceIn(0f, 1f)
-                        },
-                        enabled = showSheetChrome,
+            // Foundational Bottom-Anchored Concentric Morph Container:
+            // Footer bottom is mathematically locked to container bottom (0px vertical jump),
+            // while the popup compresses and packs smoothly into the nav bar as it expands back.
+            TuduBottomAnchoredMorphLayout(
+                isExpanded = hasConcentricSheet,
+                isFullHeight = retainedFullHeight,
+                morphProgress = { sheetMorphProgressState.value },
+                shellShape = sheetShape,
+                closedCornerRadius = navHeightDp / 2,
+                openCornerRadius = TactileTokens.RadiusDp.sheetOuter.dp,
+                shellBackground = {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .liquidGlassSurface(
+                                shape = sheetShape,
+                                baseColor = sheetBase,
+                                rimColor = Color.Transparent,
+                                borderWidth = 0.dp,
+                                blurRadius = AppTheme.spacing.dockGlassBlurRadius,
+                                rimProfile = LiquidGlassRimProfile.SMOOTH,
+                                cornerRadius = TactileTokens.RadiusDp.sheetOuter.dp,
+                                activeMotionProgress = {
+                                    val p = sheetMorphProgressState.value.coerceIn(0f, 1f)
+                                    (1f - abs(2f * p - 1f)).coerceIn(0f, 1f)
+                                },
+                                enabled = renderSheetChrome,
+                            )
+                            .clickable(
+                                interactionSource = shellInteractionSource,
+                                indication = null,
+                                enabled = hasConcentricSheet,
+                                onClick = {},
+                            ),
                     )
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        enabled = showSheetChrome,
-                        onClick = {},
-                    ),
-                contentAlignment = Alignment.BottomCenter,
-            ) {
-                // Expandable Composer Body inside the same concentric housing with top+bottom progressive depth fade
-                androidx.compose.animation.AnimatedVisibility(
-                    visibleState = composerVisibleState,
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .fillMaxWidth()
-                        .then(if (retainedFullHeight) Modifier.fillMaxHeight() else Modifier),
-                    enter = expandVertically(
-                        animationSpec = safeSizeSpec,
-                        expandFrom = Alignment.Bottom,
-                    ) + fadeIn(animationSpec = fadeFloatSpec),
-                    exit = shrinkVertically(
-                        animationSpec = safeSizeSpec,
-                        shrinkTowards = Alignment.Bottom,
-                    ) + fadeOut(animationSpec = fadeFloatSpec),
-                ) {
-                    val activeContent = retainedComposerContent
-                    if (activeContent != null) {
+                },
+                shellRimOverlay = {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .drawBehind {
+                                if (!renderSheetChrome || size.width <= 1f || size.height <= 1f) return@drawBehind
+                                val outline = sheetShape.createOutline(size, layoutDirection, this)
+                                val clip = when (outline) {
+                                    is Outline.Generic -> outline.path
+                                    is Outline.Rounded -> Path().apply { addRoundRect(outline.roundRect) }
+                                    is Outline.Rectangle -> Path().apply { addRect(outline.rect) }
+                                }
+                                val rimStrokePx = (2.dp.toPx() * 2f).coerceAtLeast(1.5f)
+                                val rimHighlight = if (colors.isDark) {
+                                    Color.White.copy(alpha = (sheetRim.alpha * 0.34f).coerceIn(0.08f, 0.36f))
+                                } else {
+                                    Color.White.copy(alpha = (sheetRim.alpha * 0.78f).coerceIn(0.25f, 0.85f))
+                                }
+                                val rimMid = sheetRim.copy(alpha = (sheetRim.alpha * 0.72f).coerceIn(0.18f, 0.85f))
+                                val rimBounce = if (colors.isDark) {
+                                    sheetRim.copy(alpha = (sheetRim.alpha * 0.92f).coerceIn(0.22f, 0.92f))
+                                } else {
+                                    sheetRim.copy(alpha = (sheetRim.alpha * 0.88f).coerceIn(0.22f, 0.90f))
+                                }
+                                val rimBrush = Brush.linearGradient(
+                                    colors = listOf(rimHighlight, rimMid, rimBounce),
+                                    start = Offset.Zero,
+                                    end = Offset(size.width, size.height),
+                                )
+                                clipPath(clip) {
+                                    drawOutline(
+                                        outline = outline,
+                                        brush = rimBrush,
+                                        style = Stroke(width = rimStrokePx),
+                                    )
+                                }
+                            },
+                    )
+                },
+                bodyContent = retainedComposerContent?.let { activeContent ->
+                    {
                         val composerScrollState = rememberScrollState()
                         ProvideConcentricContainerRadius(TactileTokens.RadiusDp.sheetOuter.dp) {
                             Box(
@@ -416,9 +423,9 @@ fun FloatingBottomNavBar(
                                         .then(if (retainedFullHeight) Modifier.fillMaxHeight() else Modifier)
                                         .verticalScroll(composerScrollState)
                                         .padding(
-                                            start = safePadH,
-                                            end = safePadH,
-                                            top = safePadTop,
+                                            start = 16.dp,
+                                            end = 16.dp,
+                                            top = 20.dp,
                                             bottom = embeddedNavClearance,
                                         ),
                                     verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -427,153 +434,138 @@ fun FloatingBottomNavBar(
                             }
                         }
                     }
-                }
+                },
+                footerContent = {
+                    val activeFooterAction = retainedFooterAction
+                    val showActionSlot = activeFooterAction != null && renderSheetChrome
+                    val showSubmitSlot = canSubmitComposer && renderSheetChrome
+                    val showFabSlot = showPrimaryAddAction || isComposerOpen || renderSheetChrome
 
-                // Persistent Footer Row: Full-size 56dp FloatingNavPill & concentric 56dp Close pill
-                // matching the 36dp sheetOuter curve with 8dp inset (36 - 8 = 28dp = 56dp / 2).
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .padding(
-                            start = safeFooterPadH,
-                            end = safeFooterPadH,
-                            bottom = safePadBottom,
-                        ),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = if (hasConcentricSheet) {
-                        Arrangement.spacedBy(8.dp)
-                    } else {
-                        Arrangement.Center
-                    },
-                ) {
-                    FloatingNavPill(
-                        selectedTab = selectedTab,
-                        isComposerOpen = isComposerOpen,
-                        hasConcentricSheet = hasConcentricSheet,
-                        badgeCounts = badgeCounts,
-                        pagerProgress = pagerProgress,
-                        onSelectTab = { tab ->
-                            if (isComposerOpen) {
-                                onCloseComposer()
-                            }
-                            onSelectTab(tab)
-                        },
-                    )
-
-                    if (hasConcentricSheet) {
-                        Spacer(modifier = Modifier.weight(1f))
-
-                        if (composerFooterAction != null) {
-                            composerFooterAction()
-                        }
-
-                        AnimatedVisibility(
-                            visible = canSubmitComposer,
-                            enter = expandHorizontally(
-                                animationSpec = safeSizeSpec,
-                                expandFrom = Alignment.End,
-                            ) + fadeIn(animationSpec = fadeFloatSpec) + scaleIn(
-                                animationSpec = expandFloatSpec,
-                                initialScale = 0.85f,
-                            ),
-                            exit = shrinkHorizontally(
-                                animationSpec = safeSizeSpec,
-                                shrinkTowards = Alignment.End,
-                            ) + fadeOut(animationSpec = fadeFloatSpec) + scaleOut(
-                                animationSpec = collapseFloatSpec,
-                                targetScale = 0.85f,
-                            ),
-                        ) {
-                            TuduPill(
-                                onClick = onSubmitComposer,
-                                size = TuduPillSize.MD,
-                                variant = TuduPillVariant.PRIMARY,
-                                label = submitLabel,
-                                animationPreset = PillAnimationPreset.POP,
-                                contentDescription = submitLabel,
-                            )
-                        }
-
-                        TuduPill(
-                            onClick = onCloseComposer,
-                            size = TuduPillSize.FAB,
-                            variant = TuduPillVariant.GHOST,
-                            leadingGlyph = TuduIconGlyph.CLOSE,
-                            contentColor = colors.textPrimary,
-                            animationPreset = PillAnimationPreset.POP,
-                            contentDescription = "Close composer",
-                        )
-                    } else if (renderRightCluster) {
-                        Row(
-                            modifier = Modifier
-                                .layout { measurable, constraints ->
-                                    val placeable = measurable.measure(constraints)
-                                    val fraction = rightClusterProgressState.value.coerceIn(0f, 1f)
-                                    val animatedWidth = (placeable.width * fraction).roundToInt()
-                                    layout(animatedWidth, placeable.height) {
-                                        if (animatedWidth > 0) {
-                                            placeable.placeRelative(0, 0)
-                                        }
+                    Layout(
+                        modifier = Modifier.fillMaxWidth(),
+                        content = {
+                            // 0: Persistent morphing FloatingNavPill (expands smoothly from compact to normal width)
+                            FloatingNavPill(
+                                selectedTab = selectedTab,
+                                isComposerOpen = isComposerOpen,
+                                insideBlurredSheet = insideBlurredSheet,
+                                badgeCounts = badgeCounts,
+                                pagerProgress = pagerProgress,
+                                onSelectTab = { tab ->
+                                    if (isComposerOpen) {
+                                        onCloseComposer()
                                     }
-                                }
-                                .graphicsLayer {
-                                    val v = rightClusterProgressState.value.coerceIn(0f, 1f)
-                                    alpha = v
-                                    val s = 0.76f + 0.24f * v
-                                    scaleX = s
-                                    scaleY = s
+                                    onSelectTab(tab)
                                 },
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Spacer(modifier = Modifier.width(10.dp))
+                            )
 
-                            AnimatedVisibility(
-                                visible = isComposerOpen && canSubmitComposer,
-                                enter = expandHorizontally(
-                                    animationSpec = safeSizeSpec,
-                                    expandFrom = Alignment.End,
-                                ) + fadeIn(animationSpec = fadeFloatSpec) + scaleIn(
-                                    animationSpec = expandFloatSpec,
-                                    initialScale = 0.85f,
-                                ),
-                                exit = shrinkHorizontally(
-                                    animationSpec = safeSizeSpec,
-                                    shrinkTowards = Alignment.End,
-                                ) + fadeOut(animationSpec = fadeFloatSpec) + scaleOut(
-                                    animationSpec = collapseFloatSpec,
-                                    targetScale = 0.85f,
-                                ),
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
+                            // 1: Optional contextual composer footer action (Calendar+Bell / Exclude)
+                            Box {
+                                if (showActionSlot && activeFooterAction != null) {
+                                    activeFooterAction()
+                                }
+                            }
+
+                            // 2: Optional primary submit pill
+                            Box {
+                                if (showSubmitSlot) {
                                     TuduPill(
                                         onClick = onSubmitComposer,
-                                        size = TuduPillSize.LG,
+                                        size = TuduPillSize.MD,
                                         variant = TuduPillVariant.PRIMARY,
                                         label = submitLabel,
                                         animationPreset = PillAnimationPreset.POP,
                                         contentDescription = submitLabel,
                                     )
-                                    Spacer(modifier = Modifier.width(10.dp))
                                 }
                             }
 
-                            FloatingAddClosePill(
-                                isComposerOpen = isComposerOpen,
-                                primaryActionGlyph = primaryActionGlyph,
-                                enabled = showRightCluster,
-                                onClick = {
-                                    if (isComposerOpen) {
-                                        onCloseComposer()
-                                    } else {
-                                        onPrimaryActionClick()
-                                    }
-                                },
-                            )
+                            // 3: Single persistent + <-> X morphing circular FAB pill
+                            Box {
+                                if (showFabSlot) {
+                                    FloatingAddClosePill(
+                                        isComposerOpen = isComposerOpen,
+                                        insideBlurredSheet = insideBlurredSheet,
+                                        primaryActionGlyph = primaryActionGlyph,
+                                        sheetMorphProgress = { sheetMorphProgressState.value },
+                                        enabled = showPrimaryAddAction || isComposerOpen,
+                                        onClick = {
+                                            if (isComposerOpen) {
+                                                onCloseComposer()
+                                            } else {
+                                                onPrimaryActionClick()
+                                            }
+                                        },
+                                    )
+                                }
+                            }
+                        },
+                    ) { measurables, constraints ->
+                        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+                        val navPlaceable = measurables[0].measure(loose)
+                        val actionPlaceable = measurables[1].measure(loose)
+                        val submitPlaceable = measurables[2].measure(loose)
+                        val fabPlaceable = measurables[3].measure(loose)
+
+                        val metrics = resolveDockFooterLayout(
+                            totalWidthPx = constraints.maxWidth,
+                            navWidthPx = navPlaceable.width,
+                            actionWidthPx = actionPlaceable.width,
+                            submitWidthPx = submitPlaceable.width,
+                            fabWidthPx = fabPlaceable.width,
+                            hasAction = showActionSlot && actionPlaceable.width > 0,
+                            hasSubmit = showSubmitSlot && submitPlaceable.width > 0,
+                            showRestingFab = showPrimaryAddAction,
+                            morphProgress = sheetMorphProgressState.value,
+                            openHorizontalInsetPx = openInsetPx,
+                            openBottomInsetPx = openInsetPx,
+                            restingGapPx = restGapPx,
+                            openGapPx = openGapPx,
+                            actionTuckOffsetPx = actionTuckPx,
+                        )
+
+                        val rowH = maxOf(
+                            navPlaceable.height,
+                            actionPlaceable.height,
+                            submitPlaceable.height,
+                            fabPlaceable.height,
+                        )
+                        val totalH = rowH + metrics.bottomPaddingPx
+
+                        layout(constraints.maxWidth, totalH) {
+                            // Auxiliary composer controls render behind nav & FAB while tucking away
+                            if (showActionSlot && actionPlaceable.width > 0 && metrics.actionAlpha > 0.001f) {
+                                val y = (rowH - actionPlaceable.height) / 2
+                                actionPlaceable.placeWithLayer(metrics.actionX, y) {
+                                    alpha = metrics.actionAlpha
+                                    scaleX = metrics.actionScale
+                                    scaleY = metrics.actionScale
+                                }
+                            }
+                            if (showSubmitSlot && submitPlaceable.width > 0 && metrics.actionAlpha > 0.001f) {
+                                val y = (rowH - submitPlaceable.height) / 2
+                                submitPlaceable.placeWithLayer(metrics.submitX, y) {
+                                    alpha = metrics.actionAlpha
+                                    scaleX = metrics.actionScale
+                                    scaleY = metrics.actionScale
+                                }
+                            }
+
+                            val navY = (rowH - navPlaceable.height) / 2
+                            navPlaceable.place(metrics.navX, navY)
+
+                            if (showFabSlot && fabPlaceable.width > 0 && metrics.fabAlpha > 0.001f) {
+                                val fabY = (rowH - fabPlaceable.height) / 2
+                                fabPlaceable.placeWithLayer(metrics.fabX, fabY) {
+                                    alpha = metrics.fabAlpha
+                                    scaleX = metrics.fabScale
+                                    scaleY = metrics.fabScale
+                                }
+                            }
                         }
                     }
-                }
-            }
+                },
+            )
         }
     }
 }
@@ -582,7 +574,7 @@ fun FloatingBottomNavBar(
 private fun FloatingNavPill(
     selectedTab: TuduTab,
     isComposerOpen: Boolean,
-    hasConcentricSheet: Boolean,
+    insideBlurredSheet: Boolean,
     badgeCounts: Map<TuduTab, Int>,
     onSelectTab: (TuduTab) -> Unit,
     modifier: Modifier = Modifier,
@@ -616,22 +608,12 @@ private fun FloatingNavPill(
 
     // Keep normal 56dp dock height inside composer sheets so its 28dp radius concentrically
     // hugs the 36dp sheetOuter curve with 8dp inset across every composer universally.
-    val targetNavHeight = TactileTokens.SpacingDp.dockNavHeight.dp
+    val navHeight = TactileTokens.SpacingDp.dockNavHeight.dp
     val safeSizeSpec: FiniteAnimationSpec<IntSize> = if (reducedMotion) {
         snap()
     } else {
-        spring(dampingRatio = 1.0f, stiffness = 500f)
+        spring(dampingRatio = 1.0f, stiffness = dockConfig.collapseSpring.stiffness)
     }
-    val safeDpSpec: FiniteAnimationSpec<Dp> = if (reducedMotion) {
-        snap()
-    } else {
-        spring(dampingRatio = 1.0f, stiffness = 500f)
-    }
-    val navHeight by animateDpAsState(
-        targetValue = targetNavHeight,
-        animationSpec = safeDpSpec,
-        label = "floatingNavHeight",
-    )
     val internalPadding = TactileTokens.SpacingDp.dockInternalPadding.dp
     val tabSize = resolveIconOnlyTabSize(navHeight = navHeight, internalPadding = internalPadding)
     val padLeftPx = with(density) { internalPadding.toPx() }
@@ -652,9 +634,9 @@ private fun FloatingNavPill(
         TuduFrostedGlassSurface(
             modifier = Modifier.height(navHeight),
             shape = CircleShape,
-            baseColor = if (hasConcentricSheet) colors.bgSurface2.copy(alpha = 0.86f) else colors.glassDockBase,
+            baseColor = if (insideBlurredSheet) colors.bgSurface2.copy(alpha = 0.86f) else colors.glassDockBase,
             rimColor = colors.borderOutline,
-            blurRadius = AppTheme.spacing.dockGlassBlurRadius,
+            blurRadius = if (insideBlurredSheet) 0.dp else AppTheme.spacing.dockGlassBlurRadius,
             rimProfile = dockRimProfile,
             cornerRadius = navHeight / 2,
             activeMotionProgress = {
@@ -783,7 +765,10 @@ private fun FloatingNavPill(
                                 },
                             )
                         }
-                        .animateContentSize(animationSpec = safeSizeSpec),
+                        .animateContentSize(
+                            animationSpec = safeSizeSpec,
+                            alignment = Alignment.CenterStart,
+                        ),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
@@ -921,28 +906,19 @@ private fun FloatingNavPill(
 @Composable
 private fun FloatingAddClosePill(
     isComposerOpen: Boolean,
+    insideBlurredSheet: Boolean,
     primaryActionGlyph: TuduIconGlyph,
+    sheetMorphProgress: () -> Float,
     enabled: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = AppTheme.colors
     val dockConfig = LocalTuduAnimationEngine.current.dockComposer
-    val reducedMotion = LocalTactileReducedMotion.current || AppTheme.motion.reducedMotion
     val tactileHaptics = LocalTactileHaptics.current
     val legacyHaptics = LocalTuduHaptics.current
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
-
-    val morphProgressState = animateFloatAsState(
-        targetValue = if (isComposerOpen) 1f else 0f,
-        animationSpec = if (isComposerOpen) {
-            dockConfig.expandSpring.toComposeSpec(reducedMotion)
-        } else {
-            dockConfig.collapseSpring.toComposeSpec(reducedMotion)
-        },
-        label = "floatingAddCloseMorph",
-    )
 
     val diameter = TuduPillSize.FAB.circularDiameter
     val iconSize = TuduPillSize.FAB.iconSize
@@ -970,13 +946,13 @@ private fun FloatingAddClosePill(
                 contentDescription = if (isComposerOpen) "Close composer" else "Add"
             },
         shape = CircleShape,
-        baseColor = if (isComposerOpen) {
-            colors.bgSurface2.copy(alpha = 0.94f)
+        baseColor = if (insideBlurredSheet) {
+            colors.bgSurface2.copy(alpha = 0.86f)
         } else {
             colors.glassDockBase
         },
         rimColor = colors.borderOutline,
-        blurRadius = AppTheme.spacing.dockGlassBlurRadius,
+        blurRadius = if (insideBlurredSheet) 0.dp else AppTheme.spacing.dockGlassBlurRadius,
         rimProfile = if (isPressed) LiquidGlassRimProfile.DROPLET else LiquidGlassRimProfile.SMOOTH,
         cornerRadius = diameter / 2,
         activeMotionProgress = { if (isPressed) 1f else 0f },
@@ -987,7 +963,7 @@ private fun FloatingAddClosePill(
             tint = colors.textPrimary,
             size = iconSize,
             modifier = Modifier.graphicsLayer {
-                val p = morphProgressState.value.coerceIn(0f, 1f)
+                val p = sheetMorphProgress().coerceIn(0f, 1f)
                 rotationZ = p * 90f
                 alpha = 1f - p
                 val s = 1f - 0.18f * p
@@ -1000,7 +976,7 @@ private fun FloatingAddClosePill(
             tint = colors.textPrimary,
             size = iconSize,
             modifier = Modifier.graphicsLayer {
-                val p = morphProgressState.value.coerceIn(0f, 1f)
+                val p = sheetMorphProgress().coerceIn(0f, 1f)
                 rotationZ = (p - 1f) * 90f
                 alpha = p
                 val s = 0.82f + 0.18f * p
