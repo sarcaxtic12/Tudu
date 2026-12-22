@@ -211,7 +211,7 @@ fun TuduFloatingSheetModal(
                 opaque = opaque,
                 contentAlignment = Alignment.TopStart,
             ) {
-                ProvideConcentricContainerRadius(TactileTokens.RadiusDp.sheetOuter.dp) {
+                ProvideConcentricContainerRadius(innerConcentricRadius) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -295,9 +295,7 @@ fun TuduFloatingSheetModal(
                                 )
                             }
                         }
-                        ProvideConcentricContainerRadius(innerConcentricRadius) {
-                            content()
-                        }
+                        content()
                     }
                 }
             }

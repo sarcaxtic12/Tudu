@@ -294,7 +294,7 @@ fun Modifier.liquidGlass(
             // Clip all child content strictly to the container's continuous squircle / pill contour
             // BEFORE stroking the optical rim so scrolling/nested content glides cleanly underneath.
             clipPath(clip) {
-                drawContent()
+                this@drawWithContent.drawContent()
             }
 
             if (borderWidth > 0.dp && borderColor.alpha > 0f) {
