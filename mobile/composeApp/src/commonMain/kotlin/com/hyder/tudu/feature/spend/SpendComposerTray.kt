@@ -258,11 +258,11 @@ fun SpendComposerCard(
                                     )
                                     .curvedScrollEdgeFade(
                                         scrollState = categoryScrollState,
-                                        topFade = 16.dp,
-                                        bottomFade = 16.dp,
+                                        topFade = 20.dp,
+                                        bottomFade = 20.dp,
                                         topRamp = 10.dp,
                                         bottomRamp = 10.dp,
-                                        edgeBlurRadius = 2.5.dp,
+                                        edgeBlurRadius = 5.dp,
                                     )
                                     .verticalScroll(categoryScrollState)
                                     .padding(vertical = 6.dp),
@@ -345,11 +345,11 @@ fun SpendComposerCard(
                                     )
                                     .curvedScrollEdgeFade(
                                         scrollState = accountScrollState,
-                                        topFade = 16.dp,
-                                        bottomFade = 16.dp,
+                                        topFade = 20.dp,
+                                        bottomFade = 20.dp,
                                         topRamp = 10.dp,
                                         bottomRamp = 10.dp,
-                                        edgeBlurRadius = 2.5.dp,
+                                        edgeBlurRadius = 5.dp,
                                     )
                                     .verticalScroll(accountScrollState)
                                     .padding(vertical = 6.dp),

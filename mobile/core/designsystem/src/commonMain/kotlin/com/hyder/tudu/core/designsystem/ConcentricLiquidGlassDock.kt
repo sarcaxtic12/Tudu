@@ -403,10 +403,11 @@ fun FloatingBottomNavBar(
                                     .then(if (retainedFullHeight) Modifier.fillMaxHeight() else Modifier)
                                     .curvedScrollEdgeFade(
                                         scrollState = composerScrollState,
-                                        topFade = 36.dp,
-                                        bottomFade = embeddedNavClearance + 24.dp,
-                                        topRamp = 16.dp,
+                                        topFade = 44.dp,
+                                        bottomFade = embeddedNavClearance + 28.dp,
+                                        topRamp = 18.dp,
                                         bottomRamp = 24.dp,
+                                        edgeBlurRadius = 8.dp,
                                     ),
                             ) {
                                 Column(

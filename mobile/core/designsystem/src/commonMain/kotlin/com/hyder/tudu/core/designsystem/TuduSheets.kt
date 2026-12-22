@@ -59,15 +59,15 @@ import kotlinx.coroutines.launch
  * across Obsidian Charcoal and Light Porcelain themes.
  */
 fun Modifier.verticalScrollFadeMask(
-    topFade: Dp = 16.dp,
-    bottomFade: Dp = 20.dp,
+    topFade: Dp = 24.dp,
+    bottomFade: Dp = 28.dp,
     fadeTop: () -> Boolean = { true },
     fadeBottom: () -> Boolean = { true },
     @Suppress("UNUSED_PARAMETER") edgeColor: Color = Color.Unspecified,
     topCornerRadius: Dp = 0.dp,
     bottomCornerRadius: Dp = Dp.Unspecified,
     followContainerCurves: Boolean = true,
-    edgeBlurRadius: Dp = 3.5.dp,
+    edgeBlurRadius: Dp = 6.dp,
 ): Modifier = this.curvedScrollEdgeFade(
     topFade = topFade,
     bottomFade = bottomFade,
@@ -84,12 +84,12 @@ fun Modifier.verticalScrollFadeMask(
  */
 fun Modifier.verticalScrollFadeMask(
     scrollState: ScrollState,
-    topFade: Dp = 16.dp,
-    bottomFade: Dp = 20.dp,
+    topFade: Dp = 24.dp,
+    bottomFade: Dp = 28.dp,
     topCornerRadius: Dp = 0.dp,
     bottomCornerRadius: Dp = Dp.Unspecified,
     followContainerCurves: Boolean = true,
-    edgeBlurRadius: Dp = 3.5.dp,
+    edgeBlurRadius: Dp = 6.dp,
 ): Modifier = this.curvedScrollEdgeFade(
     scrollState = scrollState,
     topFade = topFade,
@@ -105,12 +105,12 @@ fun Modifier.verticalScrollFadeMask(
  */
 fun Modifier.verticalScrollFadeMask(
     lazyListState: LazyListState,
-    topFade: Dp = 16.dp,
-    bottomFade: Dp = 20.dp,
+    topFade: Dp = 24.dp,
+    bottomFade: Dp = 28.dp,
     topCornerRadius: Dp = 0.dp,
     bottomCornerRadius: Dp = Dp.Unspecified,
     followContainerCurves: Boolean = true,
-    edgeBlurRadius: Dp = 3.5.dp,
+    edgeBlurRadius: Dp = 6.dp,
 ): Modifier = this.curvedScrollEdgeFade(
     lazyListState = lazyListState,
     topFade = topFade,

@@ -121,9 +121,16 @@ internal fun resolveCurvedEdgeRadiusDp(
 }
 
 /**
- * Gates progressive curved-edge depth blur against [GlassRenderTier] and [GlassClarity] so
+ * Maximum Gaussian sigma supported by the 15-pair (`+/-30px` -> 61x61) exact separable kernel
+ * (`30 / 11.0 = 2.73 sigma`, retaining > 99.3% Gaussian energy with zero box truncation).
+ */
+internal const val CURVED_EDGE_MAX_SIGMA_PX: Float = 11.0f
+internal const val CURVED_EDGE_RADIUS_TO_SIGMA: Float = 0.38f
+
+/**
+ * Gates progressive curved-edge blur radius against [GlassRenderTier] and [GlassClarity] so
  * thermal throttling, power-save mode, reduced transparency, and high-contrast accessibility
- * drop cleanly to single-tap curved alpha dissolution.
+ * drop cleanly to single-pass curved alpha dissolution.
  */
 internal fun resolveCurvedEdgeBlurPx(
     requestedBlurPx: Float,
@@ -142,16 +149,30 @@ internal fun resolveCurvedEdgeBlurPx(
 }
 
 /**
- * Single-pass AGSL `RenderEffect` shader applying G2 curve-following progressive depth blur
- * and premultiplied alpha dissolution strictly inside the top/bottom scroll-fade bands.
+ * Converts a tier-gated visual blur radius in pixels into a bounded Gaussian sigma for the
+ * 2-pass separable integer-paired bilinear Gaussian AGSL pipeline.
+ */
+internal fun resolveCurvedEdgeSigmaPx(
+    effectiveBlurPx: Float,
+): Float {
+    if (effectiveBlurPx <= 0.35f) return 0f
+    return (effectiveBlurPx * CURVED_EDGE_RADIUS_TO_SIGMA).coerceIn(0f, CURVED_EDGE_MAX_SIGMA_PX)
+}
+
+/**
+ * Two-pass separable AGSL `RenderEffect` shaders implementing a true progressive variable-radius
+ * Gaussian blur + G2 curve-following alpha dissolution matching Apple Liquid Glass soft edges.
  *
  * - Center region executes a single 1-tap `content.eval(fragCoord)` passthrough (zero cost).
  * - Curved edge bands evaluate the G2-matched superellipse contour (`1.09 * R`, `p = 2.24`),
- *   apply a lightweight 5-tap Kawase-style bilinear softening kernel scaled by `(1 - s)^2`,
- *   and dissolve premultiplied alpha smoothly to `0` so live frosted Liquid Glass shines through.
+ *   then apply a separable 2-pass exact integer-paired bilinear Gaussian (`HALF_PAIRS = 15`,
+ *   covering `+/-30px` = 61x61 2D Gaussian equivalent) with adaptive early exit:
+ *   zero pixelation, zero ghosting, zero undersampling ripples at any screen DPI.
+ * - Pass 1 (`HORIZONTAL_AGSL_SOURCE`) blurs horizontally only (leaving premultiplied alpha intact).
+ * - Pass 2 (`VERTICAL_AGSL_SOURCE`) blurs vertically and applies smooth G2 curved alpha fade.
  */
 internal object CurvedScrollEdgeFadeShader {
-    const val AGSL_SOURCE: String = """
+    private const val SHARED_G2_PREAMBLE: String = """
 uniform shader content;
 uniform float2 size;
 uniform float topCornerRadius;
@@ -160,7 +181,7 @@ uniform float topFadePx;
 uniform float bottomFadePx;
 uniform float topStrength;
 uniform float bottomStrength;
-uniform float maxEdgeBlurPx;
+uniform float maxEdgeSigmaPx;
 
 const float G2_SPAN_SCALE = 1.09;
 const float G2_EXPONENT = 2.24;
@@ -182,6 +203,85 @@ float cornerInsetY(float xFromEdge, float radius, float maxSpan) {
     return span * (1.0 - ny);
 }
 
+float smootherstep01(float u) {
+    float t = clamp(u, 0.0, 1.0);
+    return t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
+}
+
+float smoothstep01(float u) {
+    float t = clamp(u, 0.0, 1.0);
+    return t * t * (3.0 - 2.0 * t);
+}
+
+half4 gaussian1D(float2 fragCoord, float2 axis, float sigma) {
+    float2 minCoord = float2(0.5);
+    float2 maxCoord = max(size - float2(0.5), minCoord);
+    float2 centerCoord = clamp(fragCoord, minCoord, maxCoord);
+    if (sigma <= 0.18) {
+        return content.eval(centerCoord);
+    }
+
+    float invTwoSigmaSq = 0.5 / (sigma * sigma);
+    half4 acc = content.eval(centerCoord);
+    float wSum = 1.0;
+
+    for (int k = 1; k <= 15; k++) {
+        float a = float(2 * k - 1);
+        float b = float(2 * k);
+        float wa = exp(-a * a * invTwoSigmaSq);
+        float wb = exp(-b * b * invTwoSigmaSq);
+        float wp = wa + wb;
+        if (wp < 0.001) {
+            break;
+        }
+        float offset = (a * wa + b * wb) / wp;
+        float2 delta = axis * offset;
+        half4 sNeg = content.eval(clamp(fragCoord - delta, minCoord, maxCoord));
+        half4 sPos = content.eval(clamp(fragCoord + delta, minCoord, maxCoord));
+        acc += (sNeg + sPos) * half(wp);
+        wSum += 2.0 * wp;
+    }
+
+    return acc / half(wSum);
+}
+"""
+
+    const val HORIZONTAL_AGSL_SOURCE: String = SHARED_G2_PREAMBLE + """
+half4 main(float2 fragCoord) {
+    float xEdge = min(fragCoord.x, size.x - fragCoord.x);
+    float maxSpan = min(size.x, size.y) * 0.5;
+    float blurFrac = 0.0;
+
+    if (topStrength > 0.001 && topFadePx > 0.5) {
+        float yStart = cornerInsetY(xEdge, topCornerRadius, maxSpan);
+        float dTop = fragCoord.y - yStart;
+        if (dTop < topFadePx) {
+            float uTop = clamp(dTop / topFadePx, 0.0, 1.0);
+            float bTop = 1.0 - smootherstep01(uTop);
+            blurFrac = max(blurFrac, bTop * clamp(topStrength, 0.0, 1.0));
+        }
+    }
+
+    if (bottomStrength > 0.001 && bottomFadePx > 0.5) {
+        float yBottomInset = cornerInsetY(xEdge, bottomCornerRadius, maxSpan);
+        float dBottom = (size.y - yBottomInset) - fragCoord.y;
+        if (dBottom < bottomFadePx) {
+            float uBot = clamp(dBottom / bottomFadePx, 0.0, 1.0);
+            float bBot = 1.0 - smootherstep01(uBot);
+            blurFrac = max(blurFrac, bBot * clamp(bottomStrength, 0.0, 1.0));
+        }
+    }
+
+    if (blurFrac <= 0.001 || maxEdgeSigmaPx <= 0.18) {
+        return content.eval(fragCoord);
+    }
+
+    float sigma = pow(max(blurFrac, 0.0001), 1.2) * maxEdgeSigmaPx;
+    return gaussian1D(fragCoord, float2(1.0, 0.0), sigma);
+}
+"""
+
+    const val VERTICAL_AGSL_SOURCE: String = SHARED_G2_PREAMBLE + """
 half4 main(float2 fragCoord) {
     float xEdge = min(fragCoord.x, size.x - fragCoord.x);
     float maxSpan = min(size.x, size.y) * 0.5;
@@ -193,10 +293,11 @@ half4 main(float2 fragCoord) {
         float dTop = fragCoord.y - yStart;
         if (dTop < topFadePx) {
             float uTop = clamp(dTop / topFadePx, 0.0, 1.0);
-            float sTop = uTop * uTop * (3.0 - 2.0 * uTop);
             float ts = clamp(topStrength, 0.0, 1.0);
-            alpha *= mix(1.0, sTop, ts);
-            blurFrac = max(blurFrac, (1.0 - sTop) * ts);
+            float aTop = smoothstep01(uTop);
+            float bTop = 1.0 - smootherstep01(uTop);
+            alpha *= mix(1.0, aTop, ts);
+            blurFrac = max(blurFrac, bTop * ts);
         }
     }
 
@@ -205,32 +306,22 @@ half4 main(float2 fragCoord) {
         float dBottom = (size.y - yBottomInset) - fragCoord.y;
         if (dBottom < bottomFadePx) {
             float uBot = clamp(dBottom / bottomFadePx, 0.0, 1.0);
-            float sBot = uBot * uBot * (3.0 - 2.0 * uBot);
             float bs = clamp(bottomStrength, 0.0, 1.0);
-            alpha *= mix(1.0, sBot, bs);
-            blurFrac = max(blurFrac, (1.0 - sBot) * bs);
+            float aBot = smoothstep01(uBot);
+            float bBot = 1.0 - smootherstep01(uBot);
+            alpha *= mix(1.0, aBot, bs);
+            blurFrac = max(blurFrac, bBot * bs);
         }
     }
 
-    if (alpha >= 0.999 && blurFrac <= 0.001) {
+    if (alpha >= 0.999 && (blurFrac <= 0.001 || maxEdgeSigmaPx <= 0.18)) {
         return content.eval(fragCoord);
     }
 
-    float2 minCoord = float2(0.5);
-    float2 maxCoord = max(size - float2(0.5), minCoord);
-    float blurR = blurFrac * blurFrac * maxEdgeBlurPx;
-    half4 color;
-    if (blurR > 0.35) {
-        half4 c0 = content.eval(clamp(fragCoord, minCoord, maxCoord));
-        half4 c1 = content.eval(clamp(fragCoord + float2(-blurR, -blurR), minCoord, maxCoord));
-        half4 c2 = content.eval(clamp(fragCoord + float2(blurR, -blurR), minCoord, maxCoord));
-        half4 c3 = content.eval(clamp(fragCoord + float2(-blurR, blurR), minCoord, maxCoord));
-        half4 c4 = content.eval(clamp(fragCoord + float2(blurR, blurR), minCoord, maxCoord));
-        color = c0 * half(0.40) + (c1 + c2 + c3 + c4) * half(0.15);
-    } else {
-        color = content.eval(clamp(fragCoord, minCoord, maxCoord));
-    }
-
+    float sigma = (blurFrac > 0.001 && maxEdgeSigmaPx > 0.18)
+        ? pow(max(blurFrac, 0.0001), 1.2) * maxEdgeSigmaPx
+        : 0.0;
+    half4 color = gaussian1D(fragCoord, float2(0.0, 1.0), sigma);
     return color * half(clamp(alpha, 0.0, 1.0));
 }
 """
@@ -267,14 +358,14 @@ expect fun createPlatformCurvedEdgeRenderEffectHolder(): PlatformCurvedEdgeRende
  *   `BlendMode.DstIn` alpha dissolution (zero opaque color rectangle overlays).
  */
 fun Modifier.curvedScrollEdgeFade(
-    topFade: Dp = 20.dp,
-    bottomFade: Dp = 24.dp,
+    topFade: Dp = 24.dp,
+    bottomFade: Dp = 28.dp,
     topFadeProgress: () -> Float = { 1f },
     bottomFadeProgress: () -> Float = { 1f },
     topCornerRadius: Dp = Dp.Unspecified,
     bottomCornerRadius: Dp = Dp.Unspecified,
     followContainerCurves: Boolean = true,
-    edgeBlurRadius: Dp = 3.5.dp,
+    edgeBlurRadius: Dp = 6.dp,
 ): Modifier = curvedScrollEdgeFadeInternal(
     topFade = topFade,
     bottomFade = bottomFade,
@@ -292,14 +383,14 @@ fun Modifier.curvedScrollEdgeFade(
  */
 fun Modifier.curvedScrollEdgeFade(
     scrollState: ScrollState,
-    topFade: Dp = 20.dp,
-    bottomFade: Dp = 24.dp,
+    topFade: Dp = 24.dp,
+    bottomFade: Dp = 28.dp,
     topRamp: Dp = 16.dp,
     bottomRamp: Dp = 16.dp,
     topCornerRadius: Dp = Dp.Unspecified,
     bottomCornerRadius: Dp = Dp.Unspecified,
     followContainerCurves: Boolean = true,
-    edgeBlurRadius: Dp = 3.5.dp,
+    edgeBlurRadius: Dp = 6.dp,
 ): Modifier = curvedScrollEdgeFadeInternal(
     topFade = topFade,
     bottomFade = bottomFade,
@@ -328,14 +419,14 @@ fun Modifier.curvedScrollEdgeFade(
  */
 fun Modifier.curvedScrollEdgeFade(
     lazyListState: LazyListState,
-    topFade: Dp = 20.dp,
-    bottomFade: Dp = 24.dp,
+    topFade: Dp = 24.dp,
+    bottomFade: Dp = 28.dp,
     topRamp: Dp = 16.dp,
     bottomRamp: Dp = 16.dp,
     topCornerRadius: Dp = Dp.Unspecified,
     bottomCornerRadius: Dp = Dp.Unspecified,
     followContainerCurves: Boolean = true,
-    edgeBlurRadius: Dp = 3.5.dp,
+    edgeBlurRadius: Dp = 6.dp,
 ): Modifier = curvedScrollEdgeFadeInternal(
     topFade = topFade,
     bottomFade = bottomFade,

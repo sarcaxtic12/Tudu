@@ -1635,11 +1635,11 @@ private fun <T> TuduDropdownInternal(
                                     .fillMaxWidth()
                                     .curvedScrollEdgeFade(
                                         scrollState = dropdownScrollState,
-                                        topFade = 16.dp,
-                                        bottomFade = 16.dp,
+                                        topFade = 20.dp,
+                                        bottomFade = 20.dp,
                                         topRamp = 10.dp,
                                         bottomRamp = 10.dp,
-                                        edgeBlurRadius = 2.5.dp,
+                                        edgeBlurRadius = 5.dp,
                                     )
                                     .verticalScroll(dropdownScrollState)
                                     .padding(6.dp),

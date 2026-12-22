@@ -20,7 +20,8 @@ actual fun createPlatformCurvedEdgeRenderEffectHolder(): PlatformCurvedEdgeRende
 
 private object Api33CurvedEdgeHelper {
     fun probeShaderSupport(): Boolean = runCatching {
-        RuntimeShader(CurvedScrollEdgeFadeShader.AGSL_SOURCE)
+        RuntimeShader(CurvedScrollEdgeFadeShader.HORIZONTAL_AGSL_SOURCE)
+        RuntimeShader(CurvedScrollEdgeFadeShader.VERTICAL_AGSL_SOURCE)
         true
     }.getOrDefault(false)
 
@@ -28,7 +29,8 @@ private object Api33CurvedEdgeHelper {
 }
 
 private class Api33CurvedEdgeRenderEffectHolder : PlatformCurvedEdgeRenderEffectHolder {
-    private var shader: RuntimeShader? = null
+    private var horizontalShader: RuntimeShader? = null
+    private var verticalShader: RuntimeShader? = null
     private var shaderInitFailed: Boolean = false
     private var cachedEffect: RenderEffect? = null
     private var lastWidthPx: Float = -1f
@@ -39,7 +41,7 @@ private class Api33CurvedEdgeRenderEffectHolder : PlatformCurvedEdgeRenderEffect
     private var lastBottomFadePx: Float = -1f
     private var lastTopStrength: Float = -1f
     private var lastBottomStrength: Float = -1f
-    private var lastBlurPx: Float = -1f
+    private var lastSigmaPx: Float = -1f
 
     override fun getRenderEffect(
         widthPx: Float,
@@ -56,7 +58,7 @@ private class Api33CurvedEdgeRenderEffectHolder : PlatformCurvedEdgeRenderEffect
 
         val clampedTopS = topStrength.coerceIn(0f, 1f)
         val clampedBottomS = bottomStrength.coerceIn(0f, 1f)
-        val clampedBlur = maxEdgeBlurPx.coerceAtLeast(0f)
+        val clampedSigma = resolveCurvedEdgeSigmaPx(maxEdgeBlurPx)
 
         val existing = cachedEffect
         val topBoundaryMatch = (clampedTopS == 0f || clampedTopS == 1f) == (lastTopStrength == 0f || lastTopStrength == 1f)
@@ -72,43 +74,96 @@ private class Api33CurvedEdgeRenderEffectHolder : PlatformCurvedEdgeRenderEffect
             abs(lastBottomFadePx - bottomFadePx) < 0.25f &&
             abs(lastTopStrength - clampedTopS) < 0.015f &&
             abs(lastBottomStrength - clampedBottomS) < 0.015f &&
-            abs(lastBlurPx - clampedBlur) < 0.1f
+            abs(lastSigmaPx - clampedSigma) < 0.1f
 
         if (matches) {
             return existing
         }
 
         return try {
-            val runtimeShader = shader ?: RuntimeShader(CurvedScrollEdgeFadeShader.AGSL_SOURCE).also {
-                shader = it
+            val safeTopRadius = topCornerRadiusPx.coerceAtLeast(0f)
+            val safeBottomRadius = bottomCornerRadiusPx.coerceAtLeast(0f)
+            val safeTopFade = topFadePx.coerceAtLeast(0f)
+            val safeBottomFade = bottomFadePx.coerceAtLeast(0f)
+
+            val vShader = verticalShader ?: RuntimeShader(CurvedScrollEdgeFadeShader.VERTICAL_AGSL_SOURCE).also {
+                verticalShader = it
             }
-            runtimeShader.setFloatUniform("size", widthPx, heightPx)
-            runtimeShader.setFloatUniform("topCornerRadius", topCornerRadiusPx.coerceAtLeast(0f))
-            runtimeShader.setFloatUniform("bottomCornerRadius", bottomCornerRadiusPx.coerceAtLeast(0f))
-            runtimeShader.setFloatUniform("topFadePx", topFadePx.coerceAtLeast(0f))
-            runtimeShader.setFloatUniform("bottomFadePx", bottomFadePx.coerceAtLeast(0f))
-            runtimeShader.setFloatUniform("topStrength", clampedTopS)
-            runtimeShader.setFloatUniform("bottomStrength", clampedBottomS)
-            runtimeShader.setFloatUniform("maxEdgeBlurPx", clampedBlur)
+            bindCommonUniforms(
+                shader = vShader,
+                widthPx = widthPx,
+                heightPx = heightPx,
+                topCornerRadiusPx = safeTopRadius,
+                bottomCornerRadiusPx = safeBottomRadius,
+                topFadePx = safeTopFade,
+                bottomFadePx = safeBottomFade,
+                topStrength = clampedTopS,
+                bottomStrength = clampedBottomS,
+                maxEdgeSigmaPx = clampedSigma,
+            )
+            val verticalEffect = android.graphics.RenderEffect.createRuntimeShaderEffect(vShader, "content")
+
+            val finalAndroidEffect = if (clampedSigma > 0.18f) {
+                val hShader = horizontalShader ?: RuntimeShader(CurvedScrollEdgeFadeShader.HORIZONTAL_AGSL_SOURCE).also {
+                    horizontalShader = it
+                }
+                bindCommonUniforms(
+                    shader = hShader,
+                    widthPx = widthPx,
+                    heightPx = heightPx,
+                    topCornerRadiusPx = safeTopRadius,
+                    bottomCornerRadiusPx = safeBottomRadius,
+                    topFadePx = safeTopFade,
+                    bottomFadePx = safeBottomFade,
+                    topStrength = clampedTopS,
+                    bottomStrength = clampedBottomS,
+                    maxEdgeSigmaPx = clampedSigma,
+                )
+                val horizontalEffect = android.graphics.RenderEffect.createRuntimeShaderEffect(hShader, "content")
+                // Chain order: inner (horizontalEffect) runs first, feeding outer (verticalEffect)
+                // for an exact separable 2D Gaussian blur + curved G2 alpha dissolution.
+                android.graphics.RenderEffect.createChainEffect(verticalEffect, horizontalEffect)
+            } else {
+                verticalEffect
+            }
 
             lastWidthPx = widthPx
             lastHeightPx = heightPx
-            lastTopRadiusPx = topCornerRadiusPx
-            lastBottomRadiusPx = bottomCornerRadiusPx
-            lastTopFadePx = topFadePx
-            lastBottomFadePx = bottomFadePx
+            lastTopRadiusPx = safeTopRadius
+            lastBottomRadiusPx = safeBottomRadius
+            lastTopFadePx = safeTopFade
+            lastBottomFadePx = safeBottomFade
             lastTopStrength = clampedTopS
             lastBottomStrength = clampedBottomS
-            lastBlurPx = clampedBlur
+            lastSigmaPx = clampedSigma
 
-            android.graphics.RenderEffect
-                .createRuntimeShaderEffect(runtimeShader, "content")
-                .asComposeRenderEffect()
-                .also { cachedEffect = it }
+            finalAndroidEffect.asComposeRenderEffect().also { cachedEffect = it }
         } catch (_: Throwable) {
             shaderInitFailed = true
             cachedEffect = null
             null
         }
+    }
+
+    private fun bindCommonUniforms(
+        shader: RuntimeShader,
+        widthPx: Float,
+        heightPx: Float,
+        topCornerRadiusPx: Float,
+        bottomCornerRadiusPx: Float,
+        topFadePx: Float,
+        bottomFadePx: Float,
+        topStrength: Float,
+        bottomStrength: Float,
+        maxEdgeSigmaPx: Float,
+    ) {
+        shader.setFloatUniform("size", widthPx, heightPx)
+        shader.setFloatUniform("topCornerRadius", topCornerRadiusPx)
+        shader.setFloatUniform("bottomCornerRadius", bottomCornerRadiusPx)
+        shader.setFloatUniform("topFadePx", topFadePx)
+        shader.setFloatUniform("bottomFadePx", bottomFadePx)
+        shader.setFloatUniform("topStrength", topStrength)
+        shader.setFloatUniform("bottomStrength", bottomStrength)
+        shader.setFloatUniform("maxEdgeSigmaPx", maxEdgeSigmaPx)
     }
 }
