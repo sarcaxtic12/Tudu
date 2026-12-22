@@ -3,6 +3,10 @@ package com.hyder.tudu.data.local
 import androidx.room3.useWriterConnection
 import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.SQLiteDriver
+import androidx.sqlite.driver.bundled.BundledSQLiteDriver
+import androidx.sqlite.driver.bundled.SQLITE_OPEN_CREATE
+import androidx.sqlite.driver.bundled.SQLITE_OPEN_FULLMUTEX
+import androidx.sqlite.driver.bundled.SQLITE_OPEN_READWRITE
 import androidx.sqlite.execSQL
 
 /**
@@ -14,7 +18,14 @@ class IncrementalVacuumDriver(
     private val delegate: SQLiteDriver,
 ) : SQLiteDriver {
     override fun open(fileName: String): SQLiteConnection {
-        val connection = delegate.open(fileName)
+        val connection = if (delegate is BundledSQLiteDriver) {
+            delegate.open(
+                fileName = fileName,
+                flags = SQLITE_OPEN_READWRITE or SQLITE_OPEN_CREATE or SQLITE_OPEN_FULLMUTEX,
+            )
+        } else {
+            delegate.open(fileName)
+        }
         connection.execSQL("PRAGMA busy_timeout = 10000;")
         runPragmaWithRetry {
             val currentAutoVacuum = connection.prepare("PRAGMA auto_vacuum;").use { stmt ->

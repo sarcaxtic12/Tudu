@@ -45,8 +45,11 @@ import com.hyder.tudu.shared.computeReminderAtUtcMillis
 import com.hyder.tudu.shared.sync.MutableServerEndpointProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -226,7 +229,7 @@ class Phase3TasksAndFocusViewModelTest {
             }
             assertEquals(TaskLifecycleEngine.STATUS_ARCHIVED, taskRepo.getById(created.id)!!.status)
         } finally {
-            vmScope.cancel()
+            withContext(NonCancellable) { vmScope.coroutineContext[Job]?.cancelAndJoin() }
             db.close()
             dir.deleteRecursively()
         }
@@ -281,7 +284,7 @@ class Phase3TasksAndFocusViewModelTest {
             assertEquals("2026-12-15", nextRecurring.dueLocalDate)
             assertEquals(RecurrenceFrequency.DAILY, nextRecurring.recurrence?.frequency)
         } finally {
-            vmScope.cancel()
+            withContext(NonCancellable) { vmScope.coroutineContext[Job]?.cancelAndJoin() }
             db.close()
             dir.deleteRecursively()
         }
@@ -419,7 +422,7 @@ class Phase3TasksAndFocusViewModelTest {
             }
             assertEquals(1865L, focusVm.uiState.value.dailySummary.totalActiveFocusSec)
         } finally {
-            vmScope.cancel()
+            withContext(NonCancellable) { vmScope.coroutineContext[Job]?.cancelAndJoin() }
             db.close()
             dir.deleteRecursively()
         }
@@ -497,7 +500,7 @@ class Phase3TasksAndFocusViewModelTest {
             assertEquals("https://tudu.example.ts.net:10000", creds.getBaseUrl())
             assertTrue(settingsVm.uiState.value.hasStoredToken)
         } finally {
-            vmScope.cancel()
+            withContext(NonCancellable) { vmScope.coroutineContext[Job]?.cancelAndJoin() }
             db.close()
             dir.deleteRecursively()
         }
@@ -700,7 +703,7 @@ class Phase3TasksAndFocusViewModelTest {
             assertEquals(5700L, focusedArchive.actualFocusSec)
             assertFalse(unfocusedArchive.hasFocusRun)
         } finally {
-            vmScope.cancel()
+            withContext(NonCancellable) { vmScope.coroutineContext[Job]?.cancelAndJoin() }
             db.close()
             dir.deleteRecursively()
         }
@@ -859,7 +862,7 @@ class Phase3TasksAndFocusViewModelTest {
             assertTrue(focusVm.uiState.value.breakDurationOverrides.isEmpty())
             assertEquals(0, focusVm.uiState.value.earlyFinishBankedMinutes)
         } finally {
-            vmScope.cancel()
+            withContext(NonCancellable) { vmScope.coroutineContext[Job]?.cancelAndJoin() }
             db.close()
             dir.deleteRecursively()
         }
@@ -916,7 +919,7 @@ class Phase3TasksAndFocusViewModelTest {
             assertEquals(ReminderPreset.OFF, collapsed.reminderPreset)
             assertNull(vm.uiState.value.composerDraft.reminderCustomValue)
         } finally {
-            vmScope.cancel()
+            withContext(NonCancellable) { vmScope.coroutineContext[Job]?.cancelAndJoin() }
             db.close()
             dir.deleteRecursively()
         }
@@ -976,7 +979,7 @@ class Phase3TasksAndFocusViewModelTest {
             }
             assertTrue(db.syncOutboxDao().countPending() > 0)
         } finally {
-            vmScope.cancel()
+            withContext(NonCancellable) { vmScope.coroutineContext[Job]?.cancelAndJoin() }
             db.close()
             dir.deleteRecursively()
         }

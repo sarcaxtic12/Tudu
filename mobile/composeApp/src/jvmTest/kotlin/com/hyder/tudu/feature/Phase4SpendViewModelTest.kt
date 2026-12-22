@@ -45,8 +45,11 @@ import io.ktor.http.content.TextContent
 import io.ktor.http.headersOf
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.encodeToString
@@ -214,7 +217,7 @@ class Phase4SpendViewModelTest {
                 vm.uiState.value.dailyGroups.flatMap { it.items }.any { it.merchantName == "Best Buy Canada" && !it.isExcludedLarge },
             )
         } finally {
-            vmScope.cancel()
+            withContext(NonCancellable) { vmScope.coroutineContext[Job]?.cancelAndJoin() }
             db.close()
             dir.deleteRecursively()
         }
@@ -287,7 +290,7 @@ class Phase4SpendViewModelTest {
             assertEquals(4_000L, vm.uiState.value.monthOperatingSpentMinor)
             assertEquals(safeBeforeRefund, vm.uiState.value.safeToSpendMinor)
         } finally {
-            vmScope.cancel()
+            withContext(NonCancellable) { vmScope.coroutineContext[Job]?.cancelAndJoin() }
             db.close()
             dir.deleteRecursively()
         }
@@ -406,7 +409,7 @@ class Phase4SpendViewModelTest {
             assertEquals(listOf("Groceries" to 3_500L, "Shopping" to 1_500L), persistedSplits.map { it.categoryId to it.amountMinor })
             assertTrue(persistedSplits.all { it.syncState == "synced" })
         } finally {
-            vmScope.cancel()
+            withContext(NonCancellable) { vmScope.coroutineContext[Job]?.cancelAndJoin() }
             apiClient.close()
             db.close()
             dir.deleteRecursively()
@@ -661,7 +664,7 @@ class Phase4SpendViewModelTest {
             assertTrue(recordedCalls.count { it == "POST /api/v1/spend/inbox/approve" } == 2)
             assertTrue(recordedCalls.any { it == "POST /api/v1/inbox/$pair1PrimaryId/unmerge" })
         } finally {
-            vmScope.cancel()
+            withContext(NonCancellable) { vmScope.coroutineContext[Job]?.cancelAndJoin() }
             apiClient.close()
             db.close()
             dir.deleteRecursively()
@@ -725,7 +728,7 @@ class Phase4SpendViewModelTest {
             assertEquals(0b0111110, decAlloc.activeDaysMask)
             assertEquals(0b1111111, novAlloc.activeDaysMask)
         } finally {
-            vmScope.cancel()
+            withContext(NonCancellable) { vmScope.coroutineContext[Job]?.cancelAndJoin() }
             db.close()
             dir.deleteRecursively()
         }
@@ -814,7 +817,7 @@ class Phase4SpendViewModelTest {
             assertEquals(5_000L, rollups.first { it.metricKey == SpendRepository.ROLLUP_ROLLOVER }.valueMinor)
             assertEquals(1L, rollups.first { it.metricKey == SpendRepository.ROLLUP_MONTH_SETTLED }.valueMinor)
         } finally {
-            vmScope.cancel()
+            withContext(NonCancellable) { vmScope.coroutineContext[Job]?.cancelAndJoin() }
             db.close()
             dir.deleteRecursively()
         }
@@ -964,7 +967,7 @@ class Phase4SpendViewModelTest {
             val julyOn = offlineExcludedOn.sixMonthComparison.first { it.monthKey == "2026-07" }
             assertEquals(65_000L, julyOn.displayedSpendMinor)
         } finally {
-            vmScope.cancel()
+            withContext(NonCancellable) { vmScope.coroutineContext[Job]?.cancelAndJoin() }
             apiClient.close()
             db.close()
             dir.deleteRecursively()
@@ -1189,7 +1192,7 @@ class Phase4SpendViewModelTest {
             assertEquals(1, csvPicker.pickCount)
             assertEquals(sampleCsv, capturedCsvPayload)
         } finally {
-            vmScope.cancel()
+            withContext(NonCancellable) { vmScope.coroutineContext[Job]?.cancelAndJoin() }
             apiClient.close()
             db.close()
             dir.deleteRecursively()
@@ -1357,7 +1360,7 @@ class Phase4SpendViewModelTest {
             vm.setTabMode(SpendSubTab.PENDING)
             assertEquals(SpendSubTab.PENDING, vm.uiState.value.tabMode)
         } finally {
-            vmScope.cancel()
+            withContext(NonCancellable) { vmScope.coroutineContext[Job]?.cancelAndJoin() }
             db.close()
             dir.deleteRecursively()
         }
@@ -1428,7 +1431,7 @@ class Phase4SpendViewModelTest {
                 serverResetCalls == 1 && db.spendDao().countTransactions() == 0
             }
         } finally {
-            vmScope.cancel()
+            withContext(NonCancellable) { vmScope.coroutineContext[Job]?.cancelAndJoin() }
             apiClient.close()
             db.close()
             dir.deleteRecursively()
@@ -1487,7 +1490,7 @@ class Phase4SpendViewModelTest {
             assertEquals(65_000L, vm.uiState.value.monthlyBudgetMinor)
             assertEquals(listOf(true), digestSchedules)
         } finally {
-            vmScope.cancel()
+            withContext(NonCancellable) { vmScope.coroutineContext[Job]?.cancelAndJoin() }
             db.close()
             dir.deleteRecursively()
         }

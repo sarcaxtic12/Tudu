@@ -19,8 +19,10 @@ import com.hyder.tudu.shared.TaskPriority
 import com.hyder.tudu.shared.Temporal
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.runBlocking
 import androidx.compose.ui.unit.dp
 import java.io.File
 import kotlin.test.Test
@@ -113,7 +115,7 @@ class SharedDropdownAndThemeCycleTest {
             assertNull(afterBasicReset.spendCategory)
             assertEquals(ComposerMode.BASIC, afterBasicReset.composerMode)
         } finally {
-            controller.scope.cancel()
+            runBlocking { controller.scope.coroutineContext[Job]?.cancelAndJoin() }
             db.close()
             dir.deleteRecursively()
         }
@@ -157,7 +159,7 @@ class SharedDropdownAndThemeCycleTest {
             assertTrue(resolveIsDarkTheme(menuVm.uiState.value.polarity, systemDark = true))
             assertFalse(resolveIsDarkTheme(menuVm.uiState.value.polarity, systemDark = false))
         } finally {
-            controller.scope.cancel()
+            runBlocking { controller.scope.coroutineContext[Job]?.cancelAndJoin() }
             db.close()
             dir.deleteRecursively()
         }
