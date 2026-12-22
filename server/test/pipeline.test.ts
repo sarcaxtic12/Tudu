@@ -770,9 +770,14 @@ describe('Canadian Transaction Pipeline', () => {
     });
 
     it('applies synced user_settings.preferences_json ignore_keywords, cutoff hour, and large threshold on ingest, CSV, and stats', async () => {
-      const db = openDatabase(':memory:');
+      const db = new TuduDatabase(':memory:');
+      const config = loadConfig({
+        NODE_ENV: 'test',
+        TUDU_API_TOKEN: TEST_TOKEN,
+        TUDU_DB_PATH: ':memory:',
+      });
       try {
-        const app = createApp(makeTestConfig(), { database: db });
+        const app = createApp(config, { database: db });
         const spendRepo = new SpendRepo(db);
 
         // Sync user_settings preferences: 06:00 cutoff, $50 large threshold, ignore keyword "parking-test"
@@ -841,8 +846,9 @@ describe('Canadian Transaction Pipeline', () => {
           '2026-10-15,CANADIAN TIRE #102,75.00,,4321',
           '2026-10-14,BEST BUY CANADA,60.00,,4321',
         ].join('\n');
-        const seqBeforeCsv =
-          (db.getRow('SELECT COALESCE(MAX(server_seq), 0) AS head FROM sync_changelog')?.head as number) ?? 0;
+        const seqBeforeCsv = Number(
+          db.getRow('SELECT COALESCE(MAX(server_seq), 0) AS head FROM sync_changelog')?.head ?? 0,
+        );
         const csvRes = await request(app)
           .post('/api/v1/spend/import/cibc-csv')
           .set('Authorization', `Bearer ${TEST_TOKEN}`)
