@@ -29,7 +29,9 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -89,6 +91,49 @@ private class MorphClipStateHolder {
      * reliably every frame with zero recomposition or relayout loops.
      */
     var containerHeightPx: Int by mutableIntStateOf(0)
+
+    private var lastShape: Shape? = null
+    private var lastWidthPx: Float = -1f
+    private var lastHeightPx: Float = -1f
+    private var lastDirection: LayoutDirection? = null
+    private var lastDensity: Float = -1f
+    private var cachedPath: Path? = null
+
+    fun getClipPath(
+        shape: Shape,
+        widthPx: Float,
+        heightPx: Float,
+        layoutDirection: LayoutDirection,
+        density: Density,
+    ): Path {
+        val existing = cachedPath
+        if (existing != null &&
+            lastShape == shape &&
+            abs(lastWidthPx - widthPx) < 0.5f &&
+            abs(lastHeightPx - heightPx) < 0.5f &&
+            lastDirection == layoutDirection &&
+            lastDensity == density.density
+        ) {
+            return existing
+        }
+        val outline = shape.createOutline(
+            size = Size(widthPx, heightPx),
+            layoutDirection = layoutDirection,
+            density = density,
+        )
+        val path = when (outline) {
+            is Outline.Generic -> outline.path
+            is Outline.Rounded -> Path().apply { addRoundRect(outline.roundRect) }
+            is Outline.Rectangle -> Path().apply { addRect(outline.rect) }
+        }
+        lastShape = shape
+        lastWidthPx = widthPx
+        lastHeightPx = heightPx
+        lastDirection = layoutDirection
+        lastDensity = density.density
+        cachedPath = path
+        return path
+    }
 }
 
 private fun morphSmoothstep(edge0: Float, edge1: Float, x: Float): Float {
@@ -287,12 +332,13 @@ fun TuduBottomAnchoredMorphLayout(
 ) {
     val density = LocalDensity.current
     val reducedMotion = LocalTactileReducedMotion.current
+    val dockMotion = LocalTuduAnimationEngine.current.dockComposer
     val scope = rememberCoroutineScope()
     val maxPackPx = with(density) { maxPackTranslation.toPx() }
     val resizeSpec: FiniteAnimationSpec<Float> = if (reducedMotion) {
         snap()
     } else {
-        spring(dampingRatio = 1.0f, stiffness = 520f)
+        spring(dampingRatio = 1.0f, stiffness = dockMotion.collapseSpring.stiffness)
     }
 
     val openHeightAnim = remember { Animatable(0f) }
@@ -353,16 +399,13 @@ fun TuduBottomAnchoredMorphLayout(
                         if (clipH <= 1f || size.width <= 1f || bodyTransform.alpha <= 0.001f) {
                             return@drawWithContent
                         }
-                        val clipOutline = shellShape.createOutline(
-                            size = Size(size.width, clipH),
+                        val clip = clipHolder.getClipPath(
+                            shape = shellShape,
+                            widthPx = size.width,
+                            heightPx = clipH,
                             layoutDirection = layoutDirection,
                             density = this,
                         )
-                        val clip = when (clipOutline) {
-                            is Outline.Generic -> clipOutline.path
-                            is Outline.Rounded -> Path().apply { addRoundRect(clipOutline.roundRect) }
-                            is Outline.Rectangle -> Path().apply { addRect(clipOutline.rect) }
-                        }
                         clipPath(clip) {
                             this@drawWithContent.drawContent()
                         }

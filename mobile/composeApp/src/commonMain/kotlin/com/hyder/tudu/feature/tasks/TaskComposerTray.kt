@@ -160,11 +160,12 @@ fun TaskComposerCard(
 ) {
     val colors = AppTheme.colors
     val reducedMotion = LocalTactileReducedMotion.current || AppTheme.motion.reducedMotion
-    val dockFadeSpec = LocalTuduAnimationEngine.current.dockComposer.fadeSpring.toComposeSpec<Float>(reducedMotion)
+    val dockMotion = LocalTuduAnimationEngine.current.dockComposer
+    val dockFadeSpec = dockMotion.fadeSpring.toComposeSpec<Float>(reducedMotion)
     val expandShrinkSpec: FiniteAnimationSpec<IntSize> = if (reducedMotion) {
         snap()
     } else {
-        spring(dampingRatio = 1.0f, stiffness = 500f)
+        spring(dampingRatio = 1.0f, stiffness = dockMotion.collapseSpring.stiffness)
     }
     var priorityMenuOpen by remember { mutableStateOf(false) }
     var priorityAnchorBounds by remember { mutableStateOf(Rect.Zero) }

@@ -199,7 +199,10 @@ export function createSpendRouter(params: {
     const d = parsedBody.data;
     const postedAtUtc = d.posted_at_utc ?? Date.now();
     const tzIana = d.tz_iana;
-    const logicalDate = computeLogicalDate(postedAtUtc, tzIana, cutoffHour);
+    const userPrefs = spendRepo.getUserPreferences(cutoffHour, largePurchaseThresholdMinor);
+    const effectiveCutoffHour = userPrefs.logical_day_cutoff_hour;
+    const effectiveLargeThresholdMinor = userPrefs.large_purchase_threshold_minor;
+    const logicalDate = computeLogicalDate(postedAtUtc, tzIana, effectiveCutoffHour);
 
     const payloadSha = crypto
       .createHash('sha256')
@@ -215,6 +218,12 @@ export function createSpendRouter(params: {
       tzIana,
     });
 
+    const searchableText = `${d.title ?? ''} ${d.body ?? ''} ${filtered.rawMerchant ?? ''}`.toLowerCase();
+    const matchedIgnoreKeyword =
+      !filtered.shouldDrop &&
+      userPrefs.ignore_keywords.some((kw) => searchableText.includes(kw.toLowerCase()));
+    const rawFilterStatus = matchedIgnoreKeyword ? 'IGNORED_KEYWORD' : filtered.decision;
+
     const rawEventId = generateUuidV7(postedAtUtc);
     const rawInsert = database.withImmediateTransaction(() =>
       spendRepo.insertRawEvent({
@@ -226,7 +235,7 @@ export function createSpendRouter(params: {
         raw_title: d.title ?? null,
         raw_body: d.body ?? null,
         posted_at_utc: postedAtUtc,
-        filter_status: filtered.decision,
+        filter_status: rawFilterStatus,
         created_at_utc: Date.now(),
       }),
     );
@@ -236,6 +245,16 @@ export function createSpendRouter(params: {
         status: 'duplicate_payload',
         raw_event_id: rawInsert.record.id,
         filter_status: rawInsert.record.filter_status,
+      });
+      return;
+    }
+
+    if (matchedIgnoreKeyword) {
+      res.status(200).json({
+        status: 'dropped',
+        raw_event_id: rawInsert.record.id,
+        filter_status: 'IGNORED_KEYWORD',
+        reason: 'matched_ignore_keyword',
       });
       return;
     }
@@ -354,7 +373,7 @@ export function createSpendRouter(params: {
         shouldAutoExcludeLargePurchase(
           filtered.amountMinor ?? 0,
           totalMonthBudget,
-          largePurchaseThresholdMinor,
+          effectiveLargeThresholdMinor,
         )
           ? 1
           : 0;
@@ -1034,17 +1053,69 @@ export function createSpendRouter(params: {
         };
       });
 
+      const userPrefs = spendRepo.getUserPreferences(cutoffHour, largePurchaseThresholdMinor);
       const reconciled = reconcileCibcCsv(parsed.data.csv, existingLedger);
       const nowUtc = Date.now();
 
       for (const m of reconciled.matched) {
+        const nextSeq = syncRepo.getHeadSeq() + 1;
         database.db
-          .prepare("UPDATE transactions SET status = 'RECONCILED', version = version + 1 WHERE id = ?")
-          .run(m.matchedTransactionId);
+          .prepare(
+            "UPDATE transactions SET status = 'RECONCILED', version = version + 1, server_seq = ? WHERE id = ?",
+          )
+          .run(nextSeq, m.matchedTransactionId);
+        const updatedMatched = spendRepo.getTransactionById(m.matchedTransactionId);
+        if (updatedMatched) {
+          syncRepo.recordChangeAndEvent({
+            entityType: 'transaction',
+            entityId: updatedMatched.id,
+            op: 'upsert',
+            version: updatedMatched.version,
+            logicalDate: updatedMatched.logical_date,
+            occurredAtUtc: nowUtc,
+            payload: updatedMatched,
+            eventType: 'transaction.csv_reconciled',
+          });
+        }
       }
 
+      const monthBudgetCache = new Map<string, number>();
+      const getMonthBudget = (mk: string): number => {
+        const cached = monthBudgetCache.get(mk);
+        if (cached !== undefined) return cached;
+        const total = spendRepo
+          .listBudgetAllocations(mk)
+          .reduce((acc, b) => acc + b.current_assigned_minor, 0);
+        monthBudgetCache.set(mk, total);
+        return total;
+      };
+
+      const matchesIgnoreKeyword = (rawMerchant: string, normalizedMerchant: string): boolean => {
+        if (userPrefs.ignore_keywords.length === 0) return false;
+        const haystack = `${rawMerchant} ${normalizedMerchant}`.toLowerCase();
+        return userPrefs.ignore_keywords.some((kw) => haystack.includes(kw.toLowerCase()));
+      };
+
       const createdIds: string[] = [];
+      let createdPendingCount = 0;
+      let createdRefundCount = 0;
+      let ignoredByKeywordCount = 0;
+
       for (const row of [...reconciled.unmatchedPurchases, ...reconciled.refunds]) {
+        if (matchesIgnoreKeyword(row.rawMerchant, row.normalizedMerchant)) {
+          ignoredByKeywordCount += 1;
+          continue;
+        }
+        const monthKey = row.logicalDate.slice(0, 7);
+        const isExcludedLarge =
+          row.entryType === 'PURCHASE' &&
+          shouldAutoExcludeLargePurchase(
+            row.amountMinor,
+            getMonthBudget(monthKey),
+            userPrefs.large_purchase_threshold_minor,
+          )
+            ? 1
+            : 0;
         const txId = generateUuidV7(nowUtc);
         const created = spendRepo.upsertTransaction(
           {
@@ -1055,6 +1126,7 @@ export function createSpendRouter(params: {
             amount_minor: row.amountMinor,
             currency_code: 'CAD',
             home_amount_minor: row.amountMinor,
+            is_excluded_large: isExcludedLarge,
             status: 'PENDING_INBOX',
             occurred_at_utc: Date.parse(`${row.logicalDate}T12:00:00Z`),
             tz_iana: parsed.data.tz_iana,
@@ -1080,13 +1152,18 @@ export function createSpendRouter(params: {
           eventType: 'transaction.csv_imported',
         });
         createdIds.push(created.id);
+        if (row.entryType === 'REFUND_CREDIT') {
+          createdRefundCount += 1;
+        } else {
+          createdPendingCount += 1;
+        }
       }
 
       return {
         matched_count: reconciled.matched.length,
-        created_pending_count: reconciled.unmatchedPurchases.length,
-        refund_count: reconciled.refunds.length,
-        skipped_rows: reconciled.skippedRows,
+        created_pending_count: createdPendingCount,
+        refund_count: createdRefundCount,
+        skipped_rows: reconciled.skippedRows + ignoredByKeywordCount,
         created_ids: createdIds,
       };
     });
@@ -1095,10 +1172,11 @@ export function createSpendRouter(params: {
   });
 
   const handleStats = (req: Request, res: Response): void => {
+    const userPrefs = spendRepo.getUserPreferences(cutoffHour, largePurchaseThresholdMinor);
     const monthKey =
       typeof req.query.month === 'string' && /^\d{4}-\d{2}$/.test(req.query.month)
         ? req.query.month
-        : computeLogicalDate(Date.now(), 'America/Toronto', cutoffHour).slice(0, 7);
+        : computeLogicalDate(Date.now(), 'America/Toronto', userPrefs.logical_day_cutoff_hour).slice(0, 7);
 
     const includeExcluded =
       req.query.include_excluded === 'true' || req.query.include_excluded === '1';
@@ -1135,7 +1213,7 @@ export function createSpendRouter(params: {
         initialAssignedMinor,
         currentAssignedMinor,
         activeDaysMask,
-        largePurchaseThresholdMinor,
+        largePurchaseThresholdMinor: userPrefs.large_purchase_threshold_minor,
         rolloverEnabled: spendSettings.rollover_enabled,
         rolloverCeilingMinor: spendSettings.rollover_ceiling_minor,
         overspendHandling: spendSettings.overspend_handling,

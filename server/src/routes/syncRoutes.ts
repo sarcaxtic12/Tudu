@@ -48,7 +48,8 @@ export function createSyncRouter(syncRepo: SyncRepo, retentionDays: number, cuto
   const router = Router();
 
   const defaultFloorDate = (): string => {
-    const today = computeLogicalDate(Date.now(), 'America/Toronto', cutoffHour);
+    const effectiveCutoffHour = syncRepo.getEffectiveCutoffHour(cutoffHour);
+    const today = computeLogicalDate(Date.now(), 'America/Toronto', effectiveCutoffHour);
     return addDays(today, -retentionDays);
   };
 

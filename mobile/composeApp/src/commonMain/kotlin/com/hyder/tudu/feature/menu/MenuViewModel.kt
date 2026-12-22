@@ -304,7 +304,7 @@ class MenuViewModel(
                         hapticsAndChimes = doc.appSettings.hapticsEnabled,
                         dockBadgeCounts = doc.appSettings.dockBadgeCounts,
                         lastBackupAtUtc = doc.appSettings.lastBackupAtUtc ?: state.lastBackupAtUtc,
-                        ignoreKeywords = doc.preferences.ignoreKeywords.ifEmpty { state.ignoreKeywords },
+                        ignoreKeywords = doc.preferences.ignoreKeywords,
                     )
                 }
             }

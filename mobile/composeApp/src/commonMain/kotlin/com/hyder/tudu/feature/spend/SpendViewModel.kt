@@ -260,7 +260,18 @@ class SpendViewModel(
 
     private var activeArchivePager: ArchivePager? = null
     private var statsJob: Job? = null
+    private data class PendingSpendSettingsPersist(
+        val inFlightCount: Int = 0,
+        val revision: Long = 0L,
+        val syncMonthlyBudget: Boolean = false,
+        val syncWeeklyDigest: Boolean = false,
+        val closeAfterSave: Boolean = false,
+    )
+
     private val inboxMutex = Mutex()
+    private val settingsWriteMutex = Mutex()
+    private val _pendingSpendSettingsPersist = MutableStateFlow(PendingSpendSettingsPersist())
+    private var lastPersistedSettingsRevision: Long = 0L
     private var lastAlertedLogicalDate: String? = null
 
     private val initialToday: String = currentTodayLogicalDate()
@@ -314,7 +325,23 @@ class SpendViewModel(
         if (userSettingsRepository != null) {
             scope.launch {
                 userSettingsRepository.observeSettings().collect { doc ->
-                    _inputs.update { it.copy(spendSettings = doc.spendSettings) }
+                    val hasInFlightLocalWrite = _pendingSpendSettingsPersist.value.inFlightCount > 0
+                    _inputs.update { cur ->
+                        cur.copy(
+                            spendSettings = if (hasInFlightLocalWrite) cur.spendSettings else doc.spendSettings,
+                            preferences = cur.preferences.copy(
+                                logicalDayCutoffHour = doc.preferences.logicalDayCutoffHour,
+                                defaultBudgetModeWire = doc.preferences.defaultBudgetModeWire,
+                                largePurchaseThresholdMinor = doc.preferences.largePurchaseThresholdMinor,
+                                ignoreKeywords = doc.preferences.ignoreKeywords,
+                                defaultActiveDaysMask = if (hasInFlightLocalWrite) {
+                                    cur.preferences.defaultActiveDaysMask
+                                } else {
+                                    doc.spendSettings.activeDaysMask
+                                },
+                            ),
+                        )
+                    }
                     recomputeState()
                     if (_uiState.value.tabMode == SpendSubTab.STATS) {
                         refreshStats()
@@ -343,9 +370,9 @@ class SpendViewModel(
         _uiState.update { it.copy(isSpendSettingsOpen = false) }
     }
 
-    fun saveSpendSettings(config: SpendSettingsConfig) {
+    private fun sanitizeSpendSettings(config: SpendSettingsConfig): SpendSettingsConfig {
         val safeMask = if (config.activeDaysMask == 0) Temporal.ACTIVE_DAYS_MON_FRI else config.activeDaysMask
-        val sanitized = config.copy(
+        return config.copy(
             primaryCurrency = config.currencyCode.code,
             activeDaysMask = safeMask,
             rolloverCeilingMinor = config.rolloverCeilingMinor?.coerceAtLeast(0L),
@@ -356,17 +383,117 @@ class SpendViewModel(
                 80
             },
         )
-        scope.launch {
-            val nowUtc = clockUtcMs()
-            _inputs.update {
-                it.copy(
-                    spendSettings = sanitized,
-                    preferences = it.preferences.copy(defaultActiveDaysMask = safeMask),
-                )
-            }
-            preferencesStore.save(_inputs.value.preferences)
-            userSettingsRepository?.updateSpendSettings(nowUtc) { sanitized }
+    }
 
+    /**
+     * Applies an immediate-effect setting change atomically to local state, then serializes
+     * Room + `sync_outbox` persistence under [settingsWriteMutex] so rapid consecutive toggles
+     * never clobber one another or overwrite an unrelated custom monthly budget.
+     */
+    fun updateSpendSettings(transform: (SpendSettingsConfig) -> SpendSettingsConfig) {
+        var previousConfig = _inputs.value.spendSettings
+        val sanitized = _inputs.updateAndGet { cur ->
+            previousConfig = cur.spendSettings
+            val next = sanitizeSpendSettings(transform(cur.spendSettings))
+            cur.copy(
+                spendSettings = next,
+                preferences = cur.preferences.copy(defaultActiveDaysMask = next.activeDaysMask),
+            )
+        }.spendSettings
+        if (sanitized == previousConfig) return
+
+        recomputeState()
+        val budgetChanged =
+            sanitized.monthlyCapMinor != previousConfig.monthlyCapMinor ||
+                sanitized.dailyAllowanceMinor != previousConfig.dailyAllowanceMinor ||
+                sanitized.activeDaysMask != previousConfig.activeDaysMask
+        val digestChanged = sanitized.weeklySpendDigest != previousConfig.weeklySpendDigest
+
+        _pendingSpendSettingsPersist.update { cur ->
+            cur.copy(
+                inFlightCount = cur.inFlightCount + 1,
+                revision = cur.revision + 1L,
+                syncMonthlyBudget = cur.syncMonthlyBudget || budgetChanged,
+                syncWeeklyDigest = cur.syncWeeklyDigest || digestChanged,
+            )
+        }
+        scope.launch {
+            flushPendingSpendSettings()
+        }
+    }
+
+    fun saveSpendSettings(config: SpendSettingsConfig, closeAfterSave: Boolean = true) {
+        val sanitized = sanitizeSpendSettings(config)
+        _inputs.update {
+            it.copy(
+                spendSettings = sanitized,
+                preferences = it.preferences.copy(defaultActiveDaysMask = sanitized.activeDaysMask),
+            )
+        }
+        recomputeState()
+        _pendingSpendSettingsPersist.update { cur ->
+            cur.copy(
+                inFlightCount = cur.inFlightCount + 1,
+                revision = cur.revision + 1L,
+                syncMonthlyBudget = true,
+                syncWeeklyDigest = true,
+                closeAfterSave = cur.closeAfterSave || closeAfterSave,
+            )
+        }
+        scope.launch {
+            flushPendingSpendSettings()
+        }
+    }
+
+    private suspend fun flushPendingSpendSettings() {
+        settingsWriteMutex.withLock {
+            try {
+                var pending = PendingSpendSettingsPersist()
+                _pendingSpendSettingsPersist.update { cur ->
+                    pending = cur
+                    cur.copy(
+                        syncMonthlyBudget = false,
+                        syncWeeklyDigest = false,
+                        closeAfterSave = false,
+                    )
+                }
+                val needsPersist =
+                    pending.revision != lastPersistedSettingsRevision ||
+                        pending.syncMonthlyBudget ||
+                        pending.syncWeeklyDigest ||
+                        pending.closeAfterSave
+                if (needsPersist) {
+                    val latestInputs = _inputs.value
+                    persistSpendSettingsLocked(
+                        sanitized = latestInputs.spendSettings,
+                        preferencesSnapshot = latestInputs.preferences,
+                        syncMonthlyBudget = pending.syncMonthlyBudget,
+                        syncWeeklyDigest = pending.syncWeeklyDigest,
+                        closeAfterSave = pending.closeAfterSave,
+                    )
+                    lastPersistedSettingsRevision = pending.revision
+                }
+            } finally {
+                _pendingSpendSettingsPersist.update { cur ->
+                    cur.copy(inFlightCount = (cur.inFlightCount - 1).coerceAtLeast(0))
+                }
+            }
+        }
+    }
+
+    private suspend fun persistSpendSettingsLocked(
+        sanitized: SpendSettingsConfig,
+        preferencesSnapshot: UserPreferencesSnapshot,
+        syncMonthlyBudget: Boolean,
+        syncWeeklyDigest: Boolean,
+        closeAfterSave: Boolean,
+    ) {
+        val nowUtc = clockUtcMs()
+        val safeMask = sanitized.activeDaysMask
+        preferencesStore.save(preferencesSnapshot)
+        userSettingsRepository?.updateSpendSettings(nowUtc) { sanitized }
+
+        if (syncMonthlyBudget) {
             val monthKey = _uiState.value.selectedMonthKey
             val monthDays = Temporal.daysInMonth(monthKey)
             val activeDayCount = monthDays.count { Temporal.isDayActive(it, safeMask) }.coerceAtLeast(1)
@@ -386,19 +513,23 @@ class SpendViewModel(
                     modeWire = _uiState.value.budgetModeWire,
                 )
             }
+        }
 
+        if (syncWeeklyDigest) {
             spendAlertsBridge.scheduleWeeklySpendDigest(sanitized.weeklySpendDigest)
+        }
 
+        if (closeAfterSave) {
             _uiState.update {
                 it.copy(
                     isSpendSettingsOpen = false,
                     statusBanner = "Spend settings saved",
                 )
             }
-            recomputeState()
-            if (_uiState.value.tabMode == SpendSubTab.STATS) {
-                refreshStats()
-            }
+        }
+        recomputeState()
+        if (_uiState.value.tabMode == SpendSubTab.STATS) {
+            refreshStats()
         }
     }
 
@@ -876,6 +1007,9 @@ class SpendViewModel(
                 )
             }
             preferencesStore.save(updatedInputs.preferences)
+            userSettingsRepository?.updatePreferences(clockUtcMs()) {
+                it.copy(defaultBudgetModeWire = cleanMode)
+            }
             _uiState.update {
                 it.copy(
                     showBudgetSheet = false,

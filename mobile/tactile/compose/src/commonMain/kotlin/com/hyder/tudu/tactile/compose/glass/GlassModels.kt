@@ -109,3 +109,38 @@ fun resolveGlassScrimAlpha(
         }
     }
 }
+
+private const val BALANCED_BLUR_SCALE: Float = 0.78f
+private const val BALANCED_MAX_BLUR_DP: Float = 24f
+private const val FROSTED_BLUR_SCALE: Float = 0.85f
+private const val FROSTED_MAX_BLUR_DP: Float = 28f
+
+/**
+ * Resolves physical pixel blur radius dynamically from logical [requestedBlurDp], display
+ * [density], and the active [GlassRenderTier] without a hardcoded physical-pixel cap.
+ *
+ * Preserves full design-token blur appearance identically across every bar-phone display
+ * density (from 1.0x mdpi through 4.5x+ QHD+ xxxhdpi), while scaling down proportionally
+ * in dp-space when thermal throttling or legacy API fallback drops the render tier.
+ */
+fun resolveAdaptiveGlassBlurRadiusPx(
+    requestedBlurDp: Float,
+    density: Float,
+    tier: GlassRenderTier,
+): Float {
+    if (tier == GlassRenderTier.STATIC_MATTE || !requestedBlurDp.isFinite() || requestedBlurDp <= 0f) {
+        return 0f
+    }
+    if (!density.isFinite() || density <= 0f) {
+        return 0f
+    }
+    val safeDensity = density.coerceIn(0.75f, 6f)
+    val effectiveDp = when (tier) {
+        GlassRenderTier.HIGH -> requestedBlurDp.coerceAtMost(TactileTokens.Glass.sheetBlurRadiusDp)
+        GlassRenderTier.BALANCED -> (requestedBlurDp * BALANCED_BLUR_SCALE).coerceAtMost(BALANCED_MAX_BLUR_DP)
+        GlassRenderTier.FROSTED_BLUR -> (requestedBlurDp * FROSTED_BLUR_SCALE).coerceAtMost(FROSTED_MAX_BLUR_DP)
+        GlassRenderTier.STATIC_MATTE -> 0f
+    }
+    val px = effectiveDp * safeDensity
+    return if (px > 0.5f) px else 0f
+}

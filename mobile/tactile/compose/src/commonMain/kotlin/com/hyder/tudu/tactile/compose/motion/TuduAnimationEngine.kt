@@ -16,16 +16,22 @@ import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.composed
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.GraphicsLayerScope
+import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.layout.MeasureResult
+import androidx.compose.ui.layout.MeasureScope
+import androidx.compose.ui.node.CompositionLocalConsumerModifierNode
+import androidx.compose.ui.node.LayoutModifierNode
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.currentValueOf
+import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.hyder.tudu.tactile.haptics.HapticToken
@@ -33,6 +39,7 @@ import com.hyder.tudu.tactile.haptics.NoOpTactileHapticsEngine
 import com.hyder.tudu.tactile.haptics.TactileHapticsEngine
 import com.hyder.tudu.tactile.tokens.SpringTokenSpec
 import com.hyder.tudu.tactile.tokens.TactileTokens
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 val LocalTactileReducedMotion = staticCompositionLocalOf { false }
@@ -142,56 +149,140 @@ fun <T> SpringTokenSpec.toComposeSpec(
 val LocalTuduAnimationEngine = staticCompositionLocalOf { TuduAnimationEngine.Default }
 
 /**
- * Phase-deferred tactile press modifier.
+ * Phase-deferred `Modifier.Node` tactile press modifier (zero `Modifier.composed`).
  * Collects [PressInteraction] without recomposing and reads animated scale exclusively
- * inside [Modifier.graphicsLayer].
+ * inside the GraphicsLayer draw phase.
  */
 fun Modifier.tactilePress(
     interactionSource: InteractionSource,
     enabled: Boolean = true,
     emitHaptic: Boolean = true,
-): Modifier = composed {
-    val config = LocalTuduAnimationEngine.current.buttons
-    val reducedMotion = LocalTactileReducedMotion.current
-    val haptics = LocalTactileHaptics.current
-    val scale = remember { Animatable(1f) }
+): Modifier = this.then(
+    TactilePressElement(
+        interactionSource = interactionSource,
+        enabled = enabled,
+        emitHaptic = emitHaptic,
+    ),
+)
 
-    LaunchedEffect(interactionSource, enabled, config, reducedMotion, emitHaptic, haptics) {
+private class TactilePressElement(
+    private val interactionSource: InteractionSource,
+    private val enabled: Boolean,
+    private val emitHaptic: Boolean,
+) : ModifierNodeElement<TactilePressNode>() {
+    override fun create(): TactilePressNode = TactilePressNode(
+        interactionSource = interactionSource,
+        enabled = enabled,
+        emitHaptic = emitHaptic,
+    )
+
+    override fun update(node: TactilePressNode) {
+        val needsRestart = node.interactionSource != interactionSource || node.enabled != enabled
+        node.interactionSource = interactionSource
+        node.enabled = enabled
+        node.emitHaptic = emitHaptic
+        if (needsRestart) {
+            node.restartCollection()
+        }
+    }
+
+    override fun InspectorInfo.inspectableProperties() {
+        name = "tactilePress"
+        properties["enabled"] = enabled
+        properties["emitHaptic"] = emitHaptic
+    }
+
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is TactilePressElement) return false
+        return interactionSource == other.interactionSource &&
+            enabled == other.enabled &&
+            emitHaptic == other.emitHaptic
+    }
+
+    override fun hashCode(): Int {
+        var result = interactionSource.hashCode()
+        result = 31 * result + enabled.hashCode()
+        result = 31 * result + emitHaptic.hashCode()
+        return result
+    }
+}
+
+private class TactilePressNode(
+    var interactionSource: InteractionSource,
+    var enabled: Boolean,
+    var emitHaptic: Boolean,
+) : Modifier.Node(), LayoutModifierNode, CompositionLocalConsumerModifierNode {
+    override val shouldAutoInvalidate: Boolean = false
+
+    private val scale = Animatable(1f)
+    private var collectJob: Job? = null
+
+    private val layerBlock: GraphicsLayerScope.() -> Unit = {
+        val s = scale.value
+        scaleX = s
+        scaleY = s
+    }
+
+    override fun onAttach() {
+        restartCollection()
+    }
+
+    override fun onDetach() {
+        collectJob?.cancel()
+        collectJob = null
+    }
+
+    fun restartCollection() {
+        collectJob?.cancel()
+        collectJob = null
+        if (!isAttached) return
         if (!enabled) {
+            collectJob = coroutineScope.launch {
+                if (scale.value != 1f) {
+                    scale.snapTo(1f)
+                }
+            }
+            return
+        }
+        val activeSource = interactionSource
+        collectJob = coroutineScope.launch {
             if (scale.value != 1f) {
                 scale.snapTo(1f)
             }
-            return@LaunchedEffect
-        }
-
-        var activePresses = 0
-        interactionSource.interactions.collect { interaction ->
-            when (interaction) {
-                is PressInteraction.Press -> {
-                    activePresses += 1
-                    if (activePresses == 1) {
-                        if (emitHaptic) {
-                            haptics.perform(config.pressHaptic)
-                        }
-                        launch {
-                            scale.animateTo(
-                                targetValue = config.pressedScale,
-                                animationSpec = config.glowSpring.toComposeSpec(reducedMotion),
-                            )
+            var activePresses = 0
+            activeSource.interactions.collect { interaction ->
+                if (!isAttached) return@collect
+                val config = currentValueOf(LocalTuduAnimationEngine).buttons
+                val reducedMotion = currentValueOf(LocalTactileReducedMotion)
+                val haptics = currentValueOf(LocalTactileHaptics)
+                when (interaction) {
+                    is PressInteraction.Press -> {
+                        activePresses += 1
+                        if (activePresses == 1) {
+                            if (emitHaptic) {
+                                haptics.perform(config.pressHaptic)
+                            }
+                            launch {
+                                scale.animateTo(
+                                    targetValue = config.pressedScale,
+                                    animationSpec = config.glowSpring.toComposeSpec(reducedMotion),
+                                )
+                            }
                         }
                     }
-                }
 
-                is PressInteraction.Release,
-                is PressInteraction.Cancel,
-                -> {
-                    activePresses = (activePresses - 1).coerceAtLeast(0)
-                    if (activePresses == 0) {
-                        launch {
-                            scale.animateTo(
-                                targetValue = 1f,
-                                animationSpec = config.releaseSpring.toComposeSpec(reducedMotion),
-                            )
+                    is PressInteraction.Release,
+                    is PressInteraction.Cancel,
+                    -> {
+                        activePresses = (activePresses - 1).coerceAtLeast(0)
+                        if (activePresses == 0) {
+                            launch {
+                                scale.animateTo(
+                                    targetValue = 1f,
+                                    animationSpec = config.releaseSpring.toComposeSpec(reducedMotion),
+                                )
+                            }
                         }
                     }
                 }
@@ -199,10 +290,14 @@ fun Modifier.tactilePress(
         }
     }
 
-    this.graphicsLayer {
-        val s = scale.value
-        scaleX = s
-        scaleY = s
+    override fun MeasureScope.measure(
+        measurable: Measurable,
+        constraints: Constraints,
+    ): MeasureResult {
+        val placeable = measurable.measure(constraints)
+        return layout(placeable.width, placeable.height) {
+            placeable.placeWithLayer(0, 0, layerBlock = layerBlock)
+        }
     }
 }
 
@@ -267,46 +362,108 @@ fun TuduRollingNumberText(
 }
 
 /**
- * 3-cycle horizontal validation shake deferred strictly to [Modifier.graphicsLayer].
- * Completely skipped when [LocalTactileReducedMotion] is true.
+ * 3-cycle horizontal validation shake implemented via `Modifier.Node` (zero `Modifier.composed`)
+ * and deferred strictly to the GraphicsLayer phase. Completely skipped when
+ * [LocalTactileReducedMotion] is true.
  */
-fun Modifier.tactileValidationShake(triggerKey: Int): Modifier = composed {
-    val config = LocalTuduAnimationEngine.current.feedback
-    val reducedMotion = LocalTactileReducedMotion.current
-    val haptics = LocalTactileHaptics.current
-    val density = LocalDensity.current
-    val translationXAnim = remember { Animatable(0f) }
-    val lastHandledKey = remember { mutableIntStateOf(triggerKey) }
+fun Modifier.tactileValidationShake(triggerKey: Int): Modifier = this.then(
+    TactileValidationShakeElement(triggerKey = triggerKey),
+)
 
-    LaunchedEffect(triggerKey, reducedMotion, config, density, haptics) {
-        if (triggerKey <= 0 || triggerKey == lastHandledKey.intValue) {
-            return@LaunchedEffect
-        }
-        lastHandledKey.intValue = triggerKey
+private class TactileValidationShakeElement(
+    private val triggerKey: Int,
+) : ModifierNodeElement<TactileValidationShakeNode>() {
+    override fun create(): TactileValidationShakeNode = TactileValidationShakeNode(
+        initialTriggerKey = triggerKey,
+    )
 
-        if (reducedMotion) {
-            if (translationXAnim.value != 0f) {
-                translationXAnim.snapTo(0f)
-            }
-            return@LaunchedEffect
-        }
-
-        haptics.perform(config.errorHaptic)
-
-        val baseAmplitudePx = with(density) { config.shakeAmplitudeDp.dp.toPx() }
-        val cycles = config.shakeCycles.coerceAtLeast(1)
-        val springSpec = config.shakeSpring.toComposeSpec<Float>(reducedMotion = false)
-
-        for (cycle in 0 until cycles) {
-            val decay = 1f - (cycle.toFloat() / (cycles + 1).toFloat())
-            val amplitude = baseAmplitudePx * decay
-            translationXAnim.animateTo(-amplitude, animationSpec = springSpec)
-            translationXAnim.animateTo(amplitude, animationSpec = springSpec)
-        }
-        translationXAnim.animateTo(0f, animationSpec = springSpec)
+    override fun update(node: TactileValidationShakeNode) {
+        node.onTriggerKeyUpdated(triggerKey)
     }
 
-    this.graphicsLayer {
+    override fun InspectorInfo.inspectableProperties() {
+        name = "tactileValidationShake"
+        properties["triggerKey"] = triggerKey
+    }
+
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is TactileValidationShakeElement) return false
+        return triggerKey == other.triggerKey
+    }
+
+    override fun hashCode(): Int = triggerKey.hashCode()
+}
+
+private class TactileValidationShakeNode(
+    initialTriggerKey: Int,
+) : Modifier.Node(), LayoutModifierNode, CompositionLocalConsumerModifierNode {
+    override val shouldAutoInvalidate: Boolean = false
+
+    private val translationXAnim = Animatable(0f)
+    private var lastHandledKey: Int = initialTriggerKey
+    private var shakeJob: Job? = null
+
+    private val layerBlock: GraphicsLayerScope.() -> Unit = {
         translationX = translationXAnim.value
+    }
+
+    override fun onAttach() {
+        if (translationXAnim.value != 0f) {
+            shakeJob?.cancel()
+            shakeJob = coroutineScope.launch {
+                translationXAnim.snapTo(0f)
+            }
+        }
+    }
+
+    override fun onDetach() {
+        shakeJob?.cancel()
+        shakeJob = null
+    }
+
+    fun onTriggerKeyUpdated(triggerKey: Int) {
+        if (triggerKey <= 0 || triggerKey == lastHandledKey) return
+        lastHandledKey = triggerKey
+        if (!isAttached) return
+
+        val config = currentValueOf(LocalTuduAnimationEngine).feedback
+        val reducedMotion = currentValueOf(LocalTactileReducedMotion)
+        val haptics = currentValueOf(LocalTactileHaptics)
+        val density = currentValueOf(LocalDensity)
+
+        shakeJob?.cancel()
+        shakeJob = coroutineScope.launch {
+            if (reducedMotion) {
+                if (translationXAnim.value != 0f) {
+                    translationXAnim.snapTo(0f)
+                }
+                return@launch
+            }
+
+            haptics.perform(config.errorHaptic)
+
+            val baseAmplitudePx = with(density) { config.shakeAmplitudeDp.dp.toPx() }
+            val cycles = config.shakeCycles.coerceAtLeast(1)
+            val springSpec = config.shakeSpring.toComposeSpec<Float>(reducedMotion = false)
+
+            for (cycle in 0 until cycles) {
+                val decay = 1f - (cycle.toFloat() / (cycles + 1).toFloat())
+                val amplitude = baseAmplitudePx * decay
+                translationXAnim.animateTo(-amplitude, animationSpec = springSpec)
+                translationXAnim.animateTo(amplitude, animationSpec = springSpec)
+            }
+            translationXAnim.animateTo(0f, animationSpec = springSpec)
+        }
+    }
+
+    override fun MeasureScope.measure(
+        measurable: Measurable,
+        constraints: Constraints,
+    ): MeasureResult {
+        val placeable = measurable.measure(constraints)
+        return layout(placeable.width, placeable.height) {
+            placeable.placeWithLayer(0, 0, layerBlock = layerBlock)
+        }
     }
 }

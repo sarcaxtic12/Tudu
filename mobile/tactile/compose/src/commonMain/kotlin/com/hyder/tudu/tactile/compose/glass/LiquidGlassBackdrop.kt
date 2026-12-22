@@ -19,6 +19,17 @@ import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 
+internal fun shouldPublishBackdropDrawVersion(
+    fromContentTick: Long,
+    lastRecordedContentVersion: Long,
+    currentContentCount: Long,
+): Boolean {
+    val alreadyNotified = fromContentTick > 0L &&
+        fromContentTick != lastRecordedContentVersion &&
+        currentContentCount == fromContentTick
+    return !alreadyNotified
+}
+
 /**
  * Holds a root-level [GraphicsLayer] capturing live backdrop content for sibling
  * [Modifier.liquidGlass] surfaces without invalidating Composition.
@@ -29,6 +40,7 @@ class LiquidGlassBackdropState(
 ) {
     private var rawDrawCount: Long = 0L
     private var rawContentCount: Long = 0L
+    internal var lastRecordedContentVersion: Long = -1L
 
     /**
      * Draw-phase invalidation counter for sibling glass surfaces.
@@ -60,7 +72,14 @@ class LiquidGlassBackdropState(
         }
     }
 
-    internal fun notifyDrawn() {
+    internal fun notifyDrawn(fromContentTick: Long) {
+        val shouldPublish = shouldPublishBackdropDrawVersion(
+            fromContentTick = fromContentTick,
+            lastRecordedContentVersion = lastRecordedContentVersion,
+            currentContentCount = rawContentCount,
+        )
+        lastRecordedContentVersion = fromContentTick
+        if (!shouldPublish) return
         val next = ++rawDrawCount
         Snapshot.withoutReadObservation {
             drawVersion = next
@@ -120,7 +139,7 @@ fun Modifier.liquidGlassBackdrop(
                 }
                 this@drawWithContent.drawContent()
             }
-            state.notifyDrawn()
+            state.notifyDrawn(fromContentTick = contentTick)
             drawLayer(state.layer)
         }.isSuccess
         if (!recorded) {

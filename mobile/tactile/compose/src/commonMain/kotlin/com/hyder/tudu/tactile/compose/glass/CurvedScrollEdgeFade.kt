@@ -366,6 +366,7 @@ fun Modifier.curvedScrollEdgeFade(
     bottomCornerRadius: Dp = Dp.Unspecified,
     followContainerCurves: Boolean = true,
     edgeBlurRadius: Dp = 6.dp,
+    enableEdgeBlur: Boolean = true,
 ): Modifier = curvedScrollEdgeFadeInternal(
     topFade = topFade,
     bottomFade = bottomFade,
@@ -375,6 +376,7 @@ fun Modifier.curvedScrollEdgeFade(
     bottomCornerRadius = bottomCornerRadius,
     followContainerCurves = followContainerCurves,
     edgeBlurRadius = edgeBlurRadius,
+    enableEdgeBlur = enableEdgeBlur,
     stateKey = null,
 )
 
@@ -391,6 +393,7 @@ fun Modifier.curvedScrollEdgeFade(
     bottomCornerRadius: Dp = Dp.Unspecified,
     followContainerCurves: Boolean = true,
     edgeBlurRadius: Dp = 6.dp,
+    enableEdgeBlur: Boolean = true,
 ): Modifier = curvedScrollEdgeFadeInternal(
     topFade = topFade,
     bottomFade = bottomFade,
@@ -411,6 +414,7 @@ fun Modifier.curvedScrollEdgeFade(
     bottomCornerRadius = bottomCornerRadius,
     followContainerCurves = followContainerCurves,
     edgeBlurRadius = edgeBlurRadius,
+    enableEdgeBlur = enableEdgeBlur,
     stateKey = scrollState,
 )
 
@@ -427,6 +431,7 @@ fun Modifier.curvedScrollEdgeFade(
     bottomCornerRadius: Dp = Dp.Unspecified,
     followContainerCurves: Boolean = true,
     edgeBlurRadius: Dp = 6.dp,
+    enableEdgeBlur: Boolean = true,
 ): Modifier = curvedScrollEdgeFadeInternal(
     topFade = topFade,
     bottomFade = bottomFade,
@@ -446,6 +451,7 @@ fun Modifier.curvedScrollEdgeFade(
     bottomCornerRadius = bottomCornerRadius,
     followContainerCurves = followContainerCurves,
     edgeBlurRadius = edgeBlurRadius,
+    enableEdgeBlur = enableEdgeBlur,
     stateKey = lazyListState,
 )
 
@@ -458,6 +464,7 @@ private fun Modifier.curvedScrollEdgeFadeInternal(
     bottomCornerRadius: Dp,
     followContainerCurves: Boolean,
     edgeBlurRadius: Dp,
+    enableEdgeBlur: Boolean,
     stateKey: Any?,
 ): Modifier = if (isPlatformCurvedEdgeRenderEffectSupported()) {
     this.then(
@@ -470,6 +477,7 @@ private fun Modifier.curvedScrollEdgeFadeInternal(
             bottomCornerRadius = bottomCornerRadius,
             followContainerCurves = followContainerCurves,
             edgeBlurRadius = edgeBlurRadius,
+            enableEdgeBlur = enableEdgeBlur,
             stateKey = stateKey,
         ),
     )
@@ -539,6 +547,7 @@ private class CurvedScrollEdgeRenderEffectElement(
     private val bottomCornerRadius: Dp,
     private val followContainerCurves: Boolean,
     private val edgeBlurRadius: Dp,
+    private val enableEdgeBlur: Boolean,
     private val stateKey: Any?,
 ) : ModifierNodeElement<CurvedScrollEdgeRenderEffectNode>() {
 
@@ -551,6 +560,7 @@ private class CurvedScrollEdgeRenderEffectElement(
         bottomCornerRadius = bottomCornerRadius,
         followContainerCurves = followContainerCurves,
         edgeBlurRadius = edgeBlurRadius,
+        enableEdgeBlur = enableEdgeBlur,
         stateKey = stateKey,
     )
 
@@ -561,6 +571,7 @@ private class CurvedScrollEdgeRenderEffectElement(
             node.bottomCornerRadius != bottomCornerRadius ||
             node.followContainerCurves != followContainerCurves ||
             node.edgeBlurRadius != edgeBlurRadius ||
+            node.enableEdgeBlur != enableEdgeBlur ||
             node.stateKey != stateKey ||
             (stateKey == null && (node.topFadeProgress !== topFadeProgress || node.bottomFadeProgress !== bottomFadeProgress))
 
@@ -572,6 +583,7 @@ private class CurvedScrollEdgeRenderEffectElement(
         node.bottomCornerRadius = bottomCornerRadius
         node.followContainerCurves = followContainerCurves
         node.edgeBlurRadius = edgeBlurRadius
+        node.enableEdgeBlur = enableEdgeBlur
         node.stateKey = stateKey
 
         if (visualChanged) {
@@ -587,6 +599,7 @@ private class CurvedScrollEdgeRenderEffectElement(
         properties["bottomCornerRadius"] = bottomCornerRadius
         properties["followContainerCurves"] = followContainerCurves
         properties["edgeBlurRadius"] = edgeBlurRadius
+        properties["enableEdgeBlur"] = enableEdgeBlur
     }
 
     override fun equals(other: Any?): Boolean {
@@ -598,6 +611,7 @@ private class CurvedScrollEdgeRenderEffectElement(
             bottomCornerRadius == other.bottomCornerRadius &&
             followContainerCurves == other.followContainerCurves &&
             edgeBlurRadius == other.edgeBlurRadius &&
+            enableEdgeBlur == other.enableEdgeBlur &&
             stateKey == other.stateKey &&
             (stateKey != null || (topFadeProgress == other.topFadeProgress && bottomFadeProgress == other.bottomFadeProgress))
     }
@@ -609,6 +623,7 @@ private class CurvedScrollEdgeRenderEffectElement(
         result = 31 * result + bottomCornerRadius.hashCode()
         result = 31 * result + followContainerCurves.hashCode()
         result = 31 * result + edgeBlurRadius.hashCode()
+        result = 31 * result + enableEdgeBlur.hashCode()
         result = 31 * result + (stateKey?.hashCode() ?: 0)
         if (stateKey == null) {
             result = 31 * result + topFadeProgress.hashCode()
@@ -627,6 +642,7 @@ private class CurvedScrollEdgeRenderEffectNode(
     var bottomCornerRadius: Dp,
     var followContainerCurves: Boolean,
     var edgeBlurRadius: Dp,
+    var enableEdgeBlur: Boolean,
     var stateKey: Any?,
 ) : Modifier.Node(), LayoutModifierNode, CompositionLocalConsumerModifierNode {
 
@@ -673,11 +689,15 @@ private class CurvedScrollEdgeRenderEffectNode(
                     containerRadius = containerRadius,
                     followContainerCurves = followContainerCurves,
                 ).toPx()
-                val blurPx = resolveCurvedEdgeBlurPx(
-                    requestedBlurPx = edgeBlurRadius.toPx().coerceAtLeast(0f),
-                    tier = tier,
-                    clarity = clarity,
-                )
+                val blurPx = if (enableEdgeBlur) {
+                    resolveCurvedEdgeBlurPx(
+                        requestedBlurPx = edgeBlurRadius.toPx().coerceAtLeast(0f),
+                        tier = tier,
+                        clarity = clarity,
+                    )
+                } else {
+                    0f
+                }
                 val effect = effectHolder?.getRenderEffect(
                     widthPx = w,
                     heightPx = h,

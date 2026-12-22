@@ -12,8 +12,10 @@ import com.hyder.tudu.tactile.compose.glass.GlassRenderTier
 import com.hyder.tudu.tactile.compose.glass.canRenderLiveGlassSlice
 import com.hyder.tudu.tactile.compose.glass.computeGlassBackdropRelativeOrigin
 import com.hyder.tudu.tactile.compose.glass.computeGlassOverscanMarginPx
+import com.hyder.tudu.tactile.compose.glass.resolveAdaptiveGlassBlurRadiusPx
 import com.hyder.tudu.tactile.compose.glass.resolveEffectiveGlassTier
 import com.hyder.tudu.tactile.compose.glass.resolveGlassScrimAlpha
+import com.hyder.tudu.tactile.compose.glass.shouldPublishBackdropDrawVersion
 import com.hyder.tudu.tactile.compose.motion.TuduAnimationEngine
 import com.hyder.tudu.tactile.compose.motion.toComposeSpec
 import com.hyder.tudu.tactile.compose.overlay.TuduModalOverlayController
@@ -478,6 +480,63 @@ class TactileComposeTest {
             computeGlassBackdropRelativeOrigin(
                 nodeOriginInRoot = Offset(48f, 640f),
                 backdropOriginInRoot = Offset(12f, 120f),
+            ),
+        )
+    }
+
+    @Test
+    fun adaptiveGlassBlurScalesDynamicallyAcrossDensitiesAndTiersWithoutPixelCap() {
+        // 18dp dock blur scales proportionally across mdpi (1x), xxhdpi (3x), and QHD+ xxxhdpi (4x)
+        assertEquals(18f, resolveAdaptiveGlassBlurRadiusPx(18f, density = 1f, tier = GlassRenderTier.HIGH), 0.01f)
+        assertEquals(54f, resolveAdaptiveGlassBlurRadiusPx(18f, density = 3f, tier = GlassRenderTier.HIGH), 0.01f)
+        assertEquals(72f, resolveAdaptiveGlassBlurRadiusPx(18f, density = 4f, tier = GlassRenderTier.HIGH), 0.01f)
+
+        // Thermal BALANCED and API 31-32 FROSTED_BLUR step down proportionally in dp-space
+        val balancedAt4x = resolveAdaptiveGlassBlurRadiusPx(18f, density = 4f, tier = GlassRenderTier.BALANCED)
+        val highAt4x = resolveAdaptiveGlassBlurRadiusPx(18f, density = 4f, tier = GlassRenderTier.HIGH)
+        assertTrue(balancedAt4x > 0f && balancedAt4x < highAt4x)
+
+        val frostedAt3x = resolveAdaptiveGlassBlurRadiusPx(18f, density = 3f, tier = GlassRenderTier.FROSTED_BLUR)
+        assertTrue(frostedAt3x > 0f && frostedAt3x < resolveAdaptiveGlassBlurRadiusPx(18f, density = 3f, tier = GlassRenderTier.HIGH))
+
+        // STATIC_MATTE and invalid/zero inputs resolve cleanly to 0px
+        assertEquals(0f, resolveAdaptiveGlassBlurRadiusPx(18f, density = 3f, tier = GlassRenderTier.STATIC_MATTE))
+        assertEquals(0f, resolveAdaptiveGlassBlurRadiusPx(0f, density = 3f, tier = GlassRenderTier.HIGH))
+        assertEquals(0f, resolveAdaptiveGlassBlurRadiusPx(Float.NaN, density = 3f, tier = GlassRenderTier.HIGH))
+    }
+
+    @Test
+    fun backdropDrawVersionPublishesOnFrameOneAndSkipsDuplicateScrollTick() {
+        // Frame 1 (fromContentTick == 0, lastRecorded == -1) MUST publish so sibling glass renders immediately
+        assertTrue(
+            shouldPublishBackdropDrawVersion(
+                fromContentTick = 0L,
+                lastRecordedContentVersion = -1L,
+                currentContentCount = 0L,
+            ),
+        )
+        // Normal content redraw without scroll tick (fromContentTick == lastRecorded) publishes
+        assertTrue(
+            shouldPublishBackdropDrawVersion(
+                fromContentTick = 0L,
+                lastRecordedContentVersion = 0L,
+                currentContentCount = 0L,
+            ),
+        )
+        // Scroll tick already bumped drawVersion ahead of draw pass -> skip redundant second publish
+        assertFalse(
+            shouldPublishBackdropDrawVersion(
+                fromContentTick = 1L,
+                lastRecordedContentVersion = 0L,
+                currentContentCount = 1L,
+            ),
+        )
+        // Subsequent non-scroll redraw at same contentTick=1 publishes again
+        assertTrue(
+            shouldPublishBackdropDrawVersion(
+                fromContentTick = 1L,
+                lastRecordedContentVersion = 1L,
+                currentContentCount = 1L,
             ),
         )
     }

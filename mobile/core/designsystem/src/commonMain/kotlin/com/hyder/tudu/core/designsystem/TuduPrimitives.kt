@@ -42,6 +42,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -2582,13 +2583,19 @@ fun TuduPullToRefreshBox(
         }
     }
 
+    val showIndicator by remember(isRefreshing) {
+        derivedStateOf { isRefreshing || pullOffset.value > 2f }
+    }
+    val isReleaseArmed by remember(triggerThresholdPx) {
+        derivedStateOf { pullOffset.value >= triggerThresholdPx }
+    }
+
     Box(
         modifier = modifier.nestedScroll(nestedScrollConnection),
     ) {
         content()
 
-        val progress = (pullOffset.value / triggerThresholdPx).coerceIn(0f, 1.25f)
-        if (isRefreshing || pullOffset.value > 2f) {
+        if (showIndicator) {
             Box(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
@@ -2596,6 +2603,7 @@ fun TuduPullToRefreshBox(
                     .padding(top = 8.dp)
                     .graphicsLayer {
                         val y = pullOffset.value
+                        val progress = (y / triggerThresholdPx).coerceIn(0f, 1.25f)
                         translationY = (y - restingRefreshingPx * 0.45f).coerceAtLeast(-24f)
                         alpha = if (isRefreshing) 1f else (y / (triggerThresholdPx * 0.6f)).coerceIn(0f, 1f)
                         val s = if (isRefreshing) 1f else (0.88f + 0.12f * progress.coerceAtMost(1f))
@@ -2610,11 +2618,11 @@ fun TuduPullToRefreshBox(
                     leadingGlyph = TuduIconGlyph.SYNC,
                     label = when {
                         isRefreshing -> "Syncing..."
-                        progress >= 1f -> "Release to sync"
+                        isReleaseArmed -> "Release to sync"
                         else -> "Pull to sync"
                     },
                     containerColor = colors.bgSurface1.copy(alpha = 0.94f),
-                    outlineColor = if (progress >= 1f || isRefreshing) colors.slateFocus else colors.borderOutline,
+                    outlineColor = if (isReleaseArmed || isRefreshing) colors.slateFocus else colors.borderOutline,
                     compactVerticalApron = true,
                 )
             }

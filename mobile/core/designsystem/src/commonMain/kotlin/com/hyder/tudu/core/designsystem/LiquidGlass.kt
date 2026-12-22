@@ -22,7 +22,6 @@ import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawOutline
@@ -98,12 +97,17 @@ fun resolveLiquidGlassTintAlpha(
         blurRequested && !hasLiveBackdropBlur -> GlassRenderTier.STATIC_MATTE
         else -> GlassRenderTier.HIGH
     }
-    return resolveGlassScrimAlpha(
+    val apcaFloor = resolveGlassScrimAlpha(
         isDarkTheme = isDark,
         clarity = if (reducedTransparency) GlassClarity.SOLID else clarity,
         tier = effectiveTier,
         hasDarkBackdropBleed = hasDarkBackdropBleed,
     )
+    return if (!hasLiveBackdropBlur && !blurRequested) {
+        maxOf(apcaFloor, baseAlpha.coerceIn(0f, 1f))
+    } else {
+        apcaFloor
+    }
 }
 
 /**
@@ -284,8 +288,8 @@ fun Modifier.liquidGlassSurface(
         effectiveTier != GlassRenderTier.STATIC_MATTE &&
         blurRadius > 0.dp
 
-    if (!enabled || liveBlurActive) {
-        val glassMod = this.liquidGlass(
+    if (liveBlurActive) {
+        return this.liquidGlass(
             shape = shape,
             tintColor = baseColor,
             borderColor = rimColor,
@@ -298,7 +302,10 @@ fun Modifier.liquidGlassSurface(
             backdropState = resolvedBackdrop,
             enabled = enabled,
         )
-        return glassMod
+    }
+
+    if (!enabled) {
+        return this
     }
 
     val effectiveAlpha = if (opaque) {

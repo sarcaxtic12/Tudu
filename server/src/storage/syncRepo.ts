@@ -156,6 +156,10 @@ export class SyncRepo {
     return asNumber(row?.head, 0);
   }
 
+  public getEffectiveCutoffHour(fallbackCutoffHour: number): number {
+    return this.spendRepo.getUserPreferences(fallbackCutoffHour, 15000).logical_day_cutoff_hour;
+  }
+
   public getMinAvailableSeq(): number {
     const row = this.database.getRow('SELECT value FROM sync_meta WHERE key = ?', 'min_available_seq');
     return Number.parseInt(asString(row?.value, '0'), 10) || 0;

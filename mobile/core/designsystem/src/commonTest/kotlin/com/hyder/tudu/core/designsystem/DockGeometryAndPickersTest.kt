@@ -72,6 +72,41 @@ class DockGeometryAndPickersTest {
                 blurRequested = true,
             ) >= 0.96f,
         )
+        // Composer & dimmed sheet shells (blurRequested = false) preserve higher explicit baseAlpha
+        // while still enforcing APCA light-mode and reduced-transparency floors.
+        assertEquals(
+            0.90f,
+            resolveLiquidGlassTintAlpha(
+                baseAlpha = 0.90f,
+                isDark = true,
+                hasLiveBackdropBlur = false,
+                reducedTransparency = false,
+                supportsGlassBlur = true,
+                blurRequested = false,
+            ),
+        )
+        assertEquals(
+            0.82f,
+            resolveLiquidGlassTintAlpha(
+                baseAlpha = 0.70f,
+                isDark = false,
+                hasLiveBackdropBlur = false,
+                reducedTransparency = false,
+                supportsGlassBlur = true,
+                blurRequested = false,
+            ),
+        )
+        assertEquals(
+            0.98f,
+            resolveLiquidGlassTintAlpha(
+                baseAlpha = 0.90f,
+                isDark = true,
+                hasLiveBackdropBlur = false,
+                reducedTransparency = true,
+                supportsGlassBlur = true,
+                blurRequested = false,
+            ),
+        )
     }
 
     @Test

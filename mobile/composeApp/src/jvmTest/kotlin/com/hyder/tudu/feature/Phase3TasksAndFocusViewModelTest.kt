@@ -921,4 +921,64 @@ class Phase3TasksAndFocusViewModelTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun syncedDefaultReminderAppliesOnNewDatedTaskAndFocusWindowSyncsToUserSettings() = runBlocking {
+        val (db, dir) = openTempDatabase()
+        val vmScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val localStore = RoomSyncLocalStore(db, defaultClientId = "jvm-test")
+            val prefsStore = InMemoryPreferencesStore()
+            val userSettingsRepo = UserSettingsRepository(db, localStore, prefsStore)
+            val taskRepo = TaskRepository(db, localStore)
+            val focusRepo = FocusRepository(db, localStore)
+            val nowUtc = 1797278400000L
+
+            userSettingsRepo.updatePreferences(nowUtc) {
+                it.copy(defaultReminderPreset = ReminderPreset.MINUTES_30_BEFORE.wireValue)
+            }
+
+            val tasksVm = TasksViewModel(
+                repository = taskRepo,
+                userSettingsRepository = userSettingsRepo,
+                preferencesStore = prefsStore,
+                scope = vmScope,
+                clockUtcMs = { nowUtc },
+                tzIanaProvider = { Temporal.DEFAULT_TZ_IANA },
+            )
+            awaitCondition(description = "TasksViewModel observes defaultReminderPreset") {
+                tasksVm.uiState.value.defaultReminderPreset == ReminderPreset.MINUTES_30_BEFORE
+            }
+
+            // New task stays unscheduled with reminder OFF until a due date is picked
+            tasksVm.openNewTaskComposer()
+            assertEquals(ReminderPreset.OFF, tasksVm.uiState.value.composerState.reminderPreset)
+
+            tasksVm.updateComposerState { it.copy(dueDateLocal = "2026-12-25") }
+            assertEquals(ReminderPreset.MINUTES_30_BEFORE, tasksVm.uiState.value.composerState.reminderPreset)
+
+            // FocusViewModel.updateWorkWindow persists to user_settings + sync_outbox
+            val focusVm = FocusViewModel(
+                focusRepository = focusRepo,
+                taskRepository = taskRepo,
+                preferencesStore = prefsStore,
+                userSettingsRepository = userSettingsRepo,
+                scope = vmScope,
+                clockUtcMs = { nowUtc },
+                tzIanaProvider = { Temporal.DEFAULT_TZ_IANA },
+            )
+            focusVm.updateWorkWindow(startMinuteOfDay = 8 * 60 + 30, endMinuteOfDay = 16 * 60 + 45, defaultBreakMinutes = 15)
+            awaitCondition(description = "work window synced to user_settings") {
+                val syncedPrefs = userSettingsRepo.getSettings().preferences
+                syncedPrefs.workWindowStartMinute == 8 * 60 + 30 &&
+                    syncedPrefs.workWindowEndMinute == 16 * 60 + 45 &&
+                    syncedPrefs.defaultBreakMinutes == 15
+            }
+            assertTrue(db.syncOutboxDao().countPending() > 0)
+        } finally {
+            vmScope.cancel()
+            db.close()
+            dir.deleteRecursively()
+        }
+    }
 }

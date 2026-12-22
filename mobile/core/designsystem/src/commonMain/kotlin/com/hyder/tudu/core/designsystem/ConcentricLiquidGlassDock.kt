@@ -57,7 +57,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -265,6 +265,11 @@ fun FloatingBottomNavBar(
             !hasConcentricSheet || sheetMorphProgressState.value < 0.52f
         }
     }
+    val enableComposerEdgeBlur by remember(hasConcentricSheet) {
+        derivedStateOf {
+            hasConcentricSheet && sheetMorphProgressState.value >= 0.99f
+        }
+    }
 
     var retainedComposerContent by remember { mutableStateOf<(@Composable ColumnScope.() -> Unit)?>(null) }
     var retainedFullHeight by remember { mutableStateOf(false) }
@@ -284,7 +289,7 @@ fun FloatingBottomNavBar(
     val openFooterInsetDp = 8.dp
     val embeddedNavClearance = navHeightDp + 16.dp + openFooterInsetDp
     val sheetShape = AppTheme.shapes.sheetOuter
-    val sheetBase = colors.bgSurface1.copy(alpha = if (reducedTransparency) 1f else 0.88f)
+    val sheetBase = colors.bgSurface1.copy(alpha = if (reducedTransparency) 1f else 0.90f)
     val sheetRim = colors.borderOutline
     val openInsetPx = with(density) { openFooterInsetDp.roundToPx() }
     val restGapPx = with(density) { 10.dp.roundToPx() }
@@ -337,6 +342,9 @@ fun FloatingBottomNavBar(
                 closedCornerRadius = navHeightDp / 2,
                 openCornerRadius = TactileTokens.RadiusDp.sheetOuter.dp,
                 shellBackground = {
+                    // Root backdrop behind the composer is already blurred and dimmed in TuduApp;
+                    // skipping a second full-sheet live slice re-blur (matching TuduFloatingSheetModal)
+                    // keeps New Task & Log Expense open/close, typing, and scrolling locked at 120 FPS.
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -345,13 +353,9 @@ fun FloatingBottomNavBar(
                                 baseColor = sheetBase,
                                 rimColor = Color.Transparent,
                                 borderWidth = 0.dp,
-                                blurRadius = AppTheme.spacing.dockGlassBlurRadius,
+                                blurRadius = 0.dp,
                                 rimProfile = LiquidGlassRimProfile.SMOOTH,
                                 cornerRadius = TactileTokens.RadiusDp.sheetOuter.dp,
-                                activeMotionProgress = {
-                                    val p = sheetMorphProgressState.value.coerceIn(0f, 1f)
-                                    (1f - abs(2f * p - 1f)).coerceIn(0f, 1f)
-                                },
                                 enabled = renderSheetChrome,
                             )
                             .clickable(
@@ -366,13 +370,19 @@ fun FloatingBottomNavBar(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .drawBehind {
-                                if (!renderSheetChrome || size.width <= 1f || size.height <= 1f) return@drawBehind
-                                val outline = sheetShape.createOutline(size, layoutDirection, this)
-                                val clip = when (outline) {
-                                    is Outline.Generic -> outline.path
-                                    is Outline.Rounded -> Path().apply { addRoundRect(outline.roundRect) }
-                                    is Outline.Rectangle -> Path().apply { addRect(outline.rect) }
+                            .drawWithCache {
+                                val hasValidBounds = size.width > 1f && size.height > 1f
+                                val outline = if (hasValidBounds) {
+                                    sheetShape.createOutline(size, layoutDirection, this)
+                                } else {
+                                    null
+                                }
+                                val clip = outline?.let {
+                                    when (it) {
+                                        is Outline.Generic -> it.path
+                                        is Outline.Rounded -> Path().apply { addRoundRect(it.roundRect) }
+                                        is Outline.Rectangle -> Path().apply { addRect(it.rect) }
+                                    }
                                 }
                                 val rimStrokePx = (2.dp.toPx() * 2f).coerceAtLeast(1.5f)
                                 val rimHighlight = if (colors.isDark) {
@@ -386,17 +396,26 @@ fun FloatingBottomNavBar(
                                 } else {
                                     sheetRim.copy(alpha = (sheetRim.alpha * 0.88f).coerceIn(0.22f, 0.90f))
                                 }
-                                val rimBrush = Brush.linearGradient(
-                                    colors = listOf(rimHighlight, rimMid, rimBounce),
-                                    start = Offset.Zero,
-                                    end = Offset(size.width, size.height),
-                                )
-                                clipPath(clip) {
-                                    drawOutline(
-                                        outline = outline,
-                                        brush = rimBrush,
-                                        style = Stroke(width = rimStrokePx),
+                                val rimBrush = if (hasValidBounds) {
+                                    Brush.linearGradient(
+                                        colors = listOf(rimHighlight, rimMid, rimBounce),
+                                        start = Offset.Zero,
+                                        end = Offset(size.width, size.height),
                                     )
+                                } else {
+                                    null
+                                }
+                                onDrawBehind {
+                                    if (!renderSheetChrome || outline == null || clip == null || rimBrush == null) {
+                                        return@onDrawBehind
+                                    }
+                                    clipPath(clip) {
+                                        drawOutline(
+                                            outline = outline,
+                                            brush = rimBrush,
+                                            style = Stroke(width = rimStrokePx),
+                                        )
+                                    }
                                 }
                             },
                     )
@@ -411,11 +430,12 @@ fun FloatingBottomNavBar(
                                     .then(if (retainedFullHeight) Modifier.fillMaxHeight() else Modifier)
                                     .curvedScrollEdgeFade(
                                         scrollState = composerScrollState,
-                                        topFade = 44.dp,
-                                        bottomFade = embeddedNavClearance + 28.dp,
+                                        topFade = 40.dp,
+                                        bottomFade = embeddedNavClearance + 24.dp,
                                         topRamp = 18.dp,
                                         bottomRamp = 24.dp,
-                                        edgeBlurRadius = 8.dp,
+                                        edgeBlurRadius = 5.dp,
+                                        enableEdgeBlur = enableComposerEdgeBlur,
                                     ),
                             ) {
                                 Column(

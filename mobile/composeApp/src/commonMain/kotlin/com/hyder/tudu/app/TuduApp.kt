@@ -42,9 +42,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.RenderEffect
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -113,8 +114,10 @@ import com.hyder.tudu.shared.TaskPriority
 import com.hyder.tudu.tactile.compose.glass.GlassClarity
 import com.hyder.tudu.tactile.compose.glass.GlassRenderTier
 import com.hyder.tudu.tactile.compose.glass.LocalLiquidGlassBackdropState
+import com.hyder.tudu.tactile.compose.glass.createPlatformBlurRenderEffect
 import com.hyder.tudu.tactile.compose.glass.liquidGlassBackdrop
 import com.hyder.tudu.tactile.compose.glass.rememberLiquidGlassBackdropState
+import com.hyder.tudu.tactile.compose.glass.resolveAdaptiveGlassBlurRadiusPx
 import com.hyder.tudu.tactile.compose.motion.LocalTuduAnimationEngine
 import com.hyder.tudu.tactile.compose.motion.toComposeSpec
 import com.hyder.tudu.tactile.compose.overlay.LocalTuduModalOverlayHost
@@ -123,7 +126,34 @@ import com.hyder.tudu.tactile.compose.overlay.rememberTuduModalOverlayController
 import com.hyder.tudu.tactile.haptics.NoOpTactileHapticsEngine
 import com.hyder.tudu.tactile.haptics.TactileHapticsEngine
 import kotlinx.coroutines.delay
+import kotlin.math.abs
 import kotlin.math.roundToInt
+
+private class CachedBackdropBlurHolder(
+    private val edgeTreatmentClamp: Boolean,
+) {
+    private var lastRadiusPx: Float = -1f
+    private var cachedEffect: RenderEffect? = null
+
+    fun get(radiusPx: Float): RenderEffect? {
+        if (radiusPx <= 0.5f) {
+            if (lastRadiusPx != 0f) {
+                lastRadiusPx = 0f
+                cachedEffect = null
+            }
+            return null
+        }
+        if (cachedEffect != null && abs(lastRadiusPx - radiusPx) < 0.5f) {
+            return cachedEffect
+        }
+        lastRadiusPx = radiusPx
+        cachedEffect = createPlatformBlurRenderEffect(
+            blurRadiusPx = radiusPx,
+            edgeTreatmentClamp = edgeTreatmentClamp,
+        )
+        return cachedEffect
+    }
+}
 
 private enum class ActiveComposer {
     NONE,
@@ -335,8 +365,7 @@ fun TuduApp(
             }
 
             val modalBlurTarget = AppTheme.spacing.modalBackdropBlurRadius
-
-            val backdropBlurRadius by animateDpAsState(
+            val backdropBlurRadiusState = animateDpAsState(
                 targetValue = if (hasBlockingOverlay && supportsGlassBlur && !menuState.reducedTransparency) {
                     modalBlurTarget
                 } else {
@@ -345,11 +374,17 @@ fun TuduApp(
                 animationSpec = animationEngine.popups.scrimAlphaSpring.toComposeSpec(menuState.reducedMotion),
                 label = "backdropBlurRadius",
             )
-            val backdropBlurMod = if (backdropBlurRadius > 0.dp) {
-                Modifier.blur(backdropBlurRadius)
-            } else {
-                Modifier
-            }
+            val dockBlurRadiusState = animateDpAsState(
+                targetValue = if (modalOverlayController.hasDimmedOverlay && supportsGlassBlur && !menuState.reducedTransparency) {
+                    modalBlurTarget
+                } else {
+                    0.dp
+                },
+                animationSpec = animationEngine.popups.scrimAlphaSpring.toComposeSpec(menuState.reducedMotion),
+                label = "dockBlurRadius",
+            )
+            val viewportBlurCache = remember { CachedBackdropBlurHolder(edgeTreatmentClamp = true) }
+            val dockBlurCache = remember { CachedBackdropBlurHolder(edgeTreatmentClamp = false) }
 
             Box(
                 modifier = Modifier
@@ -358,12 +393,25 @@ fun TuduApp(
                     .nestedScroll(backdropScrollNotifier)
                     .nestedScroll(scrollCollapse.nestedScrollConnection),
             ) {
-            // Active Tab Viewport & Full-Screen Subpages (recorded into backdropState for live frosted glass & blurred behind modals)
+            // Active Tab Viewport & Full-Screen Subpages:
+            // Draw-phase RenderEffect blur wraps OUTSIDE liquidGlassBackdrop so opening/closing
+            // popups never recomposes TuduApp and never double-blurs inside the recorded backdrop layer,
+            // while keeping live timers and modal-triggered list updates continuously refreshed.
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .liquidGlassBackdrop(backdropState, canvasColor = colors.bgCanvas)
-                    .then(backdropBlurMod),
+                    .graphicsLayer {
+                        val blurPx = resolveAdaptiveGlassBlurRadiusPx(
+                            requestedBlurDp = backdropBlurRadiusState.value.value,
+                            density = density,
+                            tier = resolvedTier,
+                        )
+                        renderEffect = viewportBlurCache.get(blurPx)
+                    }
+                    .liquidGlassBackdrop(
+                        state = backdropState,
+                        canvasColor = colors.bgCanvas,
+                    ),
             ) {
             TuduPullToRefreshBox(
                 isRefreshing = menuState.syncInProgress,
@@ -453,7 +501,7 @@ fun TuduApp(
                     when (spendState.tabMode) {
                         SpendSubTab.LEDGER -> SpendLedgerScreen(
                             state = spendState,
-                            haptics = haptics,
+                            haptics = effectiveHaptics,
                             onSelectTabMode = { mode ->
                                 spendViewModel.setTabMode(mode)
                                 if (mode != SpendSubTab.LEDGER && activeComposer == ActiveComposer.SPEND) {
@@ -463,7 +511,7 @@ fun TuduApp(
                             onSelectHorizon = { spendViewModel.setHorizon(it) },
                             onShiftMonth = { spendViewModel.shiftMonth(it) },
                             onOpenSettings = {
-                                haptics?.perform(HapticCue.CONFIRM)
+                                effectiveHaptics?.perform(HapticCue.CONFIRM)
                                 spendViewModel.openSpendSettings()
                             },
                             onOpenBudgetSheet = { spendViewModel.openBudgetSheet() },
@@ -479,18 +527,18 @@ fun TuduApp(
                             },
                             onOpenArchive = { spendViewModel.openArchiveSheet() },
                             onQuickLogClick = {
-                                haptics?.perform(HapticCue.GESTURE_THRESHOLD)
+                                effectiveHaptics?.perform(HapticCue.GESTURE_THRESHOLD)
                                 openNewSpendComposer()
                             },
                         )
 
                         SpendSubTab.PENDING -> SpendPendingScreen(
                             state = spendState,
-                            haptics = haptics,
+                            haptics = effectiveHaptics,
                             onSelectTabMode = { spendViewModel.setTabMode(it) },
                             onShiftMonth = { spendViewModel.shiftMonth(it) },
                             onOpenSettings = {
-                                haptics?.perform(HapticCue.CONFIRM)
+                                effectiveHaptics?.perform(HapticCue.CONFIRM)
                                 spendViewModel.openSpendSettings()
                             },
                             onApproveAll = { spendViewModel.approveAllPending() },
@@ -509,11 +557,11 @@ fun TuduApp(
                                 tabMode = spendState.tabMode,
                                 selectedMonthKey = spendState.selectedMonthKey,
                                 pendingCount = spendState.pendingCount,
-                                haptics = haptics,
+                                haptics = effectiveHaptics,
                                 onSelectTabMode = { spendViewModel.setTabMode(it) },
                                 onShiftMonth = { spendViewModel.shiftMonth(it) },
                                 onOpenSettings = {
-                                    haptics?.perform(HapticCue.CONFIRM)
+                                    effectiveHaptics?.perform(HapticCue.CONFIRM)
                                     spendViewModel.openSpendSettings()
                                 },
                             )
@@ -685,9 +733,8 @@ fun TuduApp(
                     ignoreKeywords = menuState.ignoreKeywords,
                     csvImportInProgress = menuState.csvImportInProgress,
                     csvImportStatus = menuState.csvImportStatus,
-                    onSave = { updated ->
-                        effectiveHaptics?.perform(HapticCue.CONFIRM)
-                        spendViewModel.saveSpendSettings(updated)
+                    onUpdateConfig = { transform ->
+                        spendViewModel.updateSpendSettings(transform)
                     },
                     onOpenBudgetCustomization = { spendViewModel.openBudgetSheet() },
                     onImportCibcCsv = { menuViewModel.importCibcCsv() },
@@ -707,15 +754,15 @@ fun TuduApp(
                     onAddIgnoreKeyword = { menuViewModel.addIgnoreKeyword(it) },
                     onRemoveIgnoreKeyword = { menuViewModel.removeIgnoreKeyword(it) },
                     onExportCsv = {
-                        haptics?.perform(HapticCue.CONFIRM)
+                        effectiveHaptics?.perform(HapticCue.CONFIRM)
                         spendViewModel.exportLedgerCsv()
                     },
                     onExportJson = {
-                        haptics?.perform(HapticCue.CONFIRM)
+                        effectiveHaptics?.perform(HapticCue.CONFIRM)
                         spendViewModel.exportLedgerJson()
                     },
                     onResetLedger = { syncToServer ->
-                        haptics?.perform(HapticCue.REJECT)
+                        effectiveHaptics?.perform(HapticCue.REJECT)
                         spendViewModel.resetRolloverAndLedger(syncToServer)
                     },
                     onBack = { spendViewModel.closeSpendSettings() },
@@ -768,7 +815,7 @@ fun TuduApp(
                                 text = "Undo",
                                 style = TuduChipStyle.PRIORITY_PIN,
                                 onClick = {
-                                    haptics?.perform(HapticCue.SEGMENT_TICK)
+                                    effectiveHaptics?.perform(HapticCue.SEGMENT_TICK)
                                     focusViewModel.undoLastDecision()
                                 },
                             )
@@ -851,7 +898,7 @@ fun TuduApp(
                         SpendComposerExcludeFooterButton(
                             excluded = spendDraft.excludeFromBudget,
                             onClick = {
-                                haptics?.perform(HapticCue.SEGMENT_TICK)
+                                effectiveHaptics?.perform(HapticCue.SEGMENT_TICK)
                                 spendDraft = spendDraft.copy(excludeFromBudget = !spendDraft.excludeFromBudget)
                             },
                         )
@@ -878,18 +925,20 @@ fun TuduApp(
             val dockExitSlideSpec = dockMotion.collapseSpring.toComposeSpec<IntOffset>(menuState.reducedMotion)
             val dockFadeSpec = dockMotion.fadeSpring.toComposeSpec<Float>(menuState.reducedMotion)
             val showFloatingDock = !(isSubpageOpen && !isComposerOpen)
-            val modalDockBlurMod = if (modalOverlayController.hasDimmedOverlay && backdropBlurRadius > 0.dp) {
-                Modifier.blur(backdropBlurRadius)
-            } else {
-                Modifier
-            }
             AnimatedVisibility(
                 visible = showFloatingDock,
                 enter = slideInVertically(animationSpec = dockEnterSlideSpec) { it } + fadeIn(animationSpec = dockFadeSpec),
                 exit = slideOutVertically(animationSpec = dockExitSlideSpec) { it } + fadeOut(animationSpec = dockFadeSpec),
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .then(modalDockBlurMod),
+                    .graphicsLayer {
+                        val blurPx = resolveAdaptiveGlassBlurRadiusPx(
+                            requestedBlurDp = dockBlurRadiusState.value.value,
+                            density = density,
+                            tier = resolvedTier,
+                        )
+                        renderEffect = dockBlurCache.get(blurPx)
+                    },
             ) {
                 FloatingBottomNavBar(
                         selectedTab = selectedTab,
@@ -919,7 +968,7 @@ fun TuduApp(
                         activeTimer = visibleActiveTimerMiniBar,
                         onToggleTimerPause = {
                             val wasPaused = focusState.activeTimerMiniBar?.isPaused == true
-                            haptics?.perform(if (wasPaused) HapticCue.TOGGLE_ON else HapticCue.TOGGLE_OFF)
+                            effectiveHaptics?.perform(if (wasPaused) HapticCue.TOGGLE_ON else HapticCue.TOGGLE_OFF)
                             focusViewModel.togglePauseResume()
                         },
                         onActiveTimerClick = {
@@ -949,7 +998,7 @@ fun TuduApp(
                                         onConfirmCustomTag = { name -> tasksViewModel.addCustomTag(name) },
                                         onSubmit = ::submitActiveComposer,
                                         onDeleteTask = {
-                                            haptics?.perform(HapticCue.REJECT)
+                                            effectiveHaptics?.perform(HapticCue.REJECT)
                                             tasksViewModel.deleteEditingTask()
                                             activeComposer = ActiveComposer.NONE
                                         },
@@ -987,7 +1036,7 @@ fun TuduApp(
                         extendScheduleMode = focusState.extendScheduleMode,
                         onExtendScheduleModeChange = { focusViewModel.setExtendScheduleMode(it) },
                         onAction = { action ->
-                            haptics?.perform(HapticCue.CONFIRM)
+                            effectiveHaptics?.perform(HapticCue.CONFIRM)
                             focusViewModel.applyBlockEndAction(action)
                         },
                         blockOrdinal = focusState.activeWorkBlockOrdinal,
@@ -1017,28 +1066,28 @@ fun TuduApp(
                     reviewPairs = spendState.reviewPairs,
                     pendingItems = spendState.pendingItems,
                     onApproveAll = {
-                        haptics?.perform(HapticCue.CONFIRM)
+                        effectiveHaptics?.perform(HapticCue.CONFIRM)
                         spendViewModel.approveAllPending()
                     },
                     onRefresh = { spendViewModel.refreshInbox() },
                     onMergePair = {
-                        haptics?.perform(HapticCue.CONFIRM)
+                        effectiveHaptics?.perform(HapticCue.CONFIRM)
                         spendViewModel.mergeReviewPair(it)
                     },
                     onKeepBothPair = {
-                        haptics?.perform(HapticCue.SEGMENT_TICK)
+                        effectiveHaptics?.perform(HapticCue.SEGMENT_TICK)
                         spendViewModel.keepBothReviewPair(it)
                     },
                     onDismissPair = {
-                        haptics?.perform(HapticCue.SEGMENT_TICK)
+                        effectiveHaptics?.perform(HapticCue.SEGMENT_TICK)
                         spendViewModel.dismissReviewPair(it)
                     },
                     onApproveItem = { idBytes, category, isExcludedLarge, saveRule ->
-                        haptics?.perform(HapticCue.CONFIRM)
+                        effectiveHaptics?.perform(HapticCue.CONFIRM)
                         spendViewModel.approvePendingItem(idBytes, category, isExcludedLarge, saveRule)
                     },
                     onDismissItem = { idBytes ->
-                        haptics?.perform(HapticCue.SEGMENT_TICK)
+                        effectiveHaptics?.perform(HapticCue.SEGMENT_TICK)
                         spendViewModel.dismissPendingItem(idBytes)
                     },
                     onClose = { spendViewModel.closeInboxSheet() },
@@ -1054,7 +1103,7 @@ fun TuduApp(
                     item = selectedTx,
                     hasExistingMerchantRule = hasExistingRule,
                     onSaveEdits = { txIdBytes, merchantName, category, notes, isExcludedLarge, saveRule ->
-                        haptics?.perform(HapticCue.CONFIRM)
+                        effectiveHaptics?.perform(HapticCue.CONFIRM)
                         spendViewModel.saveTransactionEdits(
                             txIdBytes = txIdBytes,
                             merchantName = merchantName,
@@ -1065,15 +1114,15 @@ fun TuduApp(
                         )
                     },
                     onSaveSplits = { txIdBytes, splits ->
-                        haptics?.perform(HapticCue.CONFIRM)
+                        effectiveHaptics?.perform(HapticCue.CONFIRM)
                         spendViewModel.saveTransactionSplits(txIdBytes, splits)
                     },
                     onUnmerge = { pairOrTxId ->
-                        haptics?.perform(HapticCue.SEGMENT_TICK)
+                        effectiveHaptics?.perform(HapticCue.SEGMENT_TICK)
                         spendViewModel.unmergeTransaction(pairOrTxId)
                     },
                     onDelete = { txIdBytes ->
-                        haptics?.perform(HapticCue.REJECT)
+                        effectiveHaptics?.perform(HapticCue.REJECT)
                         spendViewModel.deleteTransaction(txIdBytes)
                     },
                     onClose = { spendViewModel.closeTransactionDetail() },
@@ -1092,15 +1141,15 @@ fun TuduApp(
                     recommendedBudgetMinor = spendState.recommendedBudgetMinor,
                     budgetLocked = spendState.budgetLocked,
                     onSave = { budgetMinor, activeDaysMask, modeWire ->
-                        haptics?.perform(HapticCue.CONFIRM)
+                        effectiveHaptics?.perform(HapticCue.CONFIRM)
                         spendViewModel.saveBudgetCustomization(budgetMinor, activeDaysMask, modeWire)
                     },
                     onRaiseToRecommended = {
-                        haptics?.perform(HapticCue.CONFIRM)
+                        effectiveHaptics?.perform(HapticCue.CONFIRM)
                         spendViewModel.raiseBudgetToRecommended()
                     },
                     onLockBudget = {
-                        haptics?.perform(HapticCue.SEGMENT_TICK)
+                        effectiveHaptics?.perform(HapticCue.SEGMENT_TICK)
                         spendViewModel.lockBudgetForMonth()
                     },
                     onClose = { spendViewModel.closeBudgetSheet() },
@@ -1132,7 +1181,7 @@ fun TuduApp(
                     netVarianceMinor = settleVariance,
                     currentBankedYtdMinor = spendState.bankedSavingsYtdMinor,
                     onConfirmSettle = { rolloverMinor, bankedMinor ->
-                        haptics?.perform(HapticCue.CONFIRM)
+                        effectiveHaptics?.perform(HapticCue.CONFIRM)
                         spendViewModel.settleMonth(rolloverMinor, bankedMinor)
                     },
                     onClose = { spendViewModel.closeSettlementSheet() },
@@ -1153,7 +1202,7 @@ fun TuduApp(
                 MerchantCategoryRuleEditorSheet(
                     merchantName = merchantName,
                     onSaveRule = { chosenCategory ->
-                        haptics?.perform(HapticCue.CONFIRM)
+                        effectiveHaptics?.perform(HapticCue.CONFIRM)
                         spendViewModel.saveMerchantCategoryRule(merchantName, chosenCategory)
                     },
                     onClose = { spendViewModel.openStatsMerchantRuleEditor(null) },

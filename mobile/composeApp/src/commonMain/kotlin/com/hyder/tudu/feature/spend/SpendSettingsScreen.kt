@@ -1,7 +1,6 @@
 package com.hyder.tudu.feature.spend
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,7 +12,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.KeyboardOptions
@@ -32,7 +30,6 @@ import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
 import com.hyder.tudu.core.designsystem.AppTheme
-import com.hyder.tudu.core.designsystem.PillAnimationPreset
 import com.hyder.tudu.core.designsystem.TuduButton
 import com.hyder.tudu.core.designsystem.TuduButtonStyle
 import com.hyder.tudu.core.designsystem.TuduChip
@@ -80,7 +77,7 @@ fun SpendSettingsScreen(
     ignoreKeywords: List<String>,
     csvImportInProgress: Boolean,
     csvImportStatus: String?,
-    onSave: (SpendSettingsConfig) -> Unit,
+    onUpdateConfig: ((SpendSettingsConfig) -> SpendSettingsConfig) -> Unit,
     onOpenBudgetCustomization: () -> Unit,
     onImportCibcCsv: () -> Unit,
     onOpenRawNotificationLog: () -> Unit,
@@ -112,7 +109,6 @@ fun SpendSettingsScreen(
         },
     )
 
-    var draft by remember(config) { mutableStateOf(config) }
     var showCategoriesPreview by remember { mutableStateOf(false) }
     var showMerchantRulesEditor by remember { mutableStateOf(false) }
     var showInstrumentsAndKeywordsEditor by remember { mutableStateOf(false) }
@@ -124,7 +120,7 @@ fun SpendSettingsScreen(
     var newInstrumentKind by remember { mutableStateOf(PaymentInstrumentConfig.KIND_CREDIT_CARD) }
     var newIgnoreKeyword by remember { mutableStateOf("") }
 
-    val currency = draft.currencyCode
+    val currency = config.currencyCode
 
     Box(
         modifier = modifier
@@ -132,7 +128,7 @@ fun SpendSettingsScreen(
             .background(colors.bgCanvas),
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Sticky Header: Back Arrow + "Spend Settings" + "Save" Primary Pill
+            // Sticky Header: Back Arrow + "Spend Settings" (all controls persist immediately on change)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -143,34 +139,21 @@ fun SpendSettingsScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = AppTheme.spacing.pageHorizontal, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        TuduPill(
-                            onClick = onBack,
-                            size = TuduPillSize.MD,
-                            variant = TuduPillVariant.GLASS,
-                            leadingGlyph = TuduIconGlyph.ARROW_LEFT,
-                            contentDescription = "Back to Spend",
-                        )
-                        BasicText(
-                            text = "Spend Settings",
-                            style = AppTheme.typography.headlineLg.copy(color = colors.textPrimary),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
                     TuduPill(
-                        onClick = { onSave(draft) },
+                        onClick = onBack,
                         size = TuduPillSize.MD,
-                        variant = TuduPillVariant.PRIMARY,
-                        label = "Save",
-                        animationPreset = PillAnimationPreset.POP,
+                        variant = TuduPillVariant.GLASS,
+                        leadingGlyph = TuduIconGlyph.ARROW_LEFT,
+                        contentDescription = "Back to Spend",
+                    )
+                    BasicText(
+                        text = "Spend Settings",
+                        style = AppTheme.typography.headlineLg.copy(color = colors.textPrimary),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
                 Box(
@@ -205,7 +188,7 @@ fun SpendSettingsScreen(
                                     options = CurrencyCode.entries,
                                     optionLabel = { it.label },
                                     onSelect = { next ->
-                                        if (next != null) draft = draft.copy(primaryCurrency = next.code)
+                                        if (next != null) onUpdateConfig { it.copy(primaryCurrency = next.code) }
                                     },
                                     size = TuduPillSize.SM,
                                     variant = TuduPillVariant.TONAL,
@@ -220,11 +203,11 @@ fun SpendSettingsScreen(
                             showTopDivider = true,
                             trailing = {
                                 TuduDropdown(
-                                    selected = draft.dailyAllowanceMinor,
+                                    selected = config.dailyAllowanceMinor,
                                     options = DAILY_ALLOWANCE_PRESETS.filterNotNull(),
                                     optionLabel = { MoneyFormatter.format(it, currency) },
                                     onSelect = { next ->
-                                        draft = draft.copy(dailyAllowanceMinor = next)
+                                        onUpdateConfig { it.copy(dailyAllowanceMinor = next) }
                                     },
                                     allowNone = true,
                                     noneLabel = "Auto",
@@ -235,7 +218,7 @@ fun SpendSettingsScreen(
                             },
                         )
 
-                        val effectiveMonthlyMinor = draft.monthlyCapMinor ?: currentMonthlyBudgetMinor.takeIf { it > 0L }
+                        val effectiveMonthlyMinor = config.monthlyCapMinor ?: currentMonthlyBudgetMinor.takeIf { it > 0L }
                         val monthlyOptions = remember(effectiveMonthlyMinor) {
                             (MONTHLY_CAP_PRESETS.filterNotNull() + listOfNotNull(effectiveMonthlyMinor)).distinct().sorted()
                         }
@@ -249,7 +232,7 @@ fun SpendSettingsScreen(
                                     options = monthlyOptions,
                                     optionLabel = { MoneyFormatter.format(it, currency) },
                                     onSelect = { next ->
-                                        draft = draft.copy(monthlyCapMinor = next)
+                                        onUpdateConfig { it.copy(monthlyCapMinor = next) }
                                     },
                                     allowNone = true,
                                     noneLabel = "Unset",
@@ -260,7 +243,7 @@ fun SpendSettingsScreen(
                             },
                         )
 
-                        val activeDaysPresetLabel = when (draft.activeDaysMask) {
+                        val activeDaysPresetLabel = when (config.activeDaysMask) {
                             Temporal.ACTIVE_DAYS_MON_FRI -> "Mon–Fri"
                             Temporal.ACTIVE_DAYS_ALL -> "Every day"
                             ACTIVE_DAYS_WEEKENDS -> "Weekends"
@@ -268,7 +251,7 @@ fun SpendSettingsScreen(
                         }
                         TuduSettingsRow(
                             title = "Active budget days",
-                            subtitle = "Days that accrue daily allowance (${formatActiveDaysSummary(draft.activeDaysMask)})",
+                            subtitle = "Days that accrue daily allowance (${formatActiveDaysSummary(config.activeDaysMask)})",
                             showTopDivider = true,
                             onClick = onOpenBudgetCustomization,
                             trailing = {
@@ -278,9 +261,9 @@ fun SpendSettingsScreen(
                                     optionLabel = { it },
                                     onSelect = { chosen ->
                                         when (chosen) {
-                                            "Mon–Fri" -> draft = draft.copy(activeDaysMask = Temporal.ACTIVE_DAYS_MON_FRI)
-                                            "Every day" -> draft = draft.copy(activeDaysMask = Temporal.ACTIVE_DAYS_ALL)
-                                            "Weekends" -> draft = draft.copy(activeDaysMask = ACTIVE_DAYS_WEEKENDS)
+                                            "Mon–Fri" -> onUpdateConfig { it.copy(activeDaysMask = Temporal.ACTIVE_DAYS_MON_FRI) }
+                                            "Every day" -> onUpdateConfig { it.copy(activeDaysMask = Temporal.ACTIVE_DAYS_ALL) }
+                                            "Weekends" -> onUpdateConfig { it.copy(activeDaysMask = ACTIVE_DAYS_WEEKENDS) }
                                             "Custom" -> onOpenBudgetCustomization()
                                         }
                                     },
@@ -301,8 +284,8 @@ fun SpendSettingsScreen(
                             subtitle = "Add unspent balance to next day",
                             trailing = {
                                 TuduSwitch(
-                                    checked = draft.rolloverEnabled,
-                                    onCheckedChange = { draft = draft.copy(rolloverEnabled = it) },
+                                    checked = config.rolloverEnabled,
+                                    onCheckedChange = { enabled -> onUpdateConfig { it.copy(rolloverEnabled = enabled) } },
                                 )
                             },
                         )
@@ -313,11 +296,11 @@ fun SpendSettingsScreen(
                             showTopDivider = true,
                             trailing = {
                                 TuduDropdown(
-                                    selected = draft.rolloverCeilingMinor,
+                                    selected = config.rolloverCeilingMinor,
                                     options = ROLLOVER_CEILING_PRESETS.filterNotNull(),
                                     optionLabel = { MoneyFormatter.format(it, currency) },
                                     onSelect = { next ->
-                                        draft = draft.copy(rolloverCeilingMinor = next)
+                                        onUpdateConfig { it.copy(rolloverCeilingMinor = next) }
                                     },
                                     allowNone = true,
                                     noneLabel = "Unlimited",
@@ -328,7 +311,7 @@ fun SpendSettingsScreen(
                             },
                         )
 
-                        val overspendPolicy = draft.overspendPolicy
+                        val overspendPolicy = config.overspendPolicy
                         TuduSettingsRow(
                             title = "Overspend handling",
                             subtitle = "When daily spend exceeds limit",
@@ -339,7 +322,7 @@ fun SpendSettingsScreen(
                                     options = OverspendHandling.entries,
                                     optionLabel = { it.label },
                                     onSelect = { next ->
-                                        if (next != null) draft = draft.copy(overspendHandling = next.wireValue)
+                                        if (next != null) onUpdateConfig { it.copy(overspendHandling = next.wireValue) }
                                     },
                                     size = TuduPillSize.SM,
                                     variant = TuduPillVariant.TONAL,
@@ -358,8 +341,8 @@ fun SpendSettingsScreen(
                             subtitle = "Separate pre-auths like fuel pumps",
                             trailing = {
                                 TuduSwitch(
-                                    checked = draft.autoDetectCardHolds,
-                                    onCheckedChange = { draft = draft.copy(autoDetectCardHolds = it) },
+                                    checked = config.autoDetectCardHolds,
+                                    onCheckedChange = { enabled -> onUpdateConfig { it.copy(autoDetectCardHolds = enabled) } },
                                 )
                             },
                         )
@@ -370,8 +353,8 @@ fun SpendSettingsScreen(
                             showTopDivider = true,
                             trailing = {
                                 TuduSwitch(
-                                    checked = draft.requirePendingApproval,
-                                    onCheckedChange = { draft = draft.copy(requirePendingApproval = it) },
+                                    checked = config.requirePendingApproval,
+                                    onCheckedChange = { enabled -> onUpdateConfig { it.copy(requirePendingApproval = enabled) } },
                                 )
                             },
                         )
@@ -382,7 +365,7 @@ fun SpendSettingsScreen(
                             showTopDivider = true,
                             trailing = {
                                 TuduDropdown(
-                                    selected = draft.holdAutoReleaseHours,
+                                    selected = config.holdAutoReleaseHours,
                                     options = HOLD_RELEASE_HOURS_PRESETS,
                                     optionLabel = { hours ->
                                         when (hours) {
@@ -393,7 +376,7 @@ fun SpendSettingsScreen(
                                         }
                                     },
                                     onSelect = { next ->
-                                        if (next != null) draft = draft.copy(holdAutoReleaseHours = next)
+                                        if (next != null) onUpdateConfig { it.copy(holdAutoReleaseHours = next) }
                                     },
                                     size = TuduPillSize.SM,
                                     variant = TuduPillVariant.TONAL,
@@ -720,8 +703,8 @@ fun SpendSettingsScreen(
                             showTopDivider = true,
                             trailing = {
                                 TuduSwitch(
-                                    checked = draft.autoTagByMerchant,
-                                    onCheckedChange = { draft = draft.copy(autoTagByMerchant = it) },
+                                    checked = config.autoTagByMerchant,
+                                    onCheckedChange = { enabled -> onUpdateConfig { it.copy(autoTagByMerchant = enabled) } },
                                 )
                             },
                         )
@@ -732,8 +715,8 @@ fun SpendSettingsScreen(
                             showTopDivider = true,
                             trailing = {
                                 TuduSwitch(
-                                    checked = draft.roundUpSpareChange,
-                                    onCheckedChange = { draft = draft.copy(roundUpSpareChange = it) },
+                                    checked = config.roundUpSpareChange,
+                                    onCheckedChange = { enabled -> onUpdateConfig { it.copy(roundUpSpareChange = enabled) } },
                                 )
                             },
                         )
@@ -748,7 +731,7 @@ fun SpendSettingsScreen(
                             subtitle = "Notify before daily cap hits",
                             trailing = {
                                 TuduDropdown(
-                                    selected = draft.allowanceThresholdPct,
+                                    selected = config.allowanceThresholdPct,
                                     options = ALLOWANCE_THRESHOLD_PRESETS,
                                     optionLabel = { pct ->
                                         when (pct) {
@@ -758,7 +741,7 @@ fun SpendSettingsScreen(
                                         }
                                     },
                                     onSelect = { next ->
-                                        if (next != null) draft = draft.copy(allowanceThresholdPct = next)
+                                        if (next != null) onUpdateConfig { it.copy(allowanceThresholdPct = next) }
                                     },
                                     size = TuduPillSize.SM,
                                     variant = TuduPillVariant.TONAL,
@@ -773,8 +756,8 @@ fun SpendSettingsScreen(
                             showTopDivider = true,
                             trailing = {
                                 TuduSwitch(
-                                    checked = draft.weeklySpendDigest,
-                                    onCheckedChange = { draft = draft.copy(weeklySpendDigest = it) },
+                                    checked = config.weeklySpendDigest,
+                                    onCheckedChange = { enabled -> onUpdateConfig { it.copy(weeklySpendDigest = enabled) } },
                                 )
                             },
                         )

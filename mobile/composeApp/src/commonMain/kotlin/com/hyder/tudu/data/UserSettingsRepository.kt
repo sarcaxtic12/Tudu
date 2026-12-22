@@ -14,6 +14,8 @@ import com.hyder.tudu.shared.UserProfileSettings
 import com.hyder.tudu.shared.UserSettingsDocument
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
@@ -38,6 +40,7 @@ class UserSettingsRepository(
     }
 
     private val stringListSerializer = ListSerializer(String.serializer())
+    private val writeMutex = Mutex()
 
     fun observeSettings(): Flow<UserSettingsDocument> =
         db.userSettingsDao().observeById(UserSettingsDocument.DEFAULT_ID).map { entity ->
@@ -85,7 +88,7 @@ class UserSettingsRepository(
     suspend fun updateSettings(
         nowUtc: Long,
         transform: (UserSettingsDocument) -> UserSettingsDocument,
-    ): UserSettingsDocument {
+    ): UserSettingsDocument = writeMutex.withLock {
         val current = getSettings()
         val updated = transform(current).copy(
             id = UserSettingsDocument.DEFAULT_ID,
@@ -98,7 +101,7 @@ class UserSettingsRepository(
         val doc = committed.toDocument()
         bridgeToPreferencesStore(doc)
         syncTrigger?.requestImmediateSync()
-        return doc
+        doc
     }
 
     suspend fun updateProfile(

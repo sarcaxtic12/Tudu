@@ -546,7 +546,18 @@ class TasksViewModel(
 
     fun updateComposerState(transform: (TaskComposerState) -> TaskComposerState) {
         _uiState.update { state ->
-            val next = transform(state.composerState)
+            val prev = state.composerState
+            var next = transform(prev)
+            if (
+                !prev.isEditing &&
+                prev.dueDateLocal == null &&
+                next.dueDateLocal != null &&
+                prev.reminderPreset == ReminderPreset.OFF &&
+                next.reminderPreset == ReminderPreset.OFF &&
+                defaultReminderPreset != ReminderPreset.OFF
+            ) {
+                next = next.copy(reminderPreset = defaultReminderPreset)
+            }
             state.copy(
                 composerState = next,
                 composerDraft = next.toTaskDraft(tzIanaProvider()),
@@ -556,8 +567,20 @@ class TasksViewModel(
 
     fun updateComposerDraft(transform: (TaskDraft) -> TaskDraft) {
         _uiState.update { state ->
-            val nextDraft = transform(state.composerDraft)
-            val nextComposer = TaskComposerState.fromDraft(nextDraft, state.composerState)
+            val prev = state.composerState
+            var nextDraft = transform(state.composerDraft)
+            if (
+                !prev.isEditing &&
+                prev.dueDateLocal == null &&
+                nextDraft.dueLocalDate != null &&
+                prev.reminderPreset == ReminderPreset.OFF &&
+                nextDraft.reminderPreset == ReminderPreset.OFF &&
+                nextDraft.reminderAtUtc == null &&
+                defaultReminderPreset != ReminderPreset.OFF
+            ) {
+                nextDraft = nextDraft.copy(reminderPreset = defaultReminderPreset)
+            }
+            val nextComposer = TaskComposerState.fromDraft(nextDraft, prev)
             state.copy(
                 composerDraft = nextDraft,
                 composerState = nextComposer,

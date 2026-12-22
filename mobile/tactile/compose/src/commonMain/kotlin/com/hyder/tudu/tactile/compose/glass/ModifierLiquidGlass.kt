@@ -9,6 +9,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
@@ -23,8 +24,10 @@ import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.hyder.tudu.tactile.tokens.TactileTokens
 import kotlin.math.abs
@@ -63,7 +66,91 @@ internal fun computeGlassBackdropRelativeOrigin(
     backdropOriginInRoot: Offset,
 ): Offset = nodeOriginInRoot - backdropOriginInRoot
 
-private class CachedGlassRenderEffectHolder {
+private class CachedGlassGeometryHolder {
+    private var lastShape: Shape? = null
+    private var lastSize: Size = Size.Unspecified
+    private var lastLayoutDirection: LayoutDirection? = null
+    private var lastDensity: Float = -1f
+    private var cachedOutline: Outline? = null
+    private var cachedClipPath: Path? = null
+
+    private var lastBrushSize: Size = Size.Unspecified
+    private var lastBorderColor: Color = Color.Unspecified
+    private var lastIsDark: Boolean = false
+    private var cachedRimBrush: Brush? = null
+
+    fun getOutlineAndPath(
+        shape: Shape,
+        size: Size,
+        layoutDirection: LayoutDirection,
+        density: Density,
+    ): Pair<Outline, Path> {
+        val existingOutline = cachedOutline
+        val existingPath = cachedClipPath
+        if (existingOutline != null &&
+            existingPath != null &&
+            lastShape == shape &&
+            lastSize == size &&
+            lastLayoutDirection == layoutDirection &&
+            lastDensity == density.density
+        ) {
+            return existingOutline to existingPath
+        }
+        val outline = shape.createOutline(size, layoutDirection, density)
+        val path = when (outline) {
+            is Outline.Generic -> outline.path
+            is Outline.Rounded -> Path().apply { addRoundRect(outline.roundRect) }
+            is Outline.Rectangle -> Path().apply { addRect(outline.rect) }
+        }
+        lastShape = shape
+        lastSize = size
+        lastLayoutDirection = layoutDirection
+        lastDensity = density.density
+        cachedOutline = outline
+        cachedClipPath = path
+        return outline to path
+    }
+
+    fun getRimBrush(
+        size: Size,
+        borderColor: Color,
+        isDarkTheme: Boolean,
+    ): Brush {
+        val existing = cachedRimBrush
+        if (existing != null &&
+            lastBrushSize == size &&
+            lastBorderColor == borderColor &&
+            lastIsDark == isDarkTheme
+        ) {
+            return existing
+        }
+        val rimHighlight = if (isDarkTheme) {
+            Color.White.copy(alpha = (borderColor.alpha * 0.34f).coerceIn(0.08f, 0.36f))
+        } else {
+            Color.White.copy(alpha = (borderColor.alpha * 0.78f).coerceIn(0.25f, 0.85f))
+        }
+        val rimMid = borderColor.copy(alpha = (borderColor.alpha * 0.72f).coerceIn(0.18f, 0.85f))
+        val rimBounce = if (isDarkTheme) {
+            borderColor.copy(alpha = (borderColor.alpha * 0.92f).coerceIn(0.22f, 0.92f))
+        } else {
+            borderColor.copy(alpha = (borderColor.alpha * 0.88f).coerceIn(0.22f, 0.90f))
+        }
+        val brush = Brush.linearGradient(
+            colors = listOf(rimHighlight, rimMid, rimBounce),
+            start = Offset.Zero,
+            end = Offset(size.width, size.height),
+        )
+        lastBrushSize = size
+        lastBorderColor = borderColor
+        lastIsDark = isDarkTheme
+        cachedRimBrush = brush
+        return brush
+    }
+}
+
+private class CachedGlassRenderEffectHolder(
+    private val platformHolder: PlatformLiquidGlassEffectHolder = createPlatformLiquidGlassEffectHolder(),
+) {
     private var lastTier: GlassRenderTier? = null
     private var lastBlurPx: Float = -1f
     private var lastWidthPx: Float = -1f
@@ -88,15 +175,17 @@ private class CachedGlassRenderEffectHolder {
         dispersionStrength: Float,
         isDarkTheme: Boolean,
     ): RenderEffect? {
+        val dispersionBoundaryMatch = (dispersionStrength <= 0.001f) == (lastDispersion <= 0.001f)
         val matches = lastTier == tier &&
-            abs(lastBlurPx - blurRadiusPx) < 0.01f &&
-            abs(lastWidthPx - widthPx) < 0.5f &&
-            abs(lastHeightPx - heightPx) < 0.5f &&
-            abs(lastMarginPx - marginPx) < 0.5f &&
-            abs(lastCornerRadiusPx - cornerRadiusPx) < 0.01f &&
-            abs(lastBevelWidthPx - bevelWidthPx) < 0.01f &&
+            dispersionBoundaryMatch &&
+            abs(lastBlurPx - blurRadiusPx) < 0.25f &&
+            abs(lastWidthPx - widthPx) < 2f &&
+            abs(lastHeightPx - heightPx) < 2f &&
+            abs(lastMarginPx - marginPx) < 1f &&
+            abs(lastCornerRadiusPx - cornerRadiusPx) < 0.25f &&
+            abs(lastBevelWidthPx - bevelWidthPx) < 0.25f &&
             lastRimProfile == rimProfile &&
-            abs(lastDispersion - dispersionStrength) < 0.001f &&
+            abs(lastDispersion - dispersionStrength) < 0.04f &&
             lastIsDark == isDarkTheme
 
         if (matches) {
@@ -114,7 +203,7 @@ private class CachedGlassRenderEffectHolder {
         lastDispersion = dispersionStrength
         lastIsDark = isDarkTheme
 
-        val created = createPlatformLiquidGlassRenderEffect(
+        val created = platformHolder.getOrCreate(
             tier = tier,
             blurRadiusPx = blurRadiusPx,
             widthPx = widthPx,
@@ -129,12 +218,6 @@ private class CachedGlassRenderEffectHolder {
         cachedEffect = created
         return created
     }
-}
-
-private fun Outline.toClipPath(): Path = when (this) {
-    is Outline.Generic -> path
-    is Outline.Rounded -> Path().apply { addRoundRect(roundRect) }
-    is Outline.Rectangle -> Path().apply { addRect(rect) }
 }
 
 /**
@@ -169,6 +252,7 @@ fun Modifier.liquidGlass(
     val boundsHolder = remember { GlassNodeBoundsHolder() }
     val sliceLayer = rememberGraphicsLayer()
     val effectCache = remember { CachedGlassRenderEffectHolder() }
+    val geometryCache = remember { CachedGlassGeometryHolder() }
 
     this
         .onGloballyPositioned { coordinates ->
@@ -187,8 +271,17 @@ fun Modifier.liquidGlass(
                 return@drawWithContent
             }
 
-            val outline = shape.createOutline(size, layoutDirection, this)
-            val blurPx = blurRadius.toPx().coerceAtLeast(0f)
+            val (outline, clip) = geometryCache.getOutlineAndPath(
+                shape = shape,
+                size = size,
+                layoutDirection = layoutDirection,
+                density = this,
+            )
+            val blurPx = resolveAdaptiveGlassBlurRadiusPx(
+                requestedBlurDp = blurRadius.value,
+                density = density,
+                tier = tier,
+            )
             val backdropSize = resolvedBackdrop?.layer?.size ?: IntSize.Zero
             val canSampleSlice = canRenderLiveGlassSlice(
                 enabled = enabled,
@@ -266,7 +359,6 @@ fun Modifier.liquidGlass(
                             isDarkTheme = isDarkTheme,
                         )
 
-                        val clip = outline.toClipPath()
                         clipPath(clip) {
                             translate(left = -marginPx, top = -marginPx) {
                                 drawLayer(sliceLayer)
@@ -279,7 +371,6 @@ fun Modifier.liquidGlass(
                 }
             }
 
-            val clip = outline.toClipPath()
             if (!renderedLiveSlice && effectiveTint.alpha > 0f) {
                 val fallbackAlpha = resolveGlassScrimAlpha(
                     isDarkTheme = isDarkTheme,
@@ -301,21 +392,10 @@ fun Modifier.liquidGlass(
                 // Inner-clipped double-width stroke yields a razor-sharp anti-aliased hairline rim
                 // that hugs continuous squircles and pill curves cleanly with zero outer halo bleed.
                 val rimStrokePx = (borderWidth.toPx() * 2f).coerceAtLeast(1.5f)
-                val rimHighlight = if (isDarkTheme) {
-                    Color.White.copy(alpha = (borderColor.alpha * 0.34f).coerceIn(0.08f, 0.36f))
-                } else {
-                    Color.White.copy(alpha = (borderColor.alpha * 0.78f).coerceIn(0.25f, 0.85f))
-                }
-                val rimMid = borderColor.copy(alpha = (borderColor.alpha * 0.72f).coerceIn(0.18f, 0.85f))
-                val rimBounce = if (isDarkTheme) {
-                    borderColor.copy(alpha = (borderColor.alpha * 0.92f).coerceIn(0.22f, 0.92f))
-                } else {
-                    borderColor.copy(alpha = (borderColor.alpha * 0.88f).coerceIn(0.22f, 0.90f))
-                }
-                val rimBrush = Brush.linearGradient(
-                    colors = listOf(rimHighlight, rimMid, rimBounce),
-                    start = Offset.Zero,
-                    end = Offset(size.width, size.height),
+                val rimBrush = geometryCache.getRimBrush(
+                    size = size,
+                    borderColor = borderColor,
+                    isDarkTheme = isDarkTheme,
                 )
                 clipPath(clip) {
                     drawOutline(

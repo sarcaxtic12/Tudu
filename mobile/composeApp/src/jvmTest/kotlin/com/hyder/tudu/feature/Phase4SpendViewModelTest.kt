@@ -1434,4 +1434,62 @@ class Phase4SpendViewModelTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun immediateSpendSettingsUpdatesPreserveCustomBudgetSerializeRapidTogglesAndSyncBudgetMode() = runBlocking {
+        val (db, dir) = openTempDatabase()
+        val vmScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val digestSchedules = mutableListOf<Boolean>()
+        val fakeAlertsBridge = object : SpendAlertsBridge {
+            override fun scheduleWeeklySpendDigest(enabled: Boolean) {
+                digestSchedules.add(enabled)
+            }
+        }
+        try {
+            val localStore = RoomSyncLocalStore(db, defaultClientId = "jvm-test")
+            val prefs = InMemoryPreferencesStore()
+            var nowUtc = baseNowUtc
+            val spendRepo = SpendRepository(db = db, localStore = localStore, clockUtcMs = { nowUtc })
+            val userSettingsRepo = UserSettingsRepository(db = db, localStore = localStore, preferencesStore = prefs)
+            val vm = SpendViewModel(
+                scope = vmScope,
+                repository = spendRepo,
+                preferencesStore = prefs,
+                userSettingsRepository = userSettingsRepo,
+                spendAlertsBridge = fakeAlertsBridge,
+                clockUtcMs = { nowUtc },
+            )
+
+            // Seed a configured monthly cap ($500) then customize this month's allocation to $650
+            vm.updateSpendSettings { it.copy(monthlyCapMinor = 50_000L) }
+            awaitCondition(description = "monthly cap synced") {
+                vm.uiState.value.monthlyBudgetMinor == 50_000L &&
+                    userSettingsRepo.getSettings().spendSettings.monthlyCapMinor == 50_000L
+            }
+            vm.saveBudgetCustomization(65_000L, Temporal.ACTIVE_DAYS_MON_FRI, "WEEKLY")
+            awaitCondition(description = "custom budget & WEEKLY mode synced") {
+                vm.uiState.value.monthlyBudgetMinor == 65_000L &&
+                    userSettingsRepo.getSettings().preferences.defaultBudgetModeWire == "WEEKLY"
+            }
+
+            // Fire rapid consecutive unrelated toggles -> neither toggle is lost and custom $650 budget stays intact!
+            nowUtc += 1_000L
+            vm.updateSpendSettings { it.copy(roundUpSpareChange = true) }
+            vm.updateSpendSettings { it.copy(autoTagByMerchant = false) }
+            vm.updateSpendSettings { it.copy(weeklySpendDigest = true) }
+
+            awaitCondition(description = "all 3 rapid toggles persisted cleanly") {
+                val persisted = userSettingsRepo.getSettings().spendSettings
+                persisted.roundUpSpareChange &&
+                    !persisted.autoTagByMerchant &&
+                    persisted.weeklySpendDigest
+            }
+            assertEquals(65_000L, vm.uiState.value.monthlyBudgetMinor)
+            assertEquals(listOf(true), digestSchedules)
+        } finally {
+            vmScope.cancel()
+            db.close()
+            dir.deleteRecursively()
+        }
+    }
 }

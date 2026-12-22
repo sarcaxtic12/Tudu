@@ -665,4 +665,27 @@ class MenuHubAndSettingsViewModelTest {
             h.close()
         }
     }
+
+    @Test
+    fun removingFinalIgnoreKeywordPersistsEmptyListCleanly() = runBlocking {
+        val h = createHarness()
+        try {
+            h.vm.addIgnoreKeyword("e-Transfer")
+            waitUntil {
+                h.vm.uiState.value.ignoreKeywords == listOf("e-Transfer") &&
+                    h.settingsRepo.getSettings().preferences.ignoreKeywords == listOf("e-Transfer")
+            }
+
+            h.vm.removeIgnoreKeyword("e-Transfer")
+            waitUntil {
+                h.vm.uiState.value.ignoreKeywords.isEmpty() &&
+                    h.settingsRepo.getSettings().preferences.ignoreKeywords.isEmpty()
+            }
+
+            assertTrue(h.vm.uiState.value.ignoreKeywords.isEmpty())
+            assertTrue(h.settingsRepo.getSettings().preferences.ignoreKeywords.isEmpty())
+        } finally {
+            h.close()
+        }
+    }
 }

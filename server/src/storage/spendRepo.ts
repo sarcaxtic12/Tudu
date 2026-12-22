@@ -190,6 +190,59 @@ export const DEFAULT_SPEND_SETTINGS: SpendSettings = {
   weekly_spend_digest: false,
 };
 
+export interface UserPreferencesSettings {
+  readonly logical_day_cutoff_hour: number;
+  readonly large_purchase_threshold_minor: number;
+  readonly ignore_keywords: readonly string[];
+}
+
+export function parseUserPreferences(
+  rawJson: string | null | undefined,
+  fallbackCutoffHour: number,
+  fallbackLargeThresholdMinor: number,
+): UserPreferencesSettings {
+  const defaults: UserPreferencesSettings = {
+    logical_day_cutoff_hour: fallbackCutoffHour,
+    large_purchase_threshold_minor: fallbackLargeThresholdMinor,
+    ignore_keywords: [],
+  };
+  if (!rawJson) return defaults;
+  try {
+    const parsed = JSON.parse(rawJson) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== 'object') return defaults;
+
+    const cutoff =
+      typeof parsed.logical_day_cutoff_hour === 'number' &&
+      Number.isFinite(parsed.logical_day_cutoff_hour) &&
+      parsed.logical_day_cutoff_hour >= 0 &&
+      parsed.logical_day_cutoff_hour <= 12
+        ? Math.trunc(parsed.logical_day_cutoff_hour)
+        : fallbackCutoffHour;
+
+    const threshold =
+      typeof parsed.large_purchase_threshold_minor === 'number' &&
+      Number.isFinite(parsed.large_purchase_threshold_minor) &&
+      parsed.large_purchase_threshold_minor > 0
+        ? Math.trunc(parsed.large_purchase_threshold_minor)
+        : fallbackLargeThresholdMinor;
+
+    const ignoreKeywords = Array.isArray(parsed.ignore_keywords)
+      ? parsed.ignore_keywords
+          .filter((item): item is string => typeof item === 'string')
+          .map((s) => s.trim())
+          .filter((s) => s.length > 0)
+      : [];
+
+    return {
+      logical_day_cutoff_hour: cutoff,
+      large_purchase_threshold_minor: threshold,
+      ignore_keywords: ignoreKeywords,
+    };
+  } catch {
+    return defaults;
+  }
+}
+
 export function parseSpendSettings(rawJson: string | null | undefined): SpendSettings {
   if (!rawJson) return { ...DEFAULT_SPEND_SETTINGS };
   try {
@@ -1161,6 +1214,25 @@ export class SpendRepo {
       return { ...DEFAULT_SPEND_SETTINGS };
     }
     return parseSpendSettings(settings.spend_settings_json);
+  }
+
+  public getUserPreferences(
+    fallbackCutoffHour: number,
+    fallbackLargeThresholdMinor: number,
+  ): UserPreferencesSettings {
+    const settings = this.getUserSettings('default');
+    if (!settings || settings.deleted_at_utc !== null) {
+      return {
+        logical_day_cutoff_hour: fallbackCutoffHour,
+        large_purchase_threshold_minor: fallbackLargeThresholdMinor,
+        ignore_keywords: [],
+      };
+    }
+    return parseUserPreferences(
+      settings.preferences_json,
+      fallbackCutoffHour,
+      fallbackLargeThresholdMinor,
+    );
   }
 
   public upsertUserSettings(input: UpsertUserSettingsInput, serverSeq: number): UserSettingsRecord {

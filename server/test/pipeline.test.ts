@@ -768,5 +768,106 @@ describe('Canadian Transaction Pipeline', () => {
         db.close();
       }
     });
+
+    it('applies synced user_settings.preferences_json ignore_keywords, cutoff hour, and large threshold on ingest, CSV, and stats', async () => {
+      const db = openDatabase(':memory:');
+      try {
+        const app = createApp(makeTestConfig(), { database: db });
+        const spendRepo = new SpendRepo(db);
+
+        // Sync user_settings preferences: 06:00 cutoff, $50 large threshold, ignore keyword "parking-test"
+        const pushRes = await request(app)
+          .post('/api/v1/sync/push')
+          .set('Authorization', `Bearer ${TEST_TOKEN}`)
+          .send({
+            client_id: 'pixel-prefs-test',
+            mutations: [
+              {
+                mutation_id: '01950000-0000-7000-8000-000000009991',
+                entity_type: 'user_settings',
+                entity_id: 'default',
+                op: 'upsert',
+                occurred_at_utc: Date.now(),
+                logical_date: '2026-10-15',
+                payload: {
+                  id: 'default',
+                  preferences_json: JSON.stringify({
+                    logical_day_cutoff_hour: 6,
+                    large_purchase_threshold_minor: 5000,
+                    ignore_keywords: ['parking-test'],
+                  }),
+                },
+              },
+            ],
+          });
+        expect(pushRes.status).toBe(200);
+
+        // 1. Notification matching ignore_keywords is dropped as IGNORED_KEYWORD
+        const ignoredRes = await request(app)
+          .post('/api/v1/notifications/ingest')
+          .set('Authorization', `Bearer ${TEST_TOKEN}`)
+          .send({
+            package_name: 'com.google.android.apps.walletnfcrel',
+            title: 'City Parking-Test Lot',
+            body: '$12.00 • Visa •••• 4321',
+            posted_at_utc: Date.parse('2026-10-15T15:00:00Z'),
+            tz_iana: 'America/Toronto',
+          });
+        expect(ignoredRes.status).toBe(200);
+        expect(ignoredRes.body.status).toBe('dropped');
+        expect(ignoredRes.body.filter_status).toBe('IGNORED_KEYWORD');
+
+        // 2. Notification at 05:30 local Toronto (09:30 UTC EDT) uses synced 06:00 cutoff -> logical_date 2026-10-14
+        //    and $60.00 (> synced $50 threshold) is flagged is_excluded_large = 1
+        const earlyLargeRes = await request(app)
+          .post('/api/v1/notifications/ingest')
+          .set('Authorization', `Bearer ${TEST_TOKEN}`)
+          .send({
+            package_name: 'com.google.android.apps.walletnfcrel',
+            title: 'Best Buy Canada',
+            body: '$60.00 • Visa •••• 4321',
+            posted_at_utc: Date.parse('2026-10-15T09:30:00Z'),
+            tz_iana: 'America/Toronto',
+          });
+        expect(earlyLargeRes.status).toBe(201);
+        const createdTx = spendRepo.getTransactionById(earlyLargeRes.body.transaction_id);
+        expect(createdTx?.logical_date).toBe('2026-10-14');
+        expect(createdTx?.is_excluded_large).toBe(1);
+
+        // 3. CIBC CSV import skips ignore_keywords rows, applies synced $50 large threshold,
+        //    and emits sync_changelog updates for matched RECONCILED transactions
+        const csvPayload = [
+          '2026-10-15,CITY PARKING-TEST LOT,14.00,,4321',
+          '2026-10-15,CANADIAN TIRE #102,75.00,,4321',
+          '2026-10-14,BEST BUY CANADA,60.00,,4321',
+        ].join('\n');
+        const seqBeforeCsv =
+          (db.getRow('SELECT COALESCE(MAX(server_seq), 0) AS head FROM sync_changelog')?.head as number) ?? 0;
+        const csvRes = await request(app)
+          .post('/api/v1/spend/import/cibc-csv')
+          .set('Authorization', `Bearer ${TEST_TOKEN}`)
+          .send({ csv: csvPayload, tz_iana: 'America/Toronto' });
+        expect(csvRes.status).toBe(200);
+        expect(csvRes.body.matched_count).toBe(1);
+        expect(csvRes.body.created_pending_count).toBe(1);
+        expect(csvRes.body.skipped_rows).toBe(1);
+        const csvCreatedTx = spendRepo.getTransactionById(csvRes.body.created_ids[0]);
+        expect(csvCreatedTx?.is_excluded_large).toBe(1);
+        const reconciledTx = spendRepo.getTransactionById(earlyLargeRes.body.transaction_id);
+        expect(reconciledTx?.status).toBe('RECONCILED');
+        const pullAfterCsv = await request(app)
+          .get(`/api/v1/sync/pull?cursor=${seqBeforeCsv}&floor_date=2026-01-01`)
+          .set('Authorization', `Bearer ${TEST_TOKEN}`);
+        expect(pullAfterCsv.status).toBe(200);
+        expect(
+          pullAfterCsv.body.changes.some(
+            (c: { entity_type: string; entity_id: string }) =>
+              c.entity_type === 'transaction' && c.entity_id === earlyLargeRes.body.transaction_id,
+          ),
+        ).toBe(true);
+      } finally {
+        db.close();
+      }
+    });
   });
 });

@@ -664,7 +664,7 @@ private fun RolloverHeroCard(
     val colors = AppTheme.colors
     val motion = AppTheme.motion
     val currency = state.primaryCurrency
-    val chevronRotation by animateFloatAsState(
+    val chevronRotationState = animateFloatAsState(
         targetValue = if (breakdownExpanded) 180f else 0f,
         animationSpec = motion.resolve(motion.standardFast),
         label = "rolloverBreakdownChevron",
@@ -803,7 +803,7 @@ private fun RolloverHeroCard(
                     glyph = TuduIconGlyph.CHEVRON_DOWN,
                     tint = colors.textMuted,
                     size = 14.dp,
-                    modifier = Modifier.graphicsLayer { rotationZ = chevronRotation },
+                    modifier = Modifier.graphicsLayer { rotationZ = chevronRotationState.value },
                 )
             }
 
@@ -946,12 +946,12 @@ private fun PaceBarWithNotch(
     modifier: Modifier = Modifier,
 ) {
     val motion = AppTheme.motion
-    val animatedSpent by animateFloatAsState(
+    val animatedSpentState = animateFloatAsState(
         targetValue = spentFraction.coerceIn(0f, 1f),
         animationSpec = motion.resolve(motion.standardDefault),
         label = "paceBarFill",
     )
-    val animatedExpected by animateFloatAsState(
+    val animatedExpectedState = animateFloatAsState(
         targetValue = expectedFraction.coerceIn(0f, 1f),
         animationSpec = motion.resolve(motion.standardDefault),
         label = "paceBarNotch",
@@ -967,6 +967,8 @@ private fun PaceBarWithNotch(
             val topY = (size.height - barH) / 2f
             val notchTopY = (size.height - notchH) / 2f
             onDrawBehind {
+                val animatedSpent = animatedSpentState.value
+                val animatedExpected = animatedExpectedState.value
                 drawRoundRect(
                     color = trackColor,
                     topLeft = Offset(0f, topY),
@@ -1217,7 +1219,7 @@ private fun ExcludedLargePurchasesSection(
     val colors = AppTheme.colors
     val motion = AppTheme.motion
     val pillInteraction = remember { MutableInteractionSource() }
-    val chevronRotation by animateFloatAsState(
+    val chevronRotationState = animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
         animationSpec = motion.resolve(motion.standardFast),
         label = "excludedDrawerChevron",
@@ -1266,7 +1268,7 @@ private fun ExcludedLargePurchasesSection(
                     glyph = TuduIconGlyph.CHEVRON_DOWN,
                     tint = colors.textMuted,
                     size = 18.dp,
-                    modifier = Modifier.graphicsLayer { rotationZ = chevronRotation },
+                    modifier = Modifier.graphicsLayer { rotationZ = chevronRotationState.value },
                 )
             }
         }

@@ -404,6 +404,17 @@ class FocusViewModel(
                 ),
             )
         }
+        userSettingsRepository?.let { repo ->
+            scope.launch {
+                repo.updatePreferences(clockUtcMs()) {
+                    it.copy(
+                        workWindowStartMinute = safeStart,
+                        workWindowEndMinute = safeEnd,
+                        defaultBreakMinutes = safeBreak,
+                    )
+                }
+            }
+        }
         val current = _uiState.value
         val updatedConfig = current.session.config.copy(
             window = WorkWindow(safeStart, safeEnd),
