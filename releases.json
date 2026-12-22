@@ -1,6 +1,15 @@
 {
-  "latest": "0.12.0",
+  "latest": "0.12.1",
   "releases": [
+    {
+      "version": "0.12.1",
+      "tag": "v0.12.1",
+      "date": "2026-12-22",
+      "highlights": [
+        "fix(tactile): use explicit drawWithContent receiver inside clipPath in ModifierLiquidGlass",
+        "fix(tactile): implement Modifier.Node G2 curved scroll-edge fade and depth blur across all sheets and glass popovers"
+      ]
+    },
     {
       "version": "0.12.0",
       "tag": "v0.12.0",
