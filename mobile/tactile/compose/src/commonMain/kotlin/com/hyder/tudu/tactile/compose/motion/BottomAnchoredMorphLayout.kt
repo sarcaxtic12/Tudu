@@ -15,6 +15,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Size
@@ -52,6 +53,18 @@ data class BottomAnchoredMorphMetrics(
 )
 
 /**
+ * Draw/layer-phase body transform derived solely from [rawProgress] so Compose's `graphicsLayer`
+ * subscribes directly to `morphProgress()` and updates reactively on every frame.
+ */
+@Immutable
+data class BodyMorphTransform(
+    val scaleX: Float,
+    val scaleY: Float,
+    val translationYPx: Float,
+    val alpha: Float,
+)
+
+/**
  * Resolved horizontal layout coordinates for a unified dock footer bar transitioning continuously
  * between a centered resting dock (`morphProgress = 0f`) and a full-width inset composer footer
  * (`morphProgress = 1f`).
@@ -69,18 +82,47 @@ data class DockFooterLayoutMetrics(
     val bottomPaddingPx: Int,
 )
 
-private class MorphFrameStateHolder {
-    var containerHeightPx: Int = 0
-    var bodyScaleX: Float = 1f
-    var bodyScaleY: Float = 1f
-    var bodyTranslationYPx: Float = 0f
-    var bodyAlpha: Float = 0f
+private class MorphClipStateHolder {
+    /**
+     * Draw-phase observed container clip height. Written inside [Snapshot.withoutReadObservation]
+     * during Measure and read strictly inside `drawWithContent` so draw clipping invalidates
+     * reliably every frame with zero recomposition or relayout loops.
+     */
+    var containerHeightPx: Int by mutableIntStateOf(0)
 }
 
 private fun morphSmoothstep(edge0: Float, edge1: Float, x: Float): Float {
     if (edge1 <= edge0) return if (x >= edge1) 1f else 0f
     val t = ((x - edge0) / (edge1 - edge0)).coerceIn(0f, 1f)
     return t * t * (3f - 2f * t)
+}
+
+/**
+ * Resolves draw-phase body transform (`alpha`, `scaleX`, `scaleY`, `translationY`) purely from
+ * [rawProgress] and [maxPackTranslationPx].
+ */
+fun resolveBodyMorphTransform(
+    rawProgress: Float,
+    maxPackTranslationPx: Float = 0f,
+): BodyMorphTransform {
+    val p = rawProgress.coerceIn(0f, 1f)
+    return BodyMorphTransform(
+        scaleX = 0.96f + 0.04f * p,
+        scaleY = 0.96f + 0.04f * p,
+        translationYPx = (1f - p) * maxPackTranslationPx.coerceAtLeast(0f),
+        alpha = morphSmoothstep(0.14f, 0.82f, p),
+    )
+}
+
+/**
+ * Resolves the circular glass shell alpha of the Add/Close FAB pill:
+ * - `1f` at rest (`p = 0f`, full frosted circular `+` pill).
+ * - Fades cleanly to `0f` as the composer opens (`p: 0.04 -> 0.48`) so the `x` close button
+ *   inside the popup renders as a clean circle-free glyph.
+ */
+fun resolveFabCircleChromeAlpha(rawProgress: Float): Float {
+    val p = rawProgress.coerceIn(0f, 1f)
+    return 1f - morphSmoothstep(0.04f, 0.48f, p)
 }
 
 /**
@@ -108,10 +150,10 @@ fun resolveBottomAnchoredMorphMetrics(
         .coerceAtLeast(safeFooterH)
     val footerOffsetY = (containerH - safeFooterH).coerceAtLeast(0)
 
-    val bodyScaleX = 0.96f + 0.04f * p
-    val bodyScaleY = 0.96f + 0.04f * p
-    val bodyTranslationY = (1f - p) * maxPackTranslationPx.coerceAtLeast(0f)
-    val bodyAlpha = morphSmoothstep(0.14f, 0.82f, p)
+    val bodyTransform = resolveBodyMorphTransform(
+        rawProgress = p,
+        maxPackTranslationPx = maxPackTranslationPx,
+    )
     val shellChromeAlpha = morphSmoothstep(0.02f, 0.36f, p)
     val cornerRadius = closedCornerRadiusDp + (openCornerRadiusDp - closedCornerRadiusDp) * p
 
@@ -119,10 +161,10 @@ fun resolveBottomAnchoredMorphMetrics(
         clampedProgress = p,
         containerHeightPx = containerH,
         footerOffsetYPx = footerOffsetY,
-        bodyScaleX = bodyScaleX,
-        bodyScaleY = bodyScaleY,
-        bodyTranslationYPx = bodyTranslationY,
-        bodyAlpha = bodyAlpha,
+        bodyScaleX = bodyTransform.scaleX,
+        bodyScaleY = bodyTransform.scaleY,
+        bodyTranslationYPx = bodyTransform.translationYPx,
+        bodyAlpha = bodyTransform.alpha,
         shellChromeAlpha = shellChromeAlpha,
         cornerRadiusDp = cornerRadius,
     )
@@ -217,11 +259,12 @@ fun resolveDockFooterLayout(
  * Foundational bottom-anchored morphing sheet container powered by [TuduAnimationEngine.dockComposer].
  *
  * Guarantees:
- * - Zero vertical jump on open, Basic <-> Advanced resize, or close: [footerContent] is always
- *   placed at `y = containerHeightPx - footerHeightPx` while the container sits bottom-aligned.
- * - Single unified spring progression (`morphProgress: 0f <-> 1f`) compresses and packs
- *   [bodyContent] downward strictly inside the shrinking `(width x containerHeightPx)` [shellShape]
- *   clip contour without ever clipping [footerContent] at rest.
+ * - Zero vertical jump on open, Basic <-> Advanced resize, IME resize, or close: [footerContent]
+ *   is always placed at `y = containerHeightPx - footerHeightPx` while bottom-aligned, and
+ *   `containerHeightPx` never exceeds bounded viewport height constraints.
+ * - Direct Snapshot-state reads (`morphProgress()` and [MorphClipStateHolder.containerHeightPx])
+ *   inside `graphicsLayer` and `drawWithContent` keep body visibility, scale, translation, and
+ *   strict curved shell clipping 100% reactive on every frame with zero recomposition.
  * - 4-layer draw order (`shellBackground` -> clipped `bodyContent` -> bottom-locked `footerContent`
  *   -> `shellRimOverlay`) preserves crisp rim-over-content optics and smooth shell fade without
  *   disposing live backdrop glass layers mid-transition.
@@ -253,7 +296,7 @@ fun TuduBottomAnchoredMorphLayout(
     }
 
     val openHeightAnim = remember { Animatable(0f) }
-    val frameHolder = remember { MorphFrameStateHolder() }
+    val clipHolder = remember { MorphClipStateHolder() }
     var openHeightInitialized by remember { mutableStateOf(false) }
     var lastEffectiveOpenHeightPx by remember { mutableIntStateOf(0) }
     var frozenCloseHeightPx by remember { mutableIntStateOf(0) }
@@ -266,8 +309,8 @@ fun TuduBottomAnchoredMorphLayout(
     } else if (!isExpanded && wasExpanded) {
         // Closing: freeze exact pixel height at the instant of close so compression is strictly monotonic.
         val snapshotH = when {
-            openHeightAnim.value > 1f -> openHeightAnim.value.roundToInt()
             lastEffectiveOpenHeightPx > 0 -> lastEffectiveOpenHeightPx
+            openHeightAnim.value > 1f -> openHeightAnim.value.roundToInt()
             else -> 0
         }
         if (snapshotH > 0) {
@@ -293,15 +336,21 @@ fun TuduBottomAnchoredMorphLayout(
                 shellBackground()
             }
 
-            // 1: Stationary clip host sized to bodyContent, clipping draw output strictly to
-            // the shrinking (width x containerHeightPx) shellShape so body packs down inside
-            // the glass shell without overflowing below the footer or reflowing text.
+            // 1: Stationary clip host sized to bodyContent, reading Snapshot-backed clipHeight
+            // and morphProgress() directly inside Draw & GraphicsLayer phases so body visibility
+            // and strict curved shell clipping update reactively on every frame (including during
+            // Basic <-> Advanced height transitions).
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .drawWithContent {
-                        val clipH = frameHolder.containerHeightPx.toFloat()
-                        if (clipH <= 1f || size.width <= 1f || frameHolder.bodyAlpha <= 0.001f) {
+                        val rawP = morphProgress()
+                        val bodyTransform = resolveBodyMorphTransform(
+                            rawProgress = rawP,
+                            maxPackTranslationPx = maxPackPx,
+                        )
+                        val clipH = clipHolder.containerHeightPx.toFloat()
+                        if (clipH <= 1f || size.width <= 1f || bodyTransform.alpha <= 0.001f) {
                             return@drawWithContent
                         }
                         val clipOutline = shellShape.createOutline(
@@ -339,10 +388,14 @@ fun TuduBottomAnchoredMorphLayout(
                             }
                         }
                         .graphicsLayer {
-                            alpha = frameHolder.bodyAlpha
-                            scaleX = frameHolder.bodyScaleX
-                            scaleY = frameHolder.bodyScaleY
-                            translationY = frameHolder.bodyTranslationYPx
+                            val bodyTransform = resolveBodyMorphTransform(
+                                rawProgress = morphProgress(),
+                                maxPackTranslationPx = maxPackPx,
+                            )
+                            alpha = bodyTransform.alpha
+                            scaleX = bodyTransform.scaleX
+                            scaleY = bodyTransform.scaleY
+                            translationY = bodyTransform.translationYPx
                             transformOrigin = TransformOrigin(0.5f, 0f)
                         },
                 ) {
@@ -374,6 +427,11 @@ fun TuduBottomAnchoredMorphLayout(
             constraints.copy(minWidth = width, maxWidth = width, minHeight = 0),
         )
         val footerH = footerPlaceable.height
+        val maxAllowedH = if (constraints.hasBoundedHeight) {
+            constraints.maxHeight.coerceAtLeast(footerH)
+        } else {
+            Int.MAX_VALUE
+        }
 
         val bodyConstraints = if (bodyContent != null) {
             val maxBodyH = if (maxSheetH == Constraints.Infinity) {
@@ -400,7 +458,7 @@ fun TuduBottomAnchoredMorphLayout(
             !isExpanded && frozenCloseHeightPx > 0 -> frozenCloseHeightPx
             animOpenH > 1f -> animOpenH.roundToInt()
             else -> measuredOpenH
-        }.coerceAtLeast(footerH)
+        }.coerceIn(footerH, maxAllowedH)
 
         if (isExpanded && effectiveOpenH > 0) {
             lastEffectiveOpenHeightPx = effectiveOpenH
@@ -415,13 +473,13 @@ fun TuduBottomAnchoredMorphLayout(
             maxPackTranslationPx = maxPackPx,
         )
 
-        frameHolder.containerHeightPx = metrics.containerHeightPx
-        frameHolder.bodyScaleX = metrics.bodyScaleX
-        frameHolder.bodyScaleY = metrics.bodyScaleY
-        frameHolder.bodyTranslationYPx = metrics.bodyTranslationYPx
-        frameHolder.bodyAlpha = metrics.bodyAlpha
+        val containerH = metrics.containerHeightPx.coerceIn(footerH, maxAllowedH)
+        Snapshot.withoutReadObservation {
+            if (clipHolder.containerHeightPx != containerH) {
+                clipHolder.containerHeightPx = containerH
+            }
+        }
 
-        val containerH = metrics.containerHeightPx
         val exactBoxConstraints = Constraints.fixed(width, containerH)
         val bgPlaceable = measurables[0].measure(exactBoxConstraints)
         val rimPlaceable = measurables[3].measure(exactBoxConstraints)
@@ -433,7 +491,7 @@ fun TuduBottomAnchoredMorphLayout(
                 }
             }
 
-            if (bodyContent != null && metrics.bodyAlpha > 0.001f) {
+            if (bodyContent != null && (isExpanded || metrics.bodyAlpha > 0.001f)) {
                 bodyPlaceable.place(0, 0)
             }
 

@@ -1,7 +1,6 @@
 package com.hyder.tudu.core.designsystem
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.animateFloatAsState
@@ -37,6 +36,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
@@ -97,6 +97,7 @@ import com.hyder.tudu.tactile.compose.motion.LocalTactileReducedMotion
 import com.hyder.tudu.tactile.compose.motion.LocalTuduAnimationEngine
 import com.hyder.tudu.tactile.compose.motion.TuduBottomAnchoredMorphLayout
 import com.hyder.tudu.tactile.compose.motion.resolveDockFooterLayout
+import com.hyder.tudu.tactile.compose.motion.resolveFabCircleChromeAlpha
 import com.hyder.tudu.tactile.compose.motion.toComposeSpec
 import com.hyder.tudu.tactile.compose.shape.ProvideConcentricContainerRadius
 import com.hyder.tudu.tactile.haptics.HapticToken
@@ -259,9 +260,9 @@ fun FloatingBottomNavBar(
             hasConcentricSheet || sheetMorphProgressState.value > 0.005f
         }
     }
-    val insideBlurredSheet by remember(hasConcentricSheet) {
+    val showFabGlassChrome by remember(hasConcentricSheet) {
         derivedStateOf {
-            hasConcentricSheet || sheetMorphProgressState.value > 0.35f
+            !hasConcentricSheet || sheetMorphProgressState.value < 0.52f
         }
     }
 
@@ -448,7 +449,6 @@ fun FloatingBottomNavBar(
                             FloatingNavPill(
                                 selectedTab = selectedTab,
                                 isComposerOpen = isComposerOpen,
-                                insideBlurredSheet = insideBlurredSheet,
                                 badgeCounts = badgeCounts,
                                 pagerProgress = pagerProgress,
                                 onSelectTab = { tab ->
@@ -480,12 +480,12 @@ fun FloatingBottomNavBar(
                                 }
                             }
 
-                            // 3: Single persistent + <-> X morphing circular FAB pill
+                            // 3: Single persistent + <-> X morphing circular FAB pill (circle dissolves into clean X inside popup)
                             Box {
                                 if (showFabSlot) {
                                     FloatingAddClosePill(
                                         isComposerOpen = isComposerOpen,
-                                        insideBlurredSheet = insideBlurredSheet,
+                                        showCircleChrome = showFabGlassChrome,
                                         primaryActionGlyph = primaryActionGlyph,
                                         sheetMorphProgress = { sheetMorphProgressState.value },
                                         enabled = showPrimaryAddAction || isComposerOpen,
@@ -574,7 +574,6 @@ fun FloatingBottomNavBar(
 private fun FloatingNavPill(
     selectedTab: TuduTab,
     isComposerOpen: Boolean,
-    insideBlurredSheet: Boolean,
     badgeCounts: Map<TuduTab, Int>,
     onSelectTab: (TuduTab) -> Unit,
     modifier: Modifier = Modifier,
@@ -634,9 +633,9 @@ private fun FloatingNavPill(
         TuduFrostedGlassSurface(
             modifier = Modifier.height(navHeight),
             shape = CircleShape,
-            baseColor = if (insideBlurredSheet) colors.bgSurface2.copy(alpha = 0.86f) else colors.glassDockBase,
+            baseColor = colors.glassDockBase,
             rimColor = colors.borderOutline,
-            blurRadius = if (insideBlurredSheet) 0.dp else AppTheme.spacing.dockGlassBlurRadius,
+            blurRadius = AppTheme.spacing.dockGlassBlurRadius,
             rimProfile = dockRimProfile,
             cornerRadius = navHeight / 2,
             activeMotionProgress = {
@@ -765,13 +764,11 @@ private fun FloatingNavPill(
                                 },
                             )
                         }
-                        .animateContentSize(
-                            animationSpec = safeSizeSpec,
-                            alignment = Alignment.CenterStart,
-                        ),
+,
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
+                    val iconSidePad = ((tabSize - 19.dp) / 2).coerceAtLeast(0.dp)
                     tabs.forEachIndexed { index, tab ->
                         val isSelected = tab == selectedTab
                         val showLabel = isSelected && !isComposerOpen
@@ -799,7 +796,7 @@ private fun FloatingNavPill(
                                         tabBoundsVersion++
                                     }
                                 }
-                                .then(if (!showLabel) Modifier.width(tabSize) else Modifier)
+                                .defaultMinSize(minWidth = tabSize)
                                 .fillMaxHeight()
                                 .clickable(
                                     interactionSource = interactionSource,
@@ -826,26 +823,22 @@ private fun FloatingNavPill(
                         ) {
                             Row(
                                 modifier = Modifier
-                                    .then(
-                                        if (!showLabel) {
-                                            Modifier.size(tabSize)
-                                        } else {
-                                            Modifier
-                                                .height(tabSize)
-                                                .defaultMinSize(minWidth = tabSize)
-                                        },
-                                    )
+                                    .height(tabSize)
+                                    .defaultMinSize(minWidth = tabSize)
                                     .clip(CircleShape)
                                     .pillMotionFeedback(
                                         interactionSource = interactionSource,
                                         preset = PillAnimationPreset.SETTLE,
                                         shape = CircleShape,
                                     )
-                                    .padding(horizontal = if (showLabel) 14.dp else 0.dp),
+                                    .padding(horizontal = iconSidePad),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.Center,
                             ) {
-                                Box(contentAlignment = Alignment.Center) {
+                                Box(
+                                    modifier = Modifier.size(19.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
                                     TuduIcon(
                                         glyph = tab.glyph,
                                         tint = fg,
@@ -856,6 +849,7 @@ private fun FloatingNavPill(
                                         Box(
                                             modifier = Modifier
                                                 .align(Alignment.TopEnd)
+                                                .wrapContentSize(unbounded = true)
                                                 .offset(x = 8.dp, y = (-6).dp)
                                                 .clip(CircleShape)
                                                 .background(colors.priorityContainer, CircleShape)
@@ -906,7 +900,7 @@ private fun FloatingNavPill(
 @Composable
 private fun FloatingAddClosePill(
     isComposerOpen: Boolean,
-    insideBlurredSheet: Boolean,
+    showCircleChrome: Boolean,
     primaryActionGlyph: TuduIconGlyph,
     sheetMorphProgress: () -> Float,
     enabled: Boolean,
@@ -923,7 +917,7 @@ private fun FloatingAddClosePill(
     val diameter = TuduPillSize.FAB.circularDiameter
     val iconSize = TuduPillSize.FAB.iconSize
 
-    TuduFrostedGlassSurface(
+    Box(
         modifier = modifier
             .size(diameter)
             .pillMotionFeedback(
@@ -945,19 +939,27 @@ private fun FloatingAddClosePill(
             .semantics {
                 contentDescription = if (isComposerOpen) "Close composer" else "Add"
             },
-        shape = CircleShape,
-        baseColor = if (insideBlurredSheet) {
-            colors.bgSurface2.copy(alpha = 0.86f)
-        } else {
-            colors.glassDockBase
-        },
-        rimColor = colors.borderOutline,
-        blurRadius = if (insideBlurredSheet) 0.dp else AppTheme.spacing.dockGlassBlurRadius,
-        rimProfile = if (isPressed) LiquidGlassRimProfile.DROPLET else LiquidGlassRimProfile.SMOOTH,
-        cornerRadius = diameter / 2,
-        activeMotionProgress = { if (isPressed) 1f else 0f },
         contentAlignment = Alignment.Center,
     ) {
+        // Resting frosted glass circle dissolves away cleanly when the composer opens so the
+        // embedded Close (X) control stays borderless and circle-free.
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    alpha = resolveFabCircleChromeAlpha(sheetMorphProgress())
+                }
+                .liquidGlassSurface(
+                    shape = CircleShape,
+                    baseColor = colors.glassDockBase,
+                    rimColor = colors.borderOutline,
+                    blurRadius = AppTheme.spacing.dockGlassBlurRadius,
+                    rimProfile = if (isPressed) LiquidGlassRimProfile.DROPLET else LiquidGlassRimProfile.SMOOTH,
+                    cornerRadius = diameter / 2,
+                    activeMotionProgress = { if (isPressed) 1f else 0f },
+                    enabled = showCircleChrome,
+                ),
+        )
         TuduIcon(
             glyph = primaryActionGlyph,
             tint = colors.textPrimary,

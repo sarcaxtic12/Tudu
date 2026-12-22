@@ -1,8 +1,10 @@
 package com.hyder.tudu.tactile.compose
 
 import androidx.compose.ui.unit.dp
+import com.hyder.tudu.tactile.compose.motion.resolveBodyMorphTransform
 import com.hyder.tudu.tactile.compose.motion.resolveBottomAnchoredMorphMetrics
 import com.hyder.tudu.tactile.compose.motion.resolveDockFooterLayout
+import com.hyder.tudu.tactile.compose.motion.resolveFabCircleChromeAlpha
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -144,5 +146,24 @@ class BottomAnchoredMorphTest {
         assertEquals(140, focusRest.navX)
         assertEquals(0f, focusRest.fabAlpha)
         assertEquals(0, focusRest.bottomPaddingPx)
+    }
+
+    @Test
+    fun bodyTransformAndFabCircleChromeResolveCleanlyAcrossOpenAndClose() {
+        val bodyClosed = resolveBodyMorphTransform(rawProgress = 0f, maxPackTranslationPx = 42f)
+        assertEquals(0f, bodyClosed.alpha)
+        assertEquals(42f, bodyClosed.translationYPx)
+
+        val bodyOpen = resolveBodyMorphTransform(rawProgress = 1f, maxPackTranslationPx = 42f)
+        assertEquals(1f, bodyOpen.alpha)
+        assertEquals(1f, bodyOpen.scaleX)
+        assertEquals(1f, bodyOpen.scaleY)
+        assertEquals(0f, bodyOpen.translationYPx)
+
+        // FAB circle is 100% visible at rest, fades smoothly mid-morph, and is 0% (circle-free X) when open
+        assertEquals(1f, resolveFabCircleChromeAlpha(0f))
+        assertTrue(resolveFabCircleChromeAlpha(0.25f) in 0.1f..0.9f)
+        assertEquals(0f, resolveFabCircleChromeAlpha(0.5f))
+        assertEquals(0f, resolveFabCircleChromeAlpha(1f))
     }
 }
