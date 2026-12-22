@@ -1,6 +1,14 @@
 {
-  "latest": "0.12.4",
+  "latest": "0.12.5",
   "releases": [
+    {
+      "version": "0.12.5",
+      "tag": "v0.12.5",
+      "date": "2026-12-22",
+      "highlights": [
+        "fix(tactile): fix reactive composer visibility, nav glass consistency, circle-free close icon, and resize clipping"
+      ]
+    },
     {
       "version": "0.12.4",
       "tag": "v0.12.4",
