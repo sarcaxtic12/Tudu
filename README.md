@@ -12,6 +12,7 @@ Calm, offline-first personal productivity and Canadian finance suite (`com.hyder
 - [ARCHITECTURE.md](ARCHITECTURE.md) — Codemap, 4-module `:tactile:*` engine, port/Funnel invariants, and 3-tier 90-day sync contract.
 - [SPEC.md](SPEC.md) — Full v1 functional & technical specification (Phases 1–4 + Tactile Engine Overhaul).
 - [DESIGN.md](DESIGN.md) & [tokens/tudu.tokens.json](tokens/tudu.tokens.json) — W3C DTCG 2025.10 Liquid Glass tokens (`TactileTokens.kt`), APCA scrim floors, and `TuduAnimationEngine` spring presets.
+- [brand/BRAND_KIT.md](brand/BRAND_KIT.md) & [brand/brand-tokens.json](brand/brand-tokens.json) — Official **Triad Monolith** vector identity, Android 17 Adaptive Icon assets, typography/color specs, and archived concept explorations.
 - [docs/UI_UX_GUIDELINES.md](docs/UI_UX_GUIDELINES.md) — Universal `:tactile:*` & `:core:designsystem` primitive contract and plain-language copywriting rules.
 - [AI_PROJECT_HANDBOOK.md](AI_PROJECT_HANDBOOK.md) — Phased roadmap, `labserver` ops runbook, and v2 planning.
 - [tudu_product_requirements_document_prd.md](tudu_product_requirements_document_prd.md) — Product Requirements Document (PRD).

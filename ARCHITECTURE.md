@@ -17,6 +17,7 @@ Tudu/
 │   ├── core/designsystem/  # AppTheme (Obsidian Charcoal / Light Porcelain / High Contrast, Glass Clarity), foundation-only TuduSlider, TuduPickers, TuduChipFlowRow, FloatingNavPill dock
 │   ├── composeApp/         # Shared Compose UI (Tasks, Focus, Spend, Menu Hub incl. MenuSelfHostedSetupScreen.kt & MenuServerControlsScreen.kt), AppBuildInfo, Room 3 v3 DB, platform bridges
 │   └── androidApp/         # Thin Android 17 (compileSdk = 37, minorApiLevel = 1) APK entry point (com.hyder.tudu)
+├── brand/                  # Official Triad Monolith vector brand kit (selected/ + rejected/ archives, BRAND_KIT.md, brand-tokens.json)
 ├── tokens/                 # W3C DTCG 2025.10 design tokens (tudu.tokens.json w/ com.hyder.tudu.* $extensions)
 ├── ops/                    # systemd unit, atomic deploy, Tailscale Funnel (:10000), GitHub runner setup, tudu-host-helper.*
 ├── scripts/                # lint-arch.mjs (boundary gate), generate-tokens.mjs (DTCG→Kotlin), auto-version.mjs

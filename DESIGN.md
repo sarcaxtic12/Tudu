@@ -1,6 +1,7 @@
 # DESIGN.md — Tudu Liquid Glass Design System Contract
 
 > **Visual Reference:** Grounded directly in the read-only HTML baseline at `Design html baseline/`, the Obsidian Charcoal & Full-Stack UI/UX Upgrade (Phases 1–6), and the Tactile UI/UX Engine Overhaul (`mobile/tactile/`).
+> **Brand Identity & App Icon:** [brand/BRAND_KIT.md](brand/BRAND_KIT.md) & [brand/brand-tokens.json](brand/brand-tokens.json) (Selected **Triad Monolith** emblem wired into `mobile/androidApp/src/main/res/` + archived explorations in `brand/rejected/`).
 > **Machine-Readable Tokens:** [tokens/tudu.tokens.json](tokens/tudu.tokens.json) (W3C DTCG 2025.10 with `com.hyder.tudu.spring`, `shape`, `glass`, `haptic` `$extensions`), compiled to immutable Kotlin constants (`TactileTokens.kt`) in `:tactile:tokens` via `scripts/generate-tokens.mjs` (`npm run tokens:generate` / `npm run tokens:check`). Zero runtime JSON parsing.
 
 ---

@@ -1,0 +1,93 @@
+{
+  "brand": {
+    "name": "Tudu",
+    "packageId": "com.hyder.tudu",
+    "tagline": "TASKS \u00b7 FOCUS \u00b7 SPEND",
+    "selectedConcept": "concept-c-triad-monolith",
+    "selectedAssetsDir": "brand/selected/triad-monolith",
+    "rejectedAssetsDir": "brand/rejected",
+    "designPhilosophy": "Calm, institutional, zero-neon, zero-drop-shadow tactile geometry grounded in W3C DTCG 2025.10 tokens and exact G2 squircle curvature continuity."
+  },
+  "geometry": {
+    "masterCanvasPx": 512,
+    "adaptiveViewportDp": 108,
+    "adaptiveVisibleMaskDp": 72,
+    "adaptiveSafeZoneDiameterDp": 66,
+    "adaptiveSafeZoneRadiusPx": 156.444,
+    "squircleSmoothing": 0.6,
+    "outerCornerRadiusPx": 114,
+    "innerPlateInsetPx": 28,
+    "innerPlateCornerRadiusPx": 86,
+    "triadMonolith": {
+      "boundingBoxPx": {
+        "min": 142,
+        "max": 370,
+        "size": 228
+      },
+      "diagonalAngleDeg": 45,
+      "ribbonPerpendicularWidthPx": 62.23,
+      "channelPerpendicularGapPx": 21.21,
+      "cornerFilletRadiusPx": 22,
+      "maxRadialExtentPx": 148.2
+    }
+  },
+  "colors": {
+    "sourceOfTruth": "tokens/tudu.tokens.json",
+    "obsidianCharcoalDark": {
+      "bgOuter": "#0B0B0D",
+      "bgSurfaceLow": "#121316",
+      "bgSurface1": "#18191C",
+      "bgSurface2": "#232429",
+      "borderHairline": "#2C2E35",
+      "borderOutline": "#5C5D65",
+      "markPrimary": "#F4F5F7",
+      "markAccentSlateFocus": "#849EC4",
+      "sagePositive": "#74B490",
+      "alertAccent": "#C2A6BC",
+      "contrastPrimaryOnSurface1": 16.11,
+      "contrastAccentOnSurface1": 6.42
+    },
+    "lightPorcelain": {
+      "bgOuter": "#F1F0F5",
+      "bgCanvas": "#F9F9FF",
+      "bgSurface1": "#FFFFFF",
+      "bgSurface2": "#F1F0F5",
+      "borderHairline": "#E6E4EC",
+      "borderOutline": "#D5D3DA",
+      "markPrimary": "#1B1B1F",
+      "markAccentSlateFocus": "#1F4D8F",
+      "sagePositive": "#1F6B4C",
+      "alertAccent": "#6C2847",
+      "contrastPrimaryOnSurface1": 17.17,
+      "contrastAccentOnSurface1": 8.35
+    }
+  },
+  "typography": {
+    "primaryFamily": "Inter",
+    "tabularNumerals": "tnum",
+    "fontFilesInRepo": {
+      "regular400": "mobile/core/designsystem/src/commonMain/composeResources/font/inter_regular.ttf",
+      "medium500": "mobile/core/designsystem/src/commonMain/composeResources/font/inter_medium.ttf",
+      "semibold600": "mobile/core/designsystem/src/commonMain/composeResources/font/inter_semibold.ttf",
+      "bold700": "mobile/core/designsystem/src/commonMain/composeResources/font/inter_bold.ttf"
+    },
+    "wordmarkSpec": {
+      "titleWeight": 600,
+      "titleTrackingEm": -0.028,
+      "subtitleWeight": 500,
+      "subtitleTrackingEm": 0.14,
+      "subtitleCase": "uppercase",
+      "svgVectorOutlined": true
+    }
+  },
+  "concepts": {
+    "selected": [
+      "brand/selected/triad-monolith"
+    ],
+    "rejected": [
+      "brand/rejected/concept-0-concentric-t-capsule",
+      "brand/rejected/concept-a-concentric-aperture",
+      "brand/rejected/concept-b-cadence-orbit"
+    ]
+  }
+}
