@@ -1,6 +1,14 @@
 {
-  "latest": "0.12.2",
+  "latest": "0.12.3",
   "releases": [
+    {
+      "version": "0.12.3",
+      "tag": "v0.12.3",
+      "date": "2026-12-22",
+      "highlights": [
+        "fix(menu): match Server Power Controls card curves concentrically to pill buttons"
+      ]
+    },
     {
       "version": "0.12.2",
       "tag": "v0.12.2",
