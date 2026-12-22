@@ -60,6 +60,7 @@ import com.hyder.tudu.core.designsystem.pillMotionFeedback
 import com.hyder.tudu.data.CORE_SPEND_CATEGORIES
 import com.hyder.tudu.feature.settings.PaymentInstrumentConfig
 import com.hyder.tudu.shared.CurrencyCode
+import com.hyder.tudu.tactile.compose.glass.curvedScrollEdgeFade
 import com.hyder.tudu.tactile.compose.motion.LocalTactileReducedMotion
 import com.hyder.tudu.tactile.compose.motion.LocalTuduAnimationEngine
 import com.hyder.tudu.tactile.compose.motion.toComposeSpec
@@ -243,6 +244,7 @@ fun SpendComposerCard(
                         onDismissRequest = { categoryMenuOpen = false },
                     ) {
                         ProvideConcentricContainerRadius(TactileTokens.RadiusDp.popover.dp) {
+                            val categoryScrollState = rememberScrollState()
                             Column(
                                 modifier = Modifier
                                     .widthIn(min = 180.dp, max = 240.dp)
@@ -254,7 +256,15 @@ fun SpendComposerCard(
                                         blurRadius = AppTheme.spacing.dockGlassBlurRadius,
                                         cornerRadius = TactileTokens.RadiusDp.popover.dp,
                                     )
-                                    .verticalScroll(rememberScrollState())
+                                    .curvedScrollEdgeFade(
+                                        scrollState = categoryScrollState,
+                                        topFade = 16.dp,
+                                        bottomFade = 16.dp,
+                                        topRamp = 10.dp,
+                                        bottomRamp = 10.dp,
+                                        edgeBlurRadius = 2.5.dp,
+                                    )
+                                    .verticalScroll(categoryScrollState)
                                     .padding(vertical = 6.dp),
                             ) {
                             CORE_SPEND_CATEGORIES.forEach { category ->
@@ -321,6 +331,7 @@ fun SpendComposerCard(
                         onDismissRequest = { accountMenuOpen = false },
                     ) {
                         ProvideConcentricContainerRadius(TactileTokens.RadiusDp.popover.dp) {
+                            val accountScrollState = rememberScrollState()
                             Column(
                                 modifier = Modifier
                                     .widthIn(min = 172.dp, max = 232.dp)
@@ -332,7 +343,15 @@ fun SpendComposerCard(
                                         blurRadius = AppTheme.spacing.dockGlassBlurRadius,
                                         cornerRadius = TactileTokens.RadiusDp.popover.dp,
                                     )
-                                    .verticalScroll(rememberScrollState())
+                                    .curvedScrollEdgeFade(
+                                        scrollState = accountScrollState,
+                                        topFade = 16.dp,
+                                        bottomFade = 16.dp,
+                                        topRamp = 10.dp,
+                                        bottomRamp = 10.dp,
+                                        edgeBlurRadius = 2.5.dp,
+                                    )
+                                    .verticalScroll(accountScrollState)
                                     .padding(vertical = 6.dp),
                             ) {
                                 accountOptions.forEach { option ->

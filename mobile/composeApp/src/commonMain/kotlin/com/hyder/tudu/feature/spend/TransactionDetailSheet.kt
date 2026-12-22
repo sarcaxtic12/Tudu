@@ -162,8 +162,8 @@ fun TransactionDetailSheet(
                     .weight(1f)
                     .fillMaxWidth()
                     .verticalScrollFadeMask(
-                        fadeTop = { bodyScrollState.canScrollBackward },
-                        fadeBottom = { bodyScrollState.canScrollForward },
+                        scrollState = bodyScrollState,
+                        bottomCornerRadius = 0.dp,
                     )
                     .verticalScroll(bodyScrollState),
                 verticalArrangement = Arrangement.spacedBy(14.dp),

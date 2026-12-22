@@ -134,8 +134,8 @@ fun BudgetCustomizationSheet(
                     .weight(1f)
                     .fillMaxWidth()
                     .verticalScrollFadeMask(
-                        fadeTop = { budgetScrollState.canScrollBackward },
-                        fadeBottom = { budgetScrollState.canScrollForward },
+                        scrollState = budgetScrollState,
+                        bottomCornerRadius = 0.dp,
                     )
                     .verticalScroll(budgetScrollState),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -412,8 +412,8 @@ fun MonthEndSettlementSheet(
                     .weight(1f)
                     .fillMaxWidth()
                     .verticalScrollFadeMask(
-                        fadeTop = { settleScrollState.canScrollBackward },
-                        fadeBottom = { settleScrollState.canScrollForward },
+                        scrollState = settleScrollState,
+                        bottomCornerRadius = 0.dp,
                     )
                     .verticalScroll(settleScrollState),
                 verticalArrangement = Arrangement.spacedBy(14.dp),

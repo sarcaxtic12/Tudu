@@ -1,6 +1,7 @@
 package com.hyder.tudu.core.designsystem
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -28,71 +30,96 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.hyder.tudu.tactile.compose.glass.curvedScrollEdgeFade
 import com.hyder.tudu.tactile.compose.motion.LocalTactileHaptics
 import com.hyder.tudu.tactile.compose.motion.LocalTactileReducedMotion
 import com.hyder.tudu.tactile.compose.motion.LocalTuduAnimationEngine
 import com.hyder.tudu.tactile.compose.motion.toComposeSpec
 import com.hyder.tudu.tactile.compose.overlay.TuduOverlayModal
 import com.hyder.tudu.tactile.compose.shape.ProvideConcentricContainerRadius
+import com.hyder.tudu.tactile.compose.shape.resolveConcentricRadius
 import com.hyder.tudu.tactile.haptics.HapticToken
 import com.hyder.tudu.tactile.physics.HyperbolicRubberBand
 import com.hyder.tudu.tactile.tokens.TactileTokens
 import kotlinx.coroutines.launch
 
 /**
- * Draw-phase deferred vertical progressive fade mask for scrollable sheet & composer bodies.
- * Pass [fadeTop] / [fadeBottom] lambdas (e.g. `{ scrollState.canScrollBackward }`) so edges
- * remain crisp when anchored at rest and fade smoothly as content scrolls under headers/footers.
+ * Engine-backed curved progressive alpha dissolution & depth blur for scrollable sheet bodies,
+ * delegating directly to `:tactile:compose`'s `Modifier.Node` [curvedScrollEdgeFade].
+ *
+ * Uses zero opaque color rectangles so live frosted Liquid Glass backdrops shine through cleanly
+ * across Obsidian Charcoal and Light Porcelain themes.
  */
 fun Modifier.verticalScrollFadeMask(
-    topFade: Dp = 12.dp,
-    bottomFade: Dp = 16.dp,
+    topFade: Dp = 16.dp,
+    bottomFade: Dp = 20.dp,
     fadeTop: () -> Boolean = { true },
     fadeBottom: () -> Boolean = { true },
-    edgeColor: Color = Color(0xFF141416),
-): Modifier = this.drawWithContent {
-    drawContent()
-    val h = size.height
-    val applyTop = fadeTop() && topFade > 0.dp
-    val applyBottom = fadeBottom() && bottomFade > 0.dp
-    if (h > 1f && edgeColor != Color.Unspecified && (applyTop || applyBottom)) {
-        if (applyTop) {
-            val topFadePx = topFade.toPx().coerceAtMost(h * 0.2f)
-            drawRect(
-                brush = Brush.verticalGradient(
-                    colors = listOf(edgeColor, edgeColor.copy(alpha = 0f)),
-                    startY = 0f,
-                    endY = topFadePx,
-                ),
-                topLeft = Offset.Zero,
-                size = Size(size.width, topFadePx),
-            )
-        }
-        if (applyBottom) {
-            val bottomFadePx = bottomFade.toPx().coerceAtMost(h * 0.35f)
-            drawRect(
-                brush = Brush.verticalGradient(
-                    colors = listOf(edgeColor.copy(alpha = 0f), edgeColor),
-                    startY = h - bottomFadePx,
-                    endY = h,
-                ),
-                topLeft = Offset(0f, h - bottomFadePx),
-                size = Size(size.width, bottomFadePx),
-            )
-        }
-    }
-}
+    @Suppress("UNUSED_PARAMETER") edgeColor: Color = Color.Unspecified,
+    topCornerRadius: Dp = 0.dp,
+    bottomCornerRadius: Dp = Dp.Unspecified,
+    followContainerCurves: Boolean = true,
+    edgeBlurRadius: Dp = 3.5.dp,
+): Modifier = this.curvedScrollEdgeFade(
+    topFade = topFade,
+    bottomFade = bottomFade,
+    topFadeProgress = { if (fadeTop()) 1f else 0f },
+    bottomFadeProgress = { if (fadeBottom()) 1f else 0f },
+    topCornerRadius = topCornerRadius,
+    bottomCornerRadius = bottomCornerRadius,
+    followContainerCurves = followContainerCurves,
+    edgeBlurRadius = edgeBlurRadius,
+)
+
+/**
+ * Smooth [ScrollState]-bound curved progressive edge fade for scrollable sheet columns.
+ */
+fun Modifier.verticalScrollFadeMask(
+    scrollState: ScrollState,
+    topFade: Dp = 16.dp,
+    bottomFade: Dp = 20.dp,
+    topCornerRadius: Dp = 0.dp,
+    bottomCornerRadius: Dp = Dp.Unspecified,
+    followContainerCurves: Boolean = true,
+    edgeBlurRadius: Dp = 3.5.dp,
+): Modifier = this.curvedScrollEdgeFade(
+    scrollState = scrollState,
+    topFade = topFade,
+    bottomFade = bottomFade,
+    topCornerRadius = topCornerRadius,
+    bottomCornerRadius = bottomCornerRadius,
+    followContainerCurves = followContainerCurves,
+    edgeBlurRadius = edgeBlurRadius,
+)
+
+/**
+ * Smooth [LazyListState]-bound curved progressive edge fade for scrollable sheet lazy lists.
+ */
+fun Modifier.verticalScrollFadeMask(
+    lazyListState: LazyListState,
+    topFade: Dp = 16.dp,
+    bottomFade: Dp = 20.dp,
+    topCornerRadius: Dp = 0.dp,
+    bottomCornerRadius: Dp = Dp.Unspecified,
+    followContainerCurves: Boolean = true,
+    edgeBlurRadius: Dp = 3.5.dp,
+): Modifier = this.curvedScrollEdgeFade(
+    lazyListState = lazyListState,
+    topFade = topFade,
+    bottomFade = bottomFade,
+    topCornerRadius = topCornerRadius,
+    bottomCornerRadius = bottomCornerRadius,
+    followContainerCurves = followContainerCurves,
+    edgeBlurRadius = edgeBlurRadius,
+)
 
 /**
  * Universal floating concentric Liquid Glass modal sheet routed through [TuduOverlayModal].
@@ -121,6 +148,14 @@ fun TuduFloatingSheetModal(
 ) {
     val colors = AppTheme.colors
     val density = LocalDensity.current
+    val layoutDirection = LocalLayoutDirection.current
+    val innerConcentricRadius = resolveConcentricRadius(
+        outerRadius = TactileTokens.RadiusDp.sheetOuter.dp,
+        padding = minOf(
+            contentPadding.calculateLeftPadding(layoutDirection),
+            contentPadding.calculateRightPadding(layoutDirection),
+        ),
+    )
     val scope = rememberCoroutineScope()
     val tactileHaptics = LocalTactileHaptics.current
     val legacyHaptics = LocalTuduHaptics.current
@@ -260,7 +295,9 @@ fun TuduFloatingSheetModal(
                                 )
                             }
                         }
-                        content()
+                        ProvideConcentricContainerRadius(innerConcentricRadius) {
+                            content()
+                        }
                     }
                 }
             }

@@ -88,6 +88,7 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import com.hyder.tudu.tactile.compose.glass.GlassClarity
 import com.hyder.tudu.tactile.compose.glass.LocalGlassClarity
+import com.hyder.tudu.tactile.compose.glass.curvedScrollEdgeFade
 import com.hyder.tudu.tactile.compose.motion.LocalTactileHaptics
 import com.hyder.tudu.tactile.compose.motion.LocalTactileReducedMotion
 import com.hyder.tudu.tactile.compose.motion.LocalTuduAnimationEngine
@@ -1628,10 +1629,19 @@ private fun <T> TuduDropdownInternal(
                             cornerRadius = TactileTokens.RadiusDp.popover.dp,
                             contentAlignment = Alignment.TopStart,
                         ) {
+                            val dropdownScrollState = rememberScrollState()
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .verticalScroll(rememberScrollState())
+                                    .curvedScrollEdgeFade(
+                                        scrollState = dropdownScrollState,
+                                        topFade = 16.dp,
+                                        bottomFade = 16.dp,
+                                        topRamp = 10.dp,
+                                        bottomRamp = 10.dp,
+                                        edgeBlurRadius = 2.5.dp,
+                                    )
+                                    .verticalScroll(dropdownScrollState)
                                     .padding(6.dp),
                                 verticalArrangement = Arrangement.spacedBy(2.dp),
                             ) {

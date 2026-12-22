@@ -1505,10 +1505,7 @@ private fun PullTasksPickerSheet(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        .verticalScrollFadeMask(
-                            fadeTop = { listState.canScrollBackward },
-                            fadeBottom = { listState.canScrollForward },
-                        ),
+                        .verticalScrollFadeMask(lazyListState = listState),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     if (openTasks.isEmpty()) {

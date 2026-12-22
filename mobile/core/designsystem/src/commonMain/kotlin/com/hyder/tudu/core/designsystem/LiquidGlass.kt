@@ -298,7 +298,7 @@ fun Modifier.liquidGlassSurface(
             backdropState = resolvedBackdrop,
             enabled = enabled,
         )
-        return if (enabled) glassMod.clip(shape) else glassMod
+        return glassMod
     }
 
     val effectiveAlpha = if (opaque) {

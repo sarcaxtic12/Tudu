@@ -291,6 +291,12 @@ fun Modifier.liquidGlass(
                 }
             }
 
+            // Clip all child content strictly to the container's continuous squircle / pill contour
+            // BEFORE stroking the optical rim so scrolling/nested content glides cleanly underneath.
+            clipPath(clip) {
+                drawContent()
+            }
+
             if (borderWidth > 0.dp && borderColor.alpha > 0f) {
                 // Inner-clipped double-width stroke yields a razor-sharp anti-aliased hairline rim
                 // that hugs continuous squircles and pill curves cleanly with zero outer halo bleed.
@@ -319,7 +325,5 @@ fun Modifier.liquidGlass(
                     )
                 }
             }
-
-            drawContent()
         }
 }

@@ -142,10 +142,7 @@ fun RawNotificationLogSheet(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .verticalScrollFadeMask(
-                    fadeTop = { listState.canScrollBackward },
-                    fadeBottom = { listState.canScrollForward },
-                ),
+                .verticalScrollFadeMask(lazyListState = listState),
             contentPadding = PaddingValues(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {

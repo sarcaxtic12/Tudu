@@ -60,13 +60,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -90,10 +85,12 @@ import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
 import com.hyder.tudu.tactile.compose.glass.LiquidGlassRimProfile
+import com.hyder.tudu.tactile.compose.glass.curvedScrollEdgeFade
 import com.hyder.tudu.tactile.compose.motion.LocalTactileHaptics
 import com.hyder.tudu.tactile.compose.motion.LocalTactileReducedMotion
 import com.hyder.tudu.tactile.compose.motion.LocalTuduAnimationEngine
 import com.hyder.tudu.tactile.compose.motion.toComposeSpec
+import com.hyder.tudu.tactile.compose.shape.ProvideConcentricContainerRadius
 import com.hyder.tudu.tactile.haptics.HapticToken
 import com.hyder.tudu.tactile.tokens.TactileTokens
 import kotlinx.coroutines.launch
@@ -399,34 +396,34 @@ fun FloatingBottomNavBar(
                     val activeContent = retainedComposerContent
                     if (activeContent != null) {
                         val composerScrollState = rememberScrollState()
-                        val fadeEdgeColor = colors.bgSurface1
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .then(if (retainedFullHeight) Modifier.fillMaxHeight() else Modifier)
-                                .padding(top = if (hasConcentricSheet) 12.dp else 0.dp)
-                                .verticalScrollFadeMask(
-                                    topFade = 24.dp,
-                                    bottomFade = embeddedNavClearance + 24.dp,
-                                    fadeTop = { composerScrollState.canScrollBackward },
-                                    fadeBottom = { true },
-                                    edgeColor = fadeEdgeColor,
-                                ),
-                        ) {
-                            Column(
+                        ProvideConcentricContainerRadius(TactileTokens.RadiusDp.sheetOuter.dp) {
+                            Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .then(if (retainedFullHeight) Modifier.fillMaxHeight() else Modifier)
-                                    .verticalScroll(composerScrollState)
-                                    .padding(
-                                        start = safePadH,
-                                        end = safePadH,
-                                        top = (safePadTop - 12.dp).coerceAtLeast(8.dp),
-                                        bottom = embeddedNavClearance,
+                                    .curvedScrollEdgeFade(
+                                        scrollState = composerScrollState,
+                                        topFade = 36.dp,
+                                        bottomFade = embeddedNavClearance + 24.dp,
+                                        topRamp = 16.dp,
+                                        bottomRamp = 24.dp,
                                     ),
-                                verticalArrangement = Arrangement.spacedBy(12.dp),
-                                content = activeContent,
-                            )
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .then(if (retainedFullHeight) Modifier.fillMaxHeight() else Modifier)
+                                        .verticalScroll(composerScrollState)
+                                        .padding(
+                                            start = safePadH,
+                                            end = safePadH,
+                                            top = safePadTop,
+                                            bottom = embeddedNavClearance,
+                                        ),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                                    content = activeContent,
+                                )
+                            }
                         }
                     }
                 }
