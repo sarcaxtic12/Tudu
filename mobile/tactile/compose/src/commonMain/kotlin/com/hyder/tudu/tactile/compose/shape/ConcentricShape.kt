@@ -36,6 +36,16 @@ fun resolveConcentricRadius(
 }
 
 /**
+ * Enforces inverse concentric curvature invariance for cards or shells wrapping rounded or
+ * pill-shaped children:
+ * `R_outer = innerRadius + padding`.
+ */
+fun resolveConcentricOuterRadius(
+    innerRadius: Dp,
+    padding: Dp,
+): Dp = innerRadius.coerceAtLeast(0.dp) + padding.coerceAtLeast(0.dp)
+
+/**
  * Remembers a [ContinuousSquircleShape] derived concentrically from [LocalConcentricContainerRadius].
  *
  * When [isUniform] is false, applies the concentric radius to the top corners only (sheet/arch geometry).
@@ -68,5 +78,27 @@ fun rememberConcentricShape(
                 smoothing = smoothing,
             )
         }
+    }
+}
+
+/**
+ * Remembers an outer [ContinuousSquircleShape] that hugs rounded or full-pill children
+ * concentrically (`R_outer = innerRadius + padding`).
+ */
+@Composable
+fun rememberConcentricOuterShape(
+    innerRadius: Dp,
+    padding: Dp,
+    smoothing: Float = TactileTokens.Shape.cornerSmoothing,
+): Shape {
+    val outerRadius = resolveConcentricOuterRadius(
+        innerRadius = innerRadius,
+        padding = padding,
+    )
+    return remember(outerRadius, smoothing) {
+        ContinuousSquircleShape(
+            radius = outerRadius,
+            smoothing = smoothing,
+        )
     }
 }

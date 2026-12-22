@@ -19,6 +19,7 @@ import com.hyder.tudu.tactile.compose.motion.toComposeSpec
 import com.hyder.tudu.tactile.compose.overlay.TuduModalOverlayController
 import com.hyder.tudu.tactile.compose.overlay.TuduOverlayEntry
 import com.hyder.tudu.tactile.compose.overlay.resolveAnchoredDropdownPosition
+import com.hyder.tudu.tactile.compose.shape.resolveConcentricOuterRadius
 import com.hyder.tudu.tactile.compose.shape.resolveConcentricRadius
 import com.hyder.tudu.tactile.haptics.HapticToken
 import com.hyder.tudu.tactile.tokens.TactileTokens
@@ -261,6 +262,14 @@ class TactileComposeTest {
         assertEquals(12.dp, resolveConcentricRadius(outerRadius = 20.dp, padding = 24.dp))
         assertEquals(12.dp, resolveConcentricRadius(outerRadius = 0.dp, padding = 4.dp))
         assertEquals(10.dp, resolveConcentricRadius(outerRadius = 16.dp, padding = 10.dp, minFallbackRadius = 10.dp))
+    }
+
+    @Test
+    fun resolveConcentricOuterRadiusHugsInnerPillCurves() {
+        assertEquals(36.dp, resolveConcentricOuterRadius(innerRadius = 24.dp, padding = 12.dp))
+        assertEquals(40.dp, resolveConcentricOuterRadius(innerRadius = 24.dp, padding = 16.dp))
+        assertEquals(12.dp, resolveConcentricOuterRadius(innerRadius = (-4).dp, padding = 12.dp))
+        assertEquals(24.dp, resolveConcentricOuterRadius(innerRadius = 24.dp, padding = (-2).dp))
     }
 
     @Test

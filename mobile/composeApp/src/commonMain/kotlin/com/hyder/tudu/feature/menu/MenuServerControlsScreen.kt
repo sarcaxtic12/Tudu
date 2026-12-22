@@ -58,6 +58,7 @@ import com.hyder.tudu.shared.ServerHealthReport
 import com.hyder.tudu.tactile.compose.motion.LocalTactileReducedMotion
 import com.hyder.tudu.tactile.compose.motion.LocalTuduAnimationEngine
 import com.hyder.tudu.tactile.compose.motion.toComposeSpec
+import com.hyder.tudu.tactile.compose.shape.rememberConcentricOuterShape
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
@@ -567,42 +568,57 @@ fun MenuServerControlsScreen(
 
                     // 7. Server Power Controls Card
                     item(key = "server_power_controls") {
-                        TuduGroupedCard(sectionTitle = "Server Power Controls") {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                        val powerCardPadding = 12.dp
+                        val powerCardShape = rememberConcentricOuterShape(
+                            innerRadius = TuduPillSize.LG.visualHeight / 2,
+                            padding = powerCardPadding,
+                        )
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            TuduGroupedCard(
+                                sectionTitle = "Server Power Controls",
+                                shape = powerCardShape,
                             ) {
-                                TuduDestructivePill(
-                                    label = "Restart Tudu",
-                                    leadingGlyph = TuduIconGlyph.SYNC,
-                                    onClick = {
-                                        powerConfirmText = ""
-                                        pendingPowerAction = PowerActionKind.RESTART_TUDU
-                                    },
-                                    enabled = report.capabilities.hostControlAvailable && !state.serverControlBusy,
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                                TuduDestructivePill(
-                                    label = "Reboot Server",
-                                    onClick = {
-                                        powerConfirmText = ""
-                                        pendingPowerAction = PowerActionKind.REBOOT
-                                    },
-                                    enabled = report.capabilities.hostControlAvailable && !state.serverControlBusy,
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                                TuduDestructivePill(
-                                    label = "Power Off Server",
-                                    onClick = {
-                                        powerConfirmText = ""
-                                        pendingPowerAction = PowerActionKind.SHUTDOWN
-                                    },
-                                    enabled = report.capabilities.hostControlAvailable && !state.serverControlBusy,
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                                if (!report.capabilities.hostControlAvailable) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(powerCardPadding),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    TuduDestructivePill(
+                                        label = "Restart Tudu",
+                                        leadingGlyph = TuduIconGlyph.SYNC,
+                                        onClick = {
+                                            powerConfirmText = ""
+                                            pendingPowerAction = PowerActionKind.RESTART_TUDU
+                                        },
+                                        enabled = report.capabilities.hostControlAvailable && !state.serverControlBusy,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                    TuduDestructivePill(
+                                        label = "Reboot Server",
+                                        onClick = {
+                                            powerConfirmText = ""
+                                            pendingPowerAction = PowerActionKind.REBOOT
+                                        },
+                                        enabled = report.capabilities.hostControlAvailable && !state.serverControlBusy,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                    TuduDestructivePill(
+                                        label = "Power Off Server",
+                                        onClick = {
+                                            powerConfirmText = ""
+                                            pendingPowerAction = PowerActionKind.SHUTDOWN
+                                        },
+                                        enabled = report.capabilities.hostControlAvailable && !state.serverControlBusy,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }
+                            }
+                            if (!report.capabilities.hostControlAvailable) {
+                                Box(modifier = Modifier.padding(horizontal = 4.dp)) {
                                     HelperSetupHint(
                                         reason = report.capabilities.reason ?: "Host helper unavailable for power controls.",
                                     )

@@ -166,6 +166,7 @@ fun TuduMatteCard(
     containerColor: Color = AppTheme.colors.bgSurface1,
     accentRailColor: Color? = null,
     contentPadding: Dp = AppTheme.spacing.cardPadding,
+    shape: Shape = AppTheme.shapes.card,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val railModifier = if (accentRailColor != null) {
@@ -184,7 +185,7 @@ fun TuduMatteCard(
 
     Column(
         modifier = modifier
-            .matteSurface(shape = AppTheme.shapes.card, containerColor = containerColor)
+            .matteSurface(shape = shape, containerColor = containerColor)
             .then(railModifier)
             .padding(contentPadding),
         content = content,
@@ -2053,6 +2054,7 @@ fun TuduGroupedCard(
     modifier: Modifier = Modifier,
     densityStyle: MenuDensityStyle = MenuDensityStyle.GROUPED_CARDS,
     sectionTitle: String? = null,
+    shape: Shape? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val colors = AppTheme.colors
@@ -2071,14 +2073,14 @@ fun TuduGroupedCard(
             MenuDensityStyle.GROUPED_CARDS -> Modifier
                 .fillMaxWidth()
                 .matteSurface(
-                    shape = AppTheme.shapes.card,
+                    shape = shape ?: AppTheme.shapes.card,
                     containerColor = colors.bgSurface1,
                     borderColor = colors.borderHairline,
                 )
             MenuDensityStyle.COMPACT_LIST -> Modifier
                 .fillMaxWidth()
                 .matteSurface(
-                    shape = AppTheme.shapes.subRow,
+                    shape = shape ?: AppTheme.shapes.subRow,
                     containerColor = colors.bgSurface1,
                     borderColor = colors.borderHairline,
                 )

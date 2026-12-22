@@ -18,13 +18,13 @@ Always call `:tactile:*` and `:core:designsystem` primitives — never hand-craf
 - `TuduFrostedGlassSurface` — live frosted glass backdrop surface powered by the `:tactile:compose` 4-tier AGSL/SkSL pipeline (`HIGH` → `BALANCED` → `FROSTED_BLUR` → `STATIC_MATTE`), `LiquidGlassBackdropState`, `AndroidGlassEnvironment`, and Light Porcelain APCA scrim floors (`0.82` regular / `0.86` adaptive / `0.90` tinted / `0.98` solid).
 - `TuduModalOverlayHost` / `TuduOverlayModal` (`LocalTuduModalOverlayHost`) — root-scoped glass modal/picker/dialog host rendering overlays as siblings above the live glass backdrop with `NavigationBackHandler` predictive back.
 - `TuduAnimationEngine` (`LocalTuduAnimationEngine`) — centralized single-source-of-truth motion engine with 8 categories (`buttons`, `pages`, `popups`, `dockComposer`, `calendar`, `lists`, `numerics`, `feedback`).
-- `ContinuousSquircleShape` / `ConcentricShape` (`LocalConcentricContainerRadius`) — exact G² 60% smoothing and concentric inner radii.
+- `ContinuousSquircleShape` / `ConcentricShape` (`LocalConcentricContainerRadius`, `resolveConcentricOuterRadius`, `rememberConcentricOuterShape`) — exact G² 60% smoothing, concentric inner radii (`R_outer - padding`), and concentric outer card/shell radii (`R_inner + padding`) for cards wrapping full-pill controls.
 - `TuduModeTogglePill` — direct two-state mode switcher (`⇄` `MODE_SWAP` glyph).
 - `TuduSwitch` — immediate-effect magnetic spring boolean toggle (supports tap & 1:1 horizontal drag scrub).
 - `TuduSlider` — continuous/stepped numeric control rebuilt purely on `compose.foundation` (100% zero Material 3).
 - `TuduHelpPopover` — inline `?` explanation beside complex headers, anchored inside `TuduModalOverlayHost` (`TuduAnchoredDropdownOverlay`) with live frosted blur (`popover` `16dp`) and `ProvideConcentricContainerRadius` (matching dropdowns and the Tasks Filter popover).
 - `TuduDoublePillSelector` — outer `CircleShape` housing with left label and nested inner outlined value pill (`CHEVRON_DOWN` for dropdowns or `CHEVRONS_UP_DOWN` when `isCycle = true`).
-- `TuduGroupedCard` — grouped settings/menu container adapting to `MenuDensityStyle` (`GROUPED_CARDS`, `COMPACT_LIST`, `MINIMAL`).
+- `TuduGroupedCard` — grouped settings/menu container adapting to `MenuDensityStyle` (`GROUPED_CARDS`, `COMPACT_LIST`, `MINIMAL`), with optional `shape` override (e.g., `rememberConcentricOuterShape` when wrapping full-pill controls such as Server Power Controls).
 - `TuduSettingsRow` — settings/menu row supporting leading icon, title, optional subtitle (hidden in `COMPACT_LIST`), top hairline divider (omitted in `MINIMAL`), tap action, and trailing slot across all 3 `MenuDensityStyle` modes.
 - `TuduSubtaskConnectorRow` — indented `↳` (`SUBDIRECTORY_ARROW`) full-pill subtask row (both toggleable view-mode overload and editable composer overload with circular `×` remove pill).
 - `TuduDestructivePill` — isolated destructive full-pill action using institutional mauve-ash `alertContainer` fill, `alertAccent` foreground, and `1dp` `alertAccent` (`40%` alpha) outline.
