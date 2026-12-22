@@ -1,6 +1,14 @@
 {
-  "latest": "0.12.3",
+  "latest": "0.12.4",
   "releases": [
+    {
+      "version": "0.12.4",
+      "tag": "v0.12.4",
+      "date": "2026-12-22",
+      "highlights": [
+        "fix(tactile): add bottom-locked dock composer morph engine to prevent nav bar jump on close"
+      ]
+    },
     {
       "version": "0.12.3",
       "tag": "v0.12.3",
