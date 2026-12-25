@@ -6,6 +6,7 @@ import {
   type SqlRow,
   type TuduDatabase,
 } from './db.js';
+import { normalizeCanadianMerchant } from '../domain/merchantNormalizer.js';
 
 export interface EnvelopeRecord {
   readonly id: string;
@@ -997,17 +998,33 @@ export class SpendRepo {
     return this.listSplitsForTransaction(transactionId);
   }
 
+  private canonicalizeRuleMerchant(raw: string): string {
+    const trimmed = raw.trim();
+    if (!trimmed) return '';
+    return normalizeCanadianMerchant(trimmed).normalized || trimmed.toLowerCase();
+  }
+
   public findUserMerchantRule(
     normalizedMerchant: string,
     instrumentId?: string | null,
     amountBucket?: string | null,
   ): UserMerchantRuleRecord | null {
-    const rows = this.database
+    const targetTrimmed = normalizedMerchant.trim();
+    const targetCanonical = this.canonicalizeRuleMerchant(targetTrimmed);
+    let rows = this.database
       .getAll(
-        'SELECT * FROM user_merchant_rules WHERE LOWER(normalized_merchant) = LOWER(?) ORDER BY updated_at_utc DESC',
-        normalizedMerchant.trim(),
+        'SELECT * FROM user_merchant_rules WHERE LOWER(normalized_merchant) = LOWER(?) OR LOWER(normalized_merchant) = LOWER(?) ORDER BY updated_at_utc DESC',
+        targetTrimmed,
+        targetCanonical,
       )
       .map(rowToUserRule);
+
+    // Fallback for pre-existing rules saved with punctuation, accents, or city/store suffixes
+    if (rows.length === 0 && targetCanonical.length > 0) {
+      rows = this.listUserMerchantRules().filter(
+        (r) => this.canonicalizeRuleMerchant(r.normalized_merchant) === targetCanonical,
+      );
+    }
 
     // Most specific match first (instrument + amount bucket -> instrument -> amount -> generic)
     const exactBoth = rows.find(
@@ -1039,7 +1056,7 @@ export class SpendRepo {
   }
 
   public upsertUserMerchantRule(rule: UserMerchantRuleRecord): void {
-    const normalized = rule.normalized_merchant.trim();
+    const normalized = this.canonicalizeRuleMerchant(rule.normalized_merchant);
     this.database.db
       .prepare(
         `DELETE FROM user_merchant_rules

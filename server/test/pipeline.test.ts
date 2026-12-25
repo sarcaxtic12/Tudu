@@ -875,5 +875,80 @@ describe('Canadian Transaction Pipeline', () => {
         db.close();
       }
     });
+
+    it('auto-approves future captures matching a saved Tier 1 user merchant rule even when require_pending_approval is true', async () => {
+      const db = new TuduDatabase(':memory:');
+      const config = loadConfig({
+        NODE_ENV: 'test',
+        TUDU_API_TOKEN: TEST_TOKEN,
+        TUDU_DB_PATH: ':memory:',
+      });
+      try {
+        const app = createApp(config, { database: db });
+        const spendRepo = new SpendRepo(db);
+        const ruleId = '01950000-0000-7000-8000-0000000000a1';
+        const pushRes = await request(app)
+          .post('/api/v1/sync/push')
+          .set('Authorization', `Bearer ${TEST_TOKEN}`)
+          .send({
+            client_id: 'android-test',
+            mutations: [
+              {
+                mutation_id: '01950000-0000-7000-8000-0000000000a2',
+                entity_type: 'user_merchant_rule',
+                entity_id: ruleId,
+                op: 'upsert',
+                occurred_at_utc: Date.now(),
+                payload: {
+                  id: ruleId,
+                  normalized_merchant: 'JEAN-TALON CAFETERIA',
+                  core_category: 'Dining & Coffee',
+                  updated_at_utc: Date.now(),
+                },
+              },
+            ],
+          });
+        expect(pushRes.status).toBe(200);
+
+        const nowUtc = Date.now();
+        const captureRes = await request(app)
+          .post('/api/v1/notifications/ingest')
+          .set('Authorization', `Bearer ${TEST_TOKEN}`)
+          .send({
+            package_name: 'com.google.android.apps.walletnfcrel',
+            title: 'Jean Talon Cafeteria #04 Montreal QC',
+            body: '$9.50 • Visa •••• 4321',
+            posted_at_utc: nowUtc - 30_000,
+            tz_iana: 'America/Toronto',
+          });
+        expect(captureRes.status).toBe(201);
+        expect(captureRes.body.status).toBe('posted');
+        expect(captureRes.body.categorization.tier).toBe('TIER_1');
+        expect(captureRes.body.categorization.coreCategory).toBe('DINING');
+        expect(captureRes.body.categorization.confidence).toBe(1);
+
+        const savedTx = spendRepo.getTransactionById(captureRes.body.transaction_id);
+        expect(savedTx?.status).toBe('POSTED');
+        const savedMeta = JSON.parse(savedTx?.metadata_json ?? '{}') as { category?: string };
+        expect(savedMeta.category).toBe('Dining & Coffee');
+
+        // Large excluded purchase ($200 >= $150) for the same merchant still requires pending review
+        const largeRes = await request(app)
+          .post('/api/v1/notifications/ingest')
+          .set('Authorization', `Bearer ${TEST_TOKEN}`)
+          .send({
+            package_name: 'com.google.android.apps.walletnfcrel',
+            title: 'Jean Talon Cafeteria',
+            body: '$200.00 • Visa •••• 4321',
+            posted_at_utc: nowUtc - 10_000,
+            tz_iana: 'America/Toronto',
+          });
+        expect(largeRes.status).toBe(201);
+        expect(largeRes.body.status).toBe('pending_inbox');
+        expect(spendRepo.getTransactionById(largeRes.body.transaction_id)?.status).toBe('PENDING_INBOX');
+      } finally {
+        db.close();
+      }
+    });
   });
 });

@@ -234,8 +234,10 @@ fun resolveDockFooterLayout(
     restingGapPx: Int,
     openGapPx: Int,
     actionTuckOffsetPx: Int,
+    restingFabPresence: Float = if (showRestingFab) 1f else 0f,
 ): DockFooterLayoutMetrics {
     val p = morphProgress.coerceIn(0f, 1f)
+    val restFabP = restingFabPresence.coerceIn(0f, 1f)
     val safeTotalW = totalWidthPx.coerceAtLeast(0)
     val safeNavW = navWidthPx.coerceAtLeast(0)
     val safeFabW = fabWidthPx.coerceAtLeast(0)
@@ -243,17 +245,11 @@ fun resolveDockFooterLayout(
     val safeSubmitW = submitWidthPx.coerceAtLeast(0)
     val inset = openHorizontalInsetPx.coerceAtLeast(0)
 
-    val restNavX: Float
-    val restFabX: Float
-    if (showRestingFab && safeFabW > 0) {
-        val restClusterW = safeNavW + restingGapPx + safeFabW
-        restNavX = ((safeTotalW - restClusterW) * 0.5f).coerceAtLeast(0f)
-        restFabX = restNavX + safeNavW + restingGapPx
-    } else {
-        restNavX = ((safeTotalW - safeNavW) * 0.5f).coerceAtLeast(0f)
-        restFabX = (restNavX + safeNavW + restingGapPx)
-            .coerceAtMost((safeTotalW - safeFabW).coerceAtLeast(0).toFloat())
-    }
+    val effectiveRestingFabSpan = if (safeFabW > 0) (restingGapPx + safeFabW) * restFabP else 0f
+    val restClusterW = safeNavW + effectiveRestingFabSpan
+    val restNavX = ((safeTotalW - restClusterW) * 0.5f).coerceAtLeast(0f)
+    val restFabX = (restNavX + safeNavW + restingGapPx)
+        .coerceAtMost((safeTotalW - safeFabW).coerceAtLeast(0).toFloat())
 
     val openNavX = inset.toFloat()
     val openFabX = (safeTotalW - inset - safeFabW).coerceAtLeast(inset).toFloat()
@@ -283,8 +279,9 @@ fun resolveDockFooterLayout(
 
     val actionAlpha = morphSmoothstep(0.42f, 0.90f, p)
     val actionScale = 0.82f + 0.18f * actionAlpha
-    val fabAlpha = if (showRestingFab) 1f else morphSmoothstep(0.15f, 0.75f, p)
-    val fabScale = if (showRestingFab) 1f else (0.76f + 0.24f * fabAlpha)
+    val openFabAlpha = morphSmoothstep(0.15f, 0.75f, p)
+    val fabAlpha = (restFabP + (1f - restFabP) * openFabAlpha).coerceIn(0f, 1f)
+    val fabScale = 0.76f + 0.24f * fabAlpha
     val bottomPaddingPx = (openBottomInsetPx.coerceAtLeast(0) * p).roundToInt()
 
     return DockFooterLayoutMetrics(

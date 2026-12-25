@@ -25,6 +25,44 @@ export const CORE_CATEGORIES = [
 
 export type CoreCategory = (typeof CORE_CATEGORIES)[number];
 
+const DISPLAY_LABEL_TO_CORE_CATEGORY: Readonly<Record<string, CoreCategory>> = {
+  groceries: 'GROCERIES',
+  dining: 'DINING',
+  'dining & coffee': 'DINING',
+  'dining and coffee': 'DINING',
+  coffee: 'COFFEE',
+  transport: 'TRANSPORT',
+  'transit & auto': 'TRANSPORT',
+  'transit and auto': 'TRANSPORT',
+  transit: 'TRANSPORT',
+  shopping: 'SHOPPING',
+  entertainment: 'ENTERTAINMENT',
+  health: 'HEALTH',
+  'health & pharmacy': 'HEALTH',
+  'health and pharmacy': 'HEALTH',
+  utilities: 'UTILITIES',
+  'utilities & bills': 'UTILITIES',
+  'utilities and bills': 'UTILITIES',
+  subscriptions: 'SUBSCRIPTIONS',
+  travel: 'TRAVEL',
+  personal: 'PERSONAL',
+  'personal care': 'PERSONAL',
+  non_spend: 'NON_SPEND',
+  'non-spend': 'NON_SPEND',
+  other: 'UNCATEGORIZED',
+  uncategorized: 'UNCATEGORIZED',
+};
+
+export function resolveCoreCategory(raw: string | null | undefined): CoreCategory {
+  if (!raw) return 'UNCATEGORIZED';
+  const trimmed = raw.trim();
+  const upper = trimmed.toUpperCase();
+  if (CORE_CATEGORIES.includes(upper as CoreCategory)) {
+    return upper as CoreCategory;
+  }
+  return DISPLAY_LABEL_TO_CORE_CATEGORY[trimmed.toLowerCase()] ?? 'UNCATEGORIZED';
+}
+
 export interface CategorizationInput {
   readonly normalizedMerchant: string;
   readonly posPrefixHint: string;
@@ -37,6 +75,7 @@ export interface CategorizationResult {
   readonly tier: 'TIER_1' | 'TIER_1_5' | 'TIER_2' | 'TIER_3' | 'FALLBACK';
   readonly canonicalMerchantName: string;
   readonly coreCategory: CoreCategory;
+  readonly ruleCategory?: string | null | undefined;
   readonly subcategory: string | null;
   readonly confidence: number;
   readonly isAmbiguous: boolean;
@@ -285,13 +324,13 @@ export async function categorizeMerchant(
   // Tier 1: user_merchant_rules exact override (confidence 1.00)
   const userRule = spendRepo.findUserMerchantRule(normalized, input.instrumentId, amountBucket);
   if (userRule) {
-    const cat = CORE_CATEGORIES.includes(userRule.core_category as CoreCategory)
-      ? (userRule.core_category as CoreCategory)
-      : 'UNCATEGORIZED';
+    const trimmedRuleCat = userRule.core_category.trim();
+    const cat = resolveCoreCategory(trimmedRuleCat);
     return {
       tier: 'TIER_1',
       canonicalMerchantName: normalized,
       coreCategory: cat,
+      ruleCategory: trimmedRuleCat || cat,
       subcategory: userRule.subcategory,
       confidence: 1.0,
       isAmbiguous: false,

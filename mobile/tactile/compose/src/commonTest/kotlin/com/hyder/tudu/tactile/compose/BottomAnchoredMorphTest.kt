@@ -166,4 +166,51 @@ class BottomAnchoredMorphTest {
         assertEquals(0f, resolveFabCircleChromeAlpha(0.5f))
         assertEquals(0f, resolveFabCircleChromeAlpha(1f))
     }
+
+    @Test
+    fun restingFabPresenceInterpolatesNavAndFabSmoothlyBetweenTasksAndFocus() {
+        val totalW = 1080
+        val navW = 800
+        val fabW = 168
+        val restGap = 30
+
+        val samples = (0..10).map { step ->
+            val presence = step / 10f
+            resolveDockFooterLayout(
+                totalWidthPx = totalW,
+                navWidthPx = navW,
+                actionWidthPx = 0,
+                submitWidthPx = 0,
+                fabWidthPx = fabW,
+                hasAction = false,
+                hasSubmit = false,
+                showRestingFab = presence >= 0.5f,
+                morphProgress = 0f,
+                openHorizontalInsetPx = 24,
+                openBottomInsetPx = 24,
+                restingGapPx = restGap,
+                openGapPx = 24,
+                actionTuckOffsetPx = 36,
+                restingFabPresence = presence,
+            )
+        }
+
+        // At 0f (Focus/Menu), nav is centered (140px) and FAB is invisible
+        assertEquals(140, samples.first().navX)
+        assertEquals(0f, samples.first().fabAlpha)
+
+        // At 1f (Tasks/Spend), nav + gap + FAB cluster is centered and FAB is fully opaque
+        assertEquals(41, samples.last().navX)
+        assertEquals(1f, samples.last().fabAlpha)
+        assertEquals(1f, samples.last().fabScale)
+
+        // Strictly monotonic nav shift and FAB alpha/scale across intermediate steps, staying within viewport bounds
+        for (i in 1 until samples.size) {
+            assertTrue(samples[i].navX <= samples[i - 1].navX)
+            assertTrue(samples[i].fabAlpha > samples[i - 1].fabAlpha)
+            assertTrue(samples[i].fabScale > samples[i - 1].fabScale)
+            assertTrue(samples[i].fabX + fabW <= totalW)
+        }
+        assertTrue(samples.last().navX + navW < samples.last().fabX)
+    }
 }

@@ -378,12 +378,13 @@ export function createSpendRouter(params: {
           ? 1
           : 0;
 
+      const hasUserMerchantRule = categorization.tier === 'TIER_1';
       const shouldAutoApprove =
-        spendSettings.require_pending_approval === false &&
         effectiveDecision === 'PURCHASE' &&
         dedup.action === 'NEW' &&
         isExcludedLarge === 0 &&
-        categorization.confidence >= 0.85;
+        (hasUserMerchantRule ||
+          (spendSettings.require_pending_approval === false && categorization.confidence >= 0.85));
 
       const txId = generateUuidV7(postedAtUtc);
       const initialStatus =
@@ -404,7 +405,7 @@ export function createSpendRouter(params: {
         canonical_merchant: categorization.canonicalMerchantName,
         pos_prefix_hint: norm.posPrefixHint,
         card_last4: filtered.cardLast4,
-        category: categorization.coreCategory,
+        category: categorization.ruleCategory ?? categorization.coreCategory,
         subcategory: categorization.subcategory,
         categorization_tier: categorization.tier,
         confidence: categorization.confidence,

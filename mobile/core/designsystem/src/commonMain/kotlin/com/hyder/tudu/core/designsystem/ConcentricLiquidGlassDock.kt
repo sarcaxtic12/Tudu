@@ -254,11 +254,25 @@ fun FloatingBottomNavBar(
         animationSpec = if (hasConcentricSheet) expandFloatSpec else collapseFloatSpec,
         label = "dockComposerSheetMorph",
     )
+    val restingFabPresenceState = animateFloatAsState(
+        targetValue = if (showPrimaryAddAction) 1f else 0f,
+        animationSpec = if (showPrimaryAddAction) expandFloatSpec else collapseFloatSpec,
+        label = "dockRestingFabPresence",
+    )
 
     val renderSheetChrome by remember(hasConcentricSheet) {
         derivedStateOf {
             hasConcentricSheet || sheetMorphProgressState.value > 0.005f
         }
+    }
+    val renderRestingFab by remember(showPrimaryAddAction) {
+        derivedStateOf {
+            showPrimaryAddAction || restingFabPresenceState.value > 0.005f
+        }
+    }
+    var retainedPrimaryActionGlyph by remember { mutableStateOf(primaryActionGlyph) }
+    if (showPrimaryAddAction) {
+        retainedPrimaryActionGlyph = primaryActionGlyph
     }
     val showFabGlassChrome by remember(hasConcentricSheet) {
         derivedStateOf {
@@ -460,7 +474,7 @@ fun FloatingBottomNavBar(
                     val activeFooterAction = retainedFooterAction
                     val showActionSlot = activeFooterAction != null && renderSheetChrome
                     val showSubmitSlot = canSubmitComposer && renderSheetChrome
-                    val showFabSlot = showPrimaryAddAction || isComposerOpen || renderSheetChrome
+                    val showFabSlot = renderRestingFab || isComposerOpen || renderSheetChrome
 
                     Layout(
                         modifier = Modifier.fillMaxWidth(),
@@ -506,7 +520,7 @@ fun FloatingBottomNavBar(
                                     FloatingAddClosePill(
                                         isComposerOpen = isComposerOpen,
                                         showCircleChrome = showFabGlassChrome,
-                                        primaryActionGlyph = primaryActionGlyph,
+                                        primaryActionGlyph = retainedPrimaryActionGlyph,
                                         sheetMorphProgress = { sheetMorphProgressState.value },
                                         enabled = showPrimaryAddAction || isComposerOpen,
                                         onClick = {
@@ -542,6 +556,7 @@ fun FloatingBottomNavBar(
                             restingGapPx = restGapPx,
                             openGapPx = openGapPx,
                             actionTuckOffsetPx = actionTuckPx,
+                            restingFabPresence = restingFabPresenceState.value,
                         )
 
                         val rowH = maxOf(
@@ -572,9 +587,21 @@ fun FloatingBottomNavBar(
                             }
 
                             val navY = (rowH - navPlaceable.height) / 2
+                            val shouldRenderFab = showFabSlot && fabPlaceable.width > 0 && metrics.fabAlpha > 0.001f
+                            val fabTuckedBehindNav = shouldRenderFab && metrics.fabX < metrics.navX + navPlaceable.width
+
+                            if (fabTuckedBehindNav) {
+                                val fabY = (rowH - fabPlaceable.height) / 2
+                                fabPlaceable.placeWithLayer(metrics.fabX, fabY) {
+                                    alpha = metrics.fabAlpha
+                                    scaleX = metrics.fabScale
+                                    scaleY = metrics.fabScale
+                                }
+                            }
+
                             navPlaceable.place(metrics.navX, navY)
 
-                            if (showFabSlot && fabPlaceable.width > 0 && metrics.fabAlpha > 0.001f) {
+                            if (shouldRenderFab && !fabTuckedBehindNav) {
                                 val fabY = (rowH - fabPlaceable.height) / 2
                                 fabPlaceable.placeWithLayer(metrics.fabX, fabY) {
                                     alpha = metrics.fabAlpha

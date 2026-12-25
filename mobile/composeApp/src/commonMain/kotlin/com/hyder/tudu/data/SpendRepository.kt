@@ -284,10 +284,20 @@ class SpendRepository(
         val existing = db.spendDao().getTransactionById(txIdBytes) ?: return null
         val nowUtc = clockUtcMs()
         val parsedMeta = TransactionMetadata.parse(existing.metadataJson)
+        val existingNormalized = (parsedMeta.extraFields["normalized_merchant"] as? JsonPrimitive)
+            ?.contentOrNull
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
 
         val nextMerchant = merchantName?.trim()?.takeIf { it.isNotEmpty() } ?: parsedMeta.merchantName
         val nextCategory = category?.trim()?.takeIf { it.isNotEmpty() } ?: parsedMeta.category
-        val nextNormalized = nextMerchant?.let { normalizeMerchantKey(it) }?.takeIf { it.isNotEmpty() }
+        val merchantChanged = merchantName != null &&
+            !merchantName.trim().equals(parsedMeta.merchantName?.trim().orEmpty(), ignoreCase = true)
+        val nextNormalized = if (!merchantChanged && existingNormalized != null) {
+            existingNormalized
+        } else {
+            nextMerchant?.let { normalizeMerchantKey(it) }?.takeIf { it.isNotEmpty() }
+        }
 
         val nextExtra = parsedMeta.extraFields.toMutableMap()
         if (nextNormalized != null) {

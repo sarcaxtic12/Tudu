@@ -216,7 +216,7 @@ fun TransactionDetailSheet(
                             style = AppTheme.typography.bodyMd.copy(color = colors.textPrimary),
                         )
                         BasicText(
-                            text = "Always classify ${merchantInput.trim().ifEmpty { item.merchantName }} as $selectedCategory",
+                            text = "Always classify & auto-approve ${merchantInput.trim().ifEmpty { item.merchantName }} as $selectedCategory",
                             style = AppTheme.typography.labelSm.copy(color = colors.textMuted),
                         )
                     }
