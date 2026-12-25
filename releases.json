@@ -1,6 +1,14 @@
 {
-  "latest": "0.12.7",
+  "latest": "0.12.8",
   "releases": [
+    {
+      "version": "0.12.8",
+      "tag": "v0.12.8",
+      "date": "2026-12-25",
+      "highlights": [
+        "fix: animate Focus FAB transition and auto-approve saved merchant rules"
+      ]
+    },
     {
       "version": "0.12.7",
       "tag": "v0.12.7",

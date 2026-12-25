@@ -1,6 +1,6 @@
 {
   "name": "tudu-monorepo",
-  "version": "0.12.7",
+  "version": "0.12.8",
   "private": true,
   "type": "module",
   "description": "Tudu calm productivity & Canadian finance monorepo (com.hyder.tudu)",
