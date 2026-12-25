@@ -12,6 +12,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
@@ -19,7 +20,8 @@ import java.security.MessageDigest
 
 /**
  * Android in-app self-updater that downloads the latest signed release APK from labserver,
- * verifies its SHA-256 checksum, and launches the system package installer via [FileProvider].
+ * verifies its SHA-256 checksum, caches the verified APK across cancelled install dialogs,
+ * and launches the system package installer via [FileProvider].
  */
 class AndroidAppUpdateBridge(
     private val appContext: Context,
@@ -27,12 +29,35 @@ class AndroidAppUpdateBridge(
 
     override val canSelfUpdate: Boolean = true
 
-    override suspend fun downloadAndInstall(
-        apkUrl: String,
-        bearerToken: String,
-        expectedSha256: String?,
-        onProgress: (Float) -> Unit,
-    ): AppUpdateInstallResult {
+    private fun cachedApkFile(): File {
+        val updatesDir = File(appContext.cacheDir, "updates").apply { mkdirs() }
+        return File(updatesDir, "tudu-update.apk")
+    }
+
+    private fun computeSha256(file: File): String? {
+        if (!file.isFile || file.length() <= 0L) return null
+        return runCatching {
+            val digest = MessageDigest.getInstance("SHA-256")
+            val buffer = ByteArray(16 * 1024)
+            FileInputStream(file).use { input ->
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read <= 0) break
+                    digest.update(buffer, 0, read)
+                }
+            }
+            digest.digest().joinToString("") { byte -> "%02x".format(byte.toInt() and 0xFF) }
+        }.getOrNull()
+    }
+
+    private fun isFileVerified(apkFile: File, expectedSha256: String?): Boolean {
+        if (!apkFile.isFile || apkFile.length() <= 0L) return false
+        val expected = expectedSha256?.trim()?.lowercase()
+        if (expected.isNullOrBlank()) return true
+        return computeSha256(apkFile) == expected
+    }
+
+    private fun ensureInstallPermissionOrPrompt(): Boolean {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
             !appContext.packageManager.canRequestPackageInstalls()
         ) {
@@ -41,16 +66,68 @@ class AndroidAppUpdateBridge(
                 Uri.parse("package:${appContext.packageName}"),
             ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             appContext.startActivity(settingsIntent)
+            return false
+        }
+        return true
+    }
+
+    private fun launchPackageInstaller(apkFile: File): AppUpdateInstallResult {
+        val uri = FileProvider.getUriForFile(
+            appContext,
+            "${appContext.packageName}.fileprovider",
+            apkFile,
+        )
+        val installIntent = Intent(Intent.ACTION_VIEW)
+            .setDataAndType(uri, "application/vnd.android.package-archive")
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        appContext.startActivity(installIntent)
+        return AppUpdateInstallResult.InstallerLaunched
+    }
+
+    override suspend fun isUpdateDownloaded(expectedSha256: String?): Boolean =
+        withContext(Dispatchers.IO) {
+            isFileVerified(cachedApkFile(), expectedSha256)
+        }
+
+    override suspend fun installDownloadedApk(expectedSha256: String?): AppUpdateInstallResult {
+        if (!ensureInstallPermissionOrPrompt()) {
+            return AppUpdateInstallResult.PermissionRequired
+        }
+        return withContext(Dispatchers.IO) {
+            val apkFile = cachedApkFile()
+            if (!isFileVerified(apkFile, expectedSha256)) {
+                if (apkFile.exists()) apkFile.delete()
+                return@withContext AppUpdateInstallResult.Failed("Downloaded package is missing or outdated. Please download again.")
+            }
+            runCatching { launchPackageInstaller(apkFile) }
+                .getOrElse { e -> AppUpdateInstallResult.Failed(e.message ?: "Could not open package installer") }
+        }
+    }
+
+    override suspend fun downloadAndInstall(
+        apkUrl: String,
+        bearerToken: String,
+        expectedSha256: String?,
+        onProgress: (Float) -> Unit,
+    ): AppUpdateInstallResult {
+        if (!ensureInstallPermissionOrPrompt()) {
             return AppUpdateInstallResult.PermissionRequired
         }
 
         return withContext(Dispatchers.IO) {
-            val updatesDir = File(appContext.cacheDir, "updates").apply { mkdirs() }
-            val apkFile = File(updatesDir, "tudu-update.apk")
+            val apkFile = cachedApkFile()
+            // Skip re-downloading if the exact verified APK is already cached on disk.
+            if (isFileVerified(apkFile, expectedSha256)) {
+                onProgress(1f)
+                return@withContext runCatching { launchPackageInstaller(apkFile) }
+                    .getOrElse { e -> AppUpdateInstallResult.Failed(e.message ?: "Could not open package installer") }
+            }
+
+            val tempFile = File(apkFile.parentFile, "tudu-update.apk.tmp")
             var connection: HttpURLConnection? = null
             try {
-                if (apkFile.exists()) {
-                    apkFile.delete()
+                if (tempFile.exists()) {
+                    tempFile.delete()
                 }
                 val conn = (URL(apkUrl).openConnection() as HttpURLConnection).apply {
                     requestMethod = "GET"
@@ -63,7 +140,7 @@ class AndroidAppUpdateBridge(
 
                 val code = conn.responseCode
                 if (code != HttpURLConnection.HTTP_OK) {
-                    apkFile.delete()
+                    tempFile.delete()
                     return@withContext AppUpdateInstallResult.Failed("Download failed (HTTP $code)")
                 }
 
@@ -75,7 +152,7 @@ class AndroidAppUpdateBridge(
 
                 onProgress(0f)
                 conn.inputStream.use { input ->
-                    FileOutputStream(apkFile).use { output ->
+                    FileOutputStream(tempFile).use { output ->
                         while (true) {
                             val read = input.read(buffer)
                             if (read <= 0) break
@@ -101,26 +178,25 @@ class AndroidAppUpdateBridge(
                         "%02x".format(byte.toInt() and 0xFF)
                     }
                     if (computedSha256 != expected) {
-                        apkFile.delete()
+                        tempFile.delete()
                         return@withContext AppUpdateInstallResult.Failed("APK checksum verification failed")
                     }
                 }
 
-                val uri = FileProvider.getUriForFile(
-                    appContext,
-                    "${appContext.packageName}.fileprovider",
-                    apkFile,
-                )
-                val installIntent = Intent(Intent.ACTION_VIEW)
-                    .setDataAndType(uri, "application/vnd.android.package-archive")
-                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-                appContext.startActivity(installIntent)
-                AppUpdateInstallResult.InstallerLaunched
+                if (apkFile.exists()) {
+                    apkFile.delete()
+                }
+                if (!tempFile.renameTo(apkFile)) {
+                    tempFile.copyTo(apkFile, overwrite = true)
+                    tempFile.delete()
+                }
+
+                launchPackageInstaller(apkFile)
             } catch (c: CancellationException) {
-                apkFile.delete()
+                tempFile.delete()
                 throw c
             } catch (e: Exception) {
-                apkFile.delete()
+                tempFile.delete()
                 AppUpdateInstallResult.Failed(e.message ?: "Update download failed")
             } finally {
                 connection?.disconnect()

@@ -231,9 +231,15 @@ fun MenuSelfHostedSetupScreen(
                             )
                         }
                         state.syncStatusMessage?.let { msg ->
+                            val isError = state.healthCheckOk == false ||
+                                msg.contains("fail", ignoreCase = true) ||
+                                msg.contains("error", ignoreCase = true) ||
+                                msg.contains("unavailable", ignoreCase = true)
                             BasicText(
                                 text = msg,
-                                style = AppTheme.typography.bodySm.tabular().copy(color = colors.textSecondary),
+                                style = AppTheme.typography.bodySm.tabular().copy(
+                                    color = if (isError) colors.alertAccent else colors.textSecondary,
+                                ),
                             )
                         }
                     }

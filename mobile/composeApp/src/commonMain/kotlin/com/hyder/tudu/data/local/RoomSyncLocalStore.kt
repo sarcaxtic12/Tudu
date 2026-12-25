@@ -120,7 +120,7 @@ class RoomSyncLocalStore(
                 )
                 persisted
             }
-        }
+        }.also { db.invalidationTracker.refreshAsync() }
     }
 
     /**
@@ -223,6 +223,7 @@ class RoomSyncLocalStore(
                 }
             }
         }
+        db.invalidationTracker.refreshAsync()
     }
 
     private fun buildTaskOutboxPayload(task: TaskEntity): JsonObject = JsonObject(
@@ -599,6 +600,7 @@ class RoomSyncLocalStore(
                 }
             }
         }
+        db.invalidationTracker.refreshAsync()
     }
 
     override suspend fun markOutboxFailed(mutationIds: List<String>, errorMessage: String) {
@@ -609,7 +611,13 @@ class RoomSyncLocalStore(
                 }
             }
         }
+        db.invalidationTracker.refreshAsync()
     }
+
+    suspend fun resetDeadLetterOutbox(): Int =
+        db.syncOutboxDao().resetDeadLetterLocal().also {
+            if (it > 0) db.invalidationTracker.refreshAsync()
+        }
 
     override suspend fun applyPulledChanges(changes: List<ChangelogRowDto>, newCursor: Long) {
         db.useWriterConnection { transactor ->
@@ -635,6 +643,7 @@ class RoomSyncLocalStore(
                 )
             }
         }
+        db.invalidationTracker.refreshAsync()
     }
 
     override suspend fun applyBootstrapSnapshot(snapshot: SyncBootstrapResponseDto, nowUtc: Long) {
@@ -670,19 +679,26 @@ class RoomSyncLocalStore(
                     }
                 }
 
-                db.pinnedSyncDao().upsertMerchantRules(
-                    snapshot.userMerchantRules.map { r ->
-                        UserMerchantRuleEntity(
-                            id = UuidV7.parseToBytes(r.id),
-                            normalizedMerchant = r.normalizedMerchant,
-                            instrumentId = r.instrumentId,
-                            amountBucket = r.amountBucket,
-                            coreCategory = r.coreCategory,
-                            subcategory = r.subcategory,
-                            updatedAtUtc = r.updatedAtUtc,
+                val guardedRules = buildList {
+                    for (r in snapshot.userMerchantRules) {
+                        val ruleIdBytes = UuidV7.parseToBytes(r.id)
+                        if (db.syncOutboxDao().countUnackedForEntity(ruleIdBytes) > 0) continue
+                        add(
+                            UserMerchantRuleEntity(
+                                id = ruleIdBytes,
+                                normalizedMerchant = r.normalizedMerchant,
+                                instrumentId = r.instrumentId,
+                                amountBucket = r.amountBucket,
+                                coreCategory = r.coreCategory,
+                                subcategory = r.subcategory,
+                                updatedAtUtc = r.updatedAtUtc,
+                            ),
                         )
-                    },
-                )
+                    }
+                }
+                if (guardedRules.isNotEmpty()) {
+                    db.pinnedSyncDao().upsertMerchantRules(guardedRules)
+                }
                 db.pinnedSyncDao().upsertBalanceCheckpoints(
                     snapshot.balanceCheckpoints.map { c ->
                         BalanceCheckpointEntity(
@@ -716,6 +732,7 @@ class RoomSyncLocalStore(
                 )
             }
         }
+        db.invalidationTracker.refreshAsync()
     }
 
     /**
@@ -1048,7 +1065,13 @@ class RoomSyncLocalStore(
             val settingsId = obj.str("id")?.takeIf { it.isNotBlank() } ?: UserSettingsDocument.DEFAULT_ID
             val keyBytes = settingsId.encodeToByteArray()
             if (db.syncOutboxDao().countUnackedForEntity(keyBytes) > 0) return
-            val seq = obj.lng("server_seq") ?: fallbackSeq
+            // Guard against sparse delete tombstones overwriting local settings with empty JSON.
+            val hasPayloadFields = obj.str("profile_json") != null ||
+                obj.str("preferences_json") != null ||
+                obj.str("spend_settings_json") != null ||
+                obj.str("app_settings_json") != null
+            if (!hasPayloadFields && obj.epochMs("deleted_at_utc") != null) return
+            val seq = maxOf(fallbackSeq, obj.lng("server_seq") ?: 0L)
             db.userSettingsDao().upsert(
                 UserSettingsEntity(
                     id = settingsId,
@@ -1074,7 +1097,7 @@ class RoomSyncLocalStore(
         val idBytes = UuidV7.parseToBytes(idStr)
         // Guard: preserve unpushed local-first mutations rather than clobbering them during a concurrent pull
         if (db.syncOutboxDao().countUnackedForEntity(idBytes) > 0) return
-        val seq = obj.lng("server_seq") ?: fallbackSeq
+        val seq = maxOf(fallbackSeq, obj.lng("server_seq") ?: 0L)
 
         when (entityType) {
             ENTITY_TYPE_USER_MERCHANT_RULE -> {

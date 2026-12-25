@@ -38,18 +38,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.boundsInRoot
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Popup
-import androidx.compose.ui.window.PopupProperties
 import com.hyder.tudu.core.designsystem.AppTheme
 import com.hyder.tudu.core.designsystem.PillAnimationPreset
 import com.hyder.tudu.core.designsystem.TuduButton
@@ -59,6 +53,7 @@ import com.hyder.tudu.core.designsystem.TuduFrostedGlassSurface
 import com.hyder.tudu.core.designsystem.TuduIcon
 import com.hyder.tudu.core.designsystem.TuduIconGlyph
 import com.hyder.tudu.core.designsystem.TuduMatteCard
+import com.hyder.tudu.core.designsystem.TuduModalCloseButton
 import com.hyder.tudu.core.designsystem.TuduPill
 import com.hyder.tudu.core.designsystem.TuduPillSize
 import com.hyder.tudu.core.designsystem.TuduPillVariant
@@ -77,8 +72,9 @@ import com.hyder.tudu.shared.AppHaptics
 import com.hyder.tudu.shared.HapticCue
 import com.hyder.tudu.shared.TaskLifecycleEngine
 import com.hyder.tudu.shared.TaskPriority
-import com.hyder.tudu.tactile.compose.overlay.LocalTuduModalOverlayHost
 import com.hyder.tudu.tactile.compose.overlay.TuduAnchoredDropdownOverlay
+import com.hyder.tudu.tactile.compose.overlay.rememberAnchorBoundsHolder
+import com.hyder.tudu.tactile.compose.overlay.trackAnchorBounds
 import com.hyder.tudu.tactile.compose.shape.ProvideConcentricContainerRadius
 import com.hyder.tudu.tactile.tokens.TactileTokens
 
@@ -340,20 +336,19 @@ private fun TasksHeaderBar(
                 )
             }
 
-            var filterAnchorBounds by remember { mutableStateOf(Rect.Zero) }
+            val filterAnchorHolder = rememberAnchorBoundsHolder()
+            var filterOpenBounds by remember { mutableStateOf(Rect.Zero) }
             Box(
-                modifier = Modifier.onGloballyPositioned { coords ->
-                    if (coords.isAttached) {
-                        val bounds = coords.boundsInRoot()
-                        if (filterAnchorBounds != bounds) {
-                            filterAnchorBounds = bounds
-                        }
-                    }
-                },
+                modifier = Modifier.trackAnchorBounds(filterAnchorHolder),
             ) {
                 val filterActive = activeFilterCount > 0
                 TuduPill(
-                    onClick = onToggleFilterMenu,
+                    onClick = {
+                        if (!isFilterMenuOpen) {
+                            filterOpenBounds = filterAnchorHolder.resolveBoundsInRoot()
+                        }
+                        onToggleFilterMenu()
+                    },
                     size = TuduPillSize.MD,
                     variant = TuduPillVariant.GLASS,
                     leadingGlyph = TuduIconGlyph.FILTER,
@@ -365,7 +360,15 @@ private fun TasksHeaderBar(
                 )
 
                 if (isFilterMenuOpen) {
-                    val filterMenuContent: @Composable () -> Unit = {
+                    val resolvedAnchor = if (filterOpenBounds != Rect.Zero) {
+                        filterOpenBounds
+                    } else {
+                        filterAnchorHolder.resolveBoundsInRoot()
+                    }
+                    TuduAnchoredDropdownOverlay(
+                        anchorBoundsInRoot = resolvedAnchor,
+                        onDismissRequest = onCloseFilterMenu,
+                    ) {
                         val currentClarity = LocalGlassClarity.current
                         val popoverClarity = if (currentClarity == GlassClarity.REGULAR) {
                             GlassClarity.TINTED
@@ -398,13 +401,22 @@ private fun TasksHeaderBar(
                                                 text = "Filter tasks",
                                                 style = AppTheme.typography.titleMd.copy(color = colors.textPrimary),
                                             )
-                                            if (filterActive) {
-                                                TuduPill(
-                                                    onClick = onClearFilters,
-                                                    size = TuduPillSize.SM,
-                                                    variant = TuduPillVariant.GHOST,
-                                                    label = "Reset",
-                                                    compactVerticalApron = true,
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            ) {
+                                                if (filterActive) {
+                                                    TuduPill(
+                                                        onClick = onClearFilters,
+                                                        size = TuduPillSize.SM,
+                                                        variant = TuduPillVariant.GHOST,
+                                                        label = "Reset",
+                                                        compactVerticalApron = true,
+                                                    )
+                                                }
+                                                TuduModalCloseButton(
+                                                    onClose = onCloseFilterMenu,
+                                                    contentDescription = "Close filter menu",
                                                 )
                                             }
                                         }
@@ -470,24 +482,6 @@ private fun TasksHeaderBar(
                                     }
                                 }
                             }
-                        }
-                    }
-
-                    if (LocalTuduModalOverlayHost.current != null && filterAnchorBounds != Rect.Zero) {
-                        TuduAnchoredDropdownOverlay(
-                            anchorBoundsInRoot = filterAnchorBounds,
-                            onDismissRequest = onCloseFilterMenu,
-                            content = filterMenuContent,
-                        )
-                    } else {
-                        val offsetY = with(LocalDensity.current) { 52.dp.roundToPx() }
-                        Popup(
-                            alignment = Alignment.TopEnd,
-                            offset = IntOffset(0, offsetY),
-                            onDismissRequest = onCloseFilterMenu,
-                            properties = PopupProperties(focusable = true),
-                        ) {
-                            filterMenuContent()
                         }
                     }
                 }

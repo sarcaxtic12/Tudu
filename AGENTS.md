@@ -8,6 +8,7 @@ Live code, passing tests, and `mobile/gradle/libs.versions.toml` / `package.json
 - [SPEC.md](SPEC.md) — Falsifiable functional & technical specification for Phases 1–4 (Tasks, Focus, Spend, Menu, API routes, SQLite DDL, Canadian dedup/categorization).
 - [DESIGN.md](DESIGN.md) & [tokens/tudu.tokens.json](tokens/tudu.tokens.json) — W3C DTCG 2025.10 Liquid Glass tokens (`TactileTokens.kt`), APCA scrim floors, concentric dock geometry, and `TuduAnimationEngine` presets.
 - [docs/UI_UX_GUIDELINES.md](docs/UI_UX_GUIDELINES.md) — Universal `:core:designsystem` & `:tactile:*` primitive contract, control signifiers, pill geometry, and plain-language copywriting rules.
+- [docs/ENGINE_HIERARCHY_AND_TESTING.md](docs/ENGINE_HIERARCHY_AND_TESTING.md) — Strict 4-layer engine hierarchy, low-level placement rules (blur, anchors, shaders, modals), mechanical `lint:hierarchy` rules, and instructions for extending wiring tests.
 - [AI_PROJECT_HANDBOOK.md](AI_PROJECT_HANDBOOK.md) — Living phase roadmap (Phases 0–6, v0.5, Tactile Engine Overhaul), ops runbook, and **Future v2: January 1 Year Wrapped** spec (do NOT build v2 in v1).
 - `Design html baseline/` — **Read-only** visual reference. Never delete, move, or overwrite files inside it.
 
@@ -26,9 +27,10 @@ Live code, passing tests, and `mobile/gradle/libs.versions.toml` / `package.json
 ## 4. Verification Commands
 Run these from the repo root before completing any change:
 ```bash
-# Token drift check & mechanical architecture/boundary checks
+# Token drift check, architectural boundary & engine hierarchy fitness checks
 npm run tokens:check
 npm run lint:arch
+npm run lint:hierarchy
 
 # Server typecheck, build & unit tests
 npm run typecheck

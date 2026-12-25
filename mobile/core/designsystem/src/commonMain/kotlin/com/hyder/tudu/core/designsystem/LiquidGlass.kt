@@ -2,71 +2,36 @@ package com.hyder.tudu.core.designsystem
 
 import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.SpringSpec
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.InteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.drawOutline
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.layer.GraphicsLayer
-import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.hyder.tudu.tactile.compose.glass.GlassClarity
 import com.hyder.tudu.tactile.compose.glass.GlassRenderTier
-import com.hyder.tudu.tactile.compose.glass.LiquidGlassBackdropState
 import com.hyder.tudu.tactile.compose.glass.LiquidGlassRimProfile
 import com.hyder.tudu.tactile.compose.glass.LocalGlassClarity
 import com.hyder.tudu.tactile.compose.glass.LocalGlassRenderTier
 import com.hyder.tudu.tactile.compose.glass.LocalLiquidGlassBackdropState
 import com.hyder.tudu.tactile.compose.glass.liquidGlass
 import com.hyder.tudu.tactile.compose.glass.resolveGlassScrimAlpha
-import com.hyder.tudu.tactile.compose.motion.LocalTactileReducedMotion
-import com.hyder.tudu.tactile.compose.motion.LocalTuduAnimationEngine
-import com.hyder.tudu.tactile.compose.motion.toComposeSpec
+import com.hyder.tudu.tactile.compose.motion.tactilePress
 import com.hyder.tudu.tactile.haptics.HapticToken
 import com.hyder.tudu.tactile.haptics.NoOpTactileHapticsEngine
 import com.hyder.tudu.tactile.haptics.TactileHapticsEngine
+import com.hyder.tudu.tactile.tokens.SpringTokenSpec
 import com.hyder.tudu.tactile.tokens.TactileTokens
-
-/**
- * Legacy compatibility local for recorded backdrop [GraphicsLayer].
- * Prefer [LocalLiquidGlassBackdropState] and [com.hyder.tudu.tactile.compose.glass.liquidGlassBackdrop].
- */
-val LocalGlassBackdropLayer = staticCompositionLocalOf<GraphicsLayer?> { null }
-
-/**
- * Legacy compatibility modifier recording content into [layer] during the draw pass.
- * Prefer [com.hyder.tudu.tactile.compose.glass.liquidGlassBackdrop].
- */
-fun Modifier.glassBackdropSource(layer: GraphicsLayer): Modifier = this.drawWithContent {
-    if (size.width >= 1f && size.height >= 1f) {
-        layer.record {
-            this@drawWithContent.drawContent()
-        }
-        drawLayer(layer)
-    } else {
-        drawContent()
-    }
-}
 
 /**
  * Pure APCA-verified tint alpha resolution for Liquid Glass surfaces backed by [resolveGlassScrimAlpha]:
@@ -112,22 +77,28 @@ fun resolveLiquidGlassTintAlpha(
 
 /**
  * Tactile spring presets for universal [TuduPill] and interactive chrome surfaces.
- * Bound to [TactileTokens.Spring] and [LocalTuduAnimationEngine.current.buttons].
+ * Bound to [TactileTokens.Spring] and [com.hyder.tudu.tactile.compose.motion.LocalTuduAnimationEngine].
  */
 enum class PillAnimationPreset(
     val pressedScale: Float,
+    val releaseToken: SpringTokenSpec,
 ) {
-    POP(pressedScale = 0.93f),
-    BOUNCE(pressedScale = 0.92f),
-    SETTLE(pressedScale = 0.97f),
+    POP(
+        pressedScale = 0.93f,
+        releaseToken = TactileTokens.Spring.spatialExpressiveFast,
+    ),
+    BOUNCE(
+        pressedScale = 0.92f,
+        releaseToken = TactileTokens.Spring.spatialExpressiveFast,
+    ),
+    SETTLE(
+        pressedScale = 0.97f,
+        releaseToken = TactileTokens.Spring.spatialStandardFast,
+    ),
     ;
 
     fun springSpec(motion: AppMotionScheme): SpringSpec<Float> = when (this) {
-        POP -> motion.spatialFast
-        BOUNCE -> spring(
-            dampingRatio = TactileTokens.Spring.spatialExpressiveFast.dampingRatio,
-            stiffness = TactileTokens.Spring.spatialExpressiveFast.stiffness,
-        )
+        POP, BOUNCE -> motion.spatialFast
         SETTLE -> motion.standardFast
     }
 
@@ -190,10 +161,7 @@ fun Modifier.matteSurface(
     .border(borderWidth, borderColor, shape)
 
 /**
- * Reusable Liquid Glass container built on `:tactile:compose`'s [Modifier.liquidGlass].
- * Samples [LocalLiquidGlassBackdropState] (with automatic fallback to legacy [LocalGlassBackdropLayer]),
- * honors [LocalGlassRenderTier] and [LocalGlassClarity], enforces APCA-verified scrim opacity via
- * [resolveGlassScrimAlpha], and degrades cleanly under [reducedTransparency] or unsupported blur.
+ * Universal Frosted Liquid Glass container powered by `:tactile:compose`'s [Modifier.liquidGlass].
  */
 @Composable
 fun TuduFrostedGlassSurface(
@@ -203,29 +171,19 @@ fun TuduFrostedGlassSurface(
     rimColor: Color = AppTheme.colors.borderGlassRim,
     borderWidth: Dp = 1.dp,
     blurRadius: Dp = AppTheme.spacing.dockGlassBlurRadius,
-    isDark: Boolean = AppTheme.colors.isDark,
-    reducedTransparency: Boolean = LocalReducedTransparency.current,
-    supportsGlassBlur: Boolean = LocalSupportsGlassBlur.current,
-    contentAlignment: Alignment = Alignment.Center,
     rimProfile: LiquidGlassRimProfile = LiquidGlassRimProfile.SMOOTH,
     cornerRadius: Dp = TactileTokens.RadiusDp.dockOuter.dp,
     activeMotionProgress: () -> Float = { 0f },
-    enabled: Boolean = true,
     opaque: Boolean = false,
+    contentAlignment: Alignment = Alignment.Center,
     content: @Composable BoxScope.() -> Unit,
 ) {
-    val clarity = if (opaque) GlassClarity.SOLID else LocalGlassClarity.current
-    val currentTier = LocalGlassRenderTier.current
-    val effectiveTier = if (opaque || reducedTransparency || !supportsGlassBlur || clarity == GlassClarity.SOLID) {
-        GlassRenderTier.STATIC_MATTE
-    } else {
-        currentTier
-    }
-    val effectiveClarity = if (opaque || reducedTransparency) GlassClarity.SOLID else clarity
-
+    val isDark = AppTheme.colors.isDark
+    val effectiveClarity = if (opaque) GlassClarity.SOLID else LocalGlassClarity.current
+    val effectiveTier = if (opaque) GlassRenderTier.STATIC_MATTE else LocalGlassRenderTier.current
     CompositionLocalProvider(
-        LocalGlassRenderTier provides effectiveTier,
         LocalGlassClarity provides effectiveClarity,
+        LocalGlassRenderTier provides effectiveTier,
     ) {
         Box(
             modifier = modifier.liquidGlassSurface(
@@ -235,12 +193,9 @@ fun TuduFrostedGlassSurface(
                 borderWidth = borderWidth,
                 blurRadius = if (opaque) 0.dp else blurRadius,
                 isDark = isDark,
-                reducedTransparency = reducedTransparency,
-                supportsGlassBlur = supportsGlassBlur,
                 rimProfile = rimProfile,
                 cornerRadius = cornerRadius,
                 activeMotionProgress = activeMotionProgress,
-                enabled = enabled,
                 opaque = opaque,
             ),
             contentAlignment = contentAlignment,
@@ -250,10 +205,10 @@ fun TuduFrostedGlassSurface(
 }
 
 /**
- * Translucent Liquid Glass modifier built on `:tactile:compose`'s [Modifier.liquidGlass].
- * Applies live backdrop blur + AGSL rim refraction when [LocalLiquidGlassBackdropState] (or legacy
- * [LocalGlassBackdropLayer]) is available and [blurRadius] > 0.dp, enforces APCA-calibrated scrim
- * opacity via [resolveGlassScrimAlpha], and degrades cleanly to a crisp matte fill + rim otherwise.
+ * Translucent Liquid Glass modifier built on `:tactile:compose`'s `Modifier.Node` [Modifier.liquidGlass].
+ * Applies live backdrop blur + AGSL rim refraction when [LocalLiquidGlassBackdropState] is available
+ * and [blurRadius] > 0.dp, enforces APCA-calibrated scrim opacity via [resolveGlassScrimAlpha], and
+ * degrades cleanly to a crisp matte fill + rim otherwise.
  */
 @Composable
 fun Modifier.liquidGlassSurface(
@@ -271,11 +226,7 @@ fun Modifier.liquidGlassSurface(
     enabled: Boolean = true,
     opaque: Boolean = false,
 ): Modifier {
-    val backdropState = LocalLiquidGlassBackdropState.current
-    val legacyBackdropLayer = LocalGlassBackdropLayer.current
-    val resolvedBackdrop = backdropState ?: remember(legacyBackdropLayer) {
-        legacyBackdropLayer?.let { LiquidGlassBackdropState(it) }
-    }
+    val resolvedBackdrop = LocalLiquidGlassBackdropState.current
     val clarity = if (opaque || reducedTransparency) GlassClarity.SOLID else LocalGlassClarity.current
     val currentTier = LocalGlassRenderTier.current
     val effectiveTier = if (opaque || reducedTransparency || !supportsGlassBlur || clarity == GlassClarity.SOLID) {
@@ -336,76 +287,24 @@ fun Modifier.liquidGlassSurface(
 }
 
 /**
- * Tactile pill motion physics ([PillAnimationPreset]) + ink-wash strictly deferred to
- * Layout/Draw phases via [graphicsLayer] and [drawWithCache], driven by [LocalTuduAnimationEngine].
+ * Zero-`Modifier.composed` tactile pill motion physics ([PillAnimationPreset]) + ink-wash,
+ * delegating directly to `:tactile:compose`'s `Modifier.Node` [Modifier.tactilePress].
  */
+@Composable
 fun Modifier.pillMotionFeedback(
     interactionSource: InteractionSource,
     preset: PillAnimationPreset = PillAnimationPreset.SETTLE,
     enabled: Boolean = true,
     shape: Shape = CircleShape,
-): Modifier = composed {
-    if (!enabled) return@composed this
-
-    val isPressed by interactionSource.collectIsPressedAsState()
-    val motion = AppTheme.motion
-    val buttonsConfig = LocalTuduAnimationEngine.current.buttons
-    val reducedMotion = LocalTactileReducedMotion.current || motion.reducedMotion
-    val inkColor = if (AppTheme.colors.isDark) Color.White else Color.Black
-
-    val scaleSpec: AnimationSpec<Float> = when (preset) {
-        PillAnimationPreset.BOUNCE -> if (isPressed) {
-            buttonsConfig.glowSpring.toComposeSpec(reducedMotion)
-        } else {
-            buttonsConfig.releaseSpring.toComposeSpec(reducedMotion)
-        }
-        PillAnimationPreset.POP -> buttonsConfig.releaseSpring.toComposeSpec(reducedMotion)
-        PillAnimationPreset.SETTLE -> motion.resolve(motion.standardFast)
-    }
-
-    val scaleState = animateFloatAsState(
-        targetValue = if (isPressed) preset.pressedScale else 1f,
-        animationSpec = scaleSpec,
-        label = "pillMotionScale",
-    )
-    val inkAlphaState = animateFloatAsState(
-        targetValue = if (isPressed) buttonsConfig.pressGlowAlpha else 0f,
-        animationSpec = buttonsConfig.glowSpring.toComposeSpec(reducedMotion),
-        label = "pillMotionInk",
-    )
-
-    this
-        .graphicsLayer {
-            val s = scaleState.value
-            scaleX = s
-            scaleY = s
-        }
-        .drawWithCache {
-            val outline = shape.createOutline(size, layoutDirection, this)
-            onDrawWithContent {
-                drawContent()
-                val alpha = inkAlphaState.value
-                if (alpha > 0.001f) {
-                    drawOutline(outline = outline, color = inkColor.copy(alpha = alpha))
-                }
-            }
-        }
-}
-
-/**
- * Compatibility delegate to [pillMotionFeedback] for existing callers.
- */
-fun Modifier.pillPressFeedback(
-    interactionSource: InteractionSource,
-    pressedScale: Float = PillAnimationPreset.SETTLE.pressedScale,
 ): Modifier {
-    val preset = when {
-        pressedScale <= PillAnimationPreset.BOUNCE.pressedScale -> PillAnimationPreset.BOUNCE
-        pressedScale <= PillAnimationPreset.POP.pressedScale -> PillAnimationPreset.POP
-        else -> PillAnimationPreset.SETTLE
-    }
-    return pillMotionFeedback(
+    val inkColor = if (AppTheme.colors.isDark) Color.White else Color.Black
+    return this.tactilePress(
         interactionSource = interactionSource,
-        preset = preset,
+        enabled = enabled,
+        emitHaptic = false,
+        pressedScaleOverride = preset.pressedScale,
+        releaseSpringOverride = preset.releaseToken,
+        inkShape = shape,
+        inkColor = inkColor,
     )
 }

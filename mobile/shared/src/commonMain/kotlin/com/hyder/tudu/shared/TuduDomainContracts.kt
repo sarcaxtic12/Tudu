@@ -479,6 +479,12 @@ interface AppUpdateBridge {
     val canSelfUpdate: Boolean
         get() = false
 
+    suspend fun isUpdateDownloaded(expectedSha256: String?): Boolean = false
+
+    suspend fun installDownloadedApk(
+        expectedSha256: String?,
+    ): AppUpdateInstallResult = AppUpdateInstallResult.Failed("Downloaded update package not found")
+
     suspend fun downloadAndInstall(
         apkUrl: String,
         bearerToken: String,

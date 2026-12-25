@@ -114,7 +114,14 @@ class TuduSyncApiClient(
             parameter("limit", limit.coerceIn(1, 500))
         }
         if (response.status == HttpStatusCode.Gone) {
-            throw SyncCursorExpiredException(minAvailableSeq = 0L)
+            val bodyText = runCatching { response.bodyAsText() }.getOrNull().orEmpty()
+            val minSeq = Regex(""""min_available_seq"\s*:\s*(\d+)""")
+                .find(bodyText)
+                ?.groupValues
+                ?.getOrNull(1)
+                ?.toLongOrNull()
+                ?: 0L
+            throw SyncCursorExpiredException(minAvailableSeq = minSeq)
         }
         checkStatus(response)
         return response.body()
@@ -461,6 +468,16 @@ class TuduSyncApiClient(
 
     suspend fun fetchLatestRelease(baseUrl: String, token: String): LatestReleaseInfo {
         val cleanBase = baseUrl.trim().trimEnd('/')
+        if (cleanBase.isEmpty()) {
+            throw IllegalStateException("Server URL is not configured")
+        }
+        val isAllowedScheme = cleanBase.startsWith("https://", ignoreCase = true) ||
+            cleanBase.startsWith("http://127.0.0.1") ||
+            cleanBase.startsWith("http://localhost") ||
+            cleanBase.startsWith("http://10.0.2.2")
+        if (!isAllowedScheme) {
+            throw IllegalArgumentException("Server URL must use HTTPS (or loopback for local testing)")
+        }
         val cleanToken = token.trim()
         if (cleanToken.isEmpty()) {
             throw SyncAuthException("Bearer API token is not configured")

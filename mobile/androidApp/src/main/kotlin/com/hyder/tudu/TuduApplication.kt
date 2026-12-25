@@ -3,6 +3,7 @@ package com.hyder.tudu
 import android.app.Application
 import android.os.Build
 import android.provider.Settings
+import com.hyder.tudu.app.AndroidAppUpdateBridge
 import com.hyder.tudu.app.AndroidAvatarPickerBridge
 import com.hyder.tudu.app.AndroidCsvFilePickerBridge
 import com.hyder.tudu.app.AndroidKeystoreTokenStore
@@ -154,6 +155,7 @@ class TuduApplication : Application() {
             workspaceSnapshotBridge = workspaceSnapshotBridge,
             avatarPickerBridge = avatarPickerBridge,
             spendAlertsBridge = spendAlertsBridge,
+            appUpdateBridge = AndroidAppUpdateBridge(this),
             serverControlBridge = AndroidServerControlBridge {
                 if (tokenStore.getBaseUrl().isNullOrBlank() || tokenStore.getApiToken().isNullOrBlank()) {
                     null

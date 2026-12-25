@@ -40,7 +40,7 @@ import com.hyder.tudu.core.designsystem.TuduChipStyle
 import com.hyder.tudu.core.designsystem.TuduIcon
 import com.hyder.tudu.core.designsystem.TuduIconGlyph
 import com.hyder.tudu.core.designsystem.TuduMatteCard
-import com.hyder.tudu.core.designsystem.pillPressFeedback
+import com.hyder.tudu.core.designsystem.pillMotionFeedback
 import com.hyder.tudu.core.designsystem.tabular
 import com.hyder.tudu.shared.CategoryBreakdownItem
 import com.hyder.tudu.shared.CurrencyCode
@@ -517,7 +517,7 @@ private fun CategoryBreakdownRow(
             .fillMaxWidth()
             .defaultMinSize(minHeight = 48.dp)
             .clip(AppTheme.shapes.subCard)
-            .pillPressFeedback(interactionSource)
+            .pillMotionFeedback(interactionSource)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
@@ -663,7 +663,7 @@ private fun MerchantLeaderboardRow(
             .fillMaxWidth()
             .defaultMinSize(minHeight = 48.dp)
             .clip(AppTheme.shapes.subCard)
-            .pillPressFeedback(interactionSource)
+            .pillMotionFeedback(interactionSource)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,

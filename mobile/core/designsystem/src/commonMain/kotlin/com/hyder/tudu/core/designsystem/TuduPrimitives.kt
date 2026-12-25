@@ -69,8 +69,6 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.boundsInRoot
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
@@ -96,6 +94,8 @@ import com.hyder.tudu.tactile.compose.motion.LocalTuduAnimationEngine
 import com.hyder.tudu.tactile.compose.motion.toComposeSpec
 import com.hyder.tudu.tactile.compose.overlay.LocalTuduModalOverlayHost
 import com.hyder.tudu.tactile.compose.overlay.TuduAnchoredDropdownOverlay
+import com.hyder.tudu.tactile.compose.overlay.rememberAnchorBoundsHolder
+import com.hyder.tudu.tactile.compose.overlay.trackAnchorBounds
 import com.hyder.tudu.tactile.compose.shape.ContinuousSquircleShape
 import com.hyder.tudu.tactile.compose.shape.ProvideConcentricContainerRadius
 import com.hyder.tudu.tactile.compose.shape.rememberConcentricShape
@@ -1558,11 +1558,12 @@ private fun <T> TuduDropdownInternal(
 ) {
     val colors = AppTheme.colors
     val popupsConfig = LocalTuduAnimationEngine.current.popups
-    val reducedMotion = LocalTactileReducedMotion.current || AppTheme.motion.reducedMotion
+    val reducedMotion = LocalTactileReducedMotion.current
     val tactileHaptics = LocalTactileHaptics.current
     val legacyHaptics = LocalTuduHaptics.current
     var expanded by remember { mutableStateOf(false) }
-    var anchorBounds by remember { mutableStateOf(Rect.Zero) }
+    val anchorHolder = rememberAnchorBoundsHolder()
+    var openAnchorBounds by remember { mutableStateOf(Rect.Zero) }
 
     val chevronRotationState = animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
@@ -1571,21 +1572,16 @@ private fun <T> TuduDropdownInternal(
     )
 
     Box(
-        modifier = modifier.onGloballyPositioned { coords ->
-            if (coords.isAttached) {
-                val bounds = coords.boundsInRoot()
-                if (anchorBounds != bounds) {
-                    anchorBounds = bounds
-                }
-            }
-        },
+        modifier = modifier.trackAnchorBounds(anchorHolder),
     ) {
         TuduPillCore(
             onClick = {
-                expanded = !expanded
-                if (expanded) {
+                val next = !expanded
+                if (next) {
+                    openAnchorBounds = anchorHolder.resolveBoundsInRoot()
                     performTactileOrLegacyHaptic(tactileHaptics, legacyHaptics, popupsConfig.openHaptic)
                 }
+                expanded = next
             },
             modifier = if (fillWidth) Modifier.fillMaxWidth() else Modifier,
             size = size,
@@ -1685,9 +1681,9 @@ private fun <T> TuduDropdownInternal(
                 }
             }
 
-            if (LocalTuduModalOverlayHost.current != null && anchorBounds != Rect.Zero) {
+            if (LocalTuduModalOverlayHost.current != null && openAnchorBounds != Rect.Zero) {
                 TuduAnchoredDropdownOverlay(
-                    anchorBoundsInRoot = anchorBounds,
+                    anchorBoundsInRoot = openAnchorBounds,
                     onDismissRequest = { expanded = false },
                     content = menuContent,
                 )
@@ -1781,24 +1777,20 @@ fun TuduHelpPopover(
     val tactileHaptics = LocalTactileHaptics.current
     val legacyHaptics = LocalTuduHaptics.current
     var expanded by remember { mutableStateOf(false) }
-    var anchorBounds by remember { mutableStateOf(Rect.Zero) }
+    val anchorHolder = rememberAnchorBoundsHolder()
+    var openAnchorBounds by remember { mutableStateOf(Rect.Zero) }
 
     Box(
-        modifier = modifier.onGloballyPositioned { coords ->
-            if (coords.isAttached) {
-                val bounds = coords.boundsInRoot()
-                if (anchorBounds != bounds) {
-                    anchorBounds = bounds
-                }
-            }
-        },
+        modifier = modifier.trackAnchorBounds(anchorHolder),
     ) {
         TuduPill(
             onClick = {
-                expanded = !expanded
-                if (expanded) {
+                val next = !expanded
+                if (next) {
+                    openAnchorBounds = anchorHolder.resolveBoundsInRoot()
                     performTactileOrLegacyHaptic(tactileHaptics, legacyHaptics, popupsConfig.openHaptic)
                 }
+                expanded = next
             },
             size = TuduPillSize.SM,
             variant = TuduPillVariant.GLASS,
@@ -1852,9 +1844,9 @@ fun TuduHelpPopover(
                 }
             }
 
-            if (LocalTuduModalOverlayHost.current != null && anchorBounds != Rect.Zero) {
+            if (LocalTuduModalOverlayHost.current != null && openAnchorBounds != Rect.Zero) {
                 TuduAnchoredDropdownOverlay(
-                    anchorBoundsInRoot = anchorBounds,
+                    anchorBoundsInRoot = openAnchorBounds,
                     onDismissRequest = { expanded = false },
                     content = popoverContent,
                 )
@@ -1874,65 +1866,147 @@ fun TuduHelpPopover(
 }
 
 /**
- * Consistent Top Utility Bar shared across Tasks, Focus, and Spend with a guaranteed
- * 48dp touch-target frosted circular Settings trigger on the trailing edge.
+ * Universal double-pill selector paired with a zero-recomposition frosted glass anchored dropdown
+ * ([TuduAnchoredDropdownOverlay] + [rememberAnchorBoundsHolder] + [curvedScrollEdgeFade]).
+ * Replaces ad-hoc composer dropdown boilerplate across Tasks and Spend.
  */
 @Composable
-fun TuduTopUtilityBar(
-    title: String,
-    onSettingsClick: () -> Unit,
+fun <T> TuduDoublePillDropdown(
+    label: String,
+    selected: T,
+    options: List<T>,
+    valueLabel: (T) -> String,
+    optionLabel: (T) -> String = valueLabel,
+    onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
-    subtitle: String? = null,
-    leadingContent: (@Composable RowScope.() -> Unit)? = null,
-    trailingActions: (@Composable RowScope.() -> Unit)? = null,
+    valueContainerColor: Color? = null,
+    valueContentColor: Color? = null,
+    valueOutlineColor: Color? = null,
+    optionTextColor: @Composable (option: T, selected: Boolean) -> Color = { _, isSel ->
+        if (isSel) AppTheme.colors.textPrimary else AppTheme.colors.textSecondary
+    },
+    checkTint: Color = AppTheme.colors.textPrimary,
+    popoverWidth: Dp = 200.dp,
+    maxMenuHeight: Dp = 240.dp,
+    enabled: Boolean = true,
 ) {
     val colors = AppTheme.colors
+    val popupsConfig = LocalTuduAnimationEngine.current.popups
+    val tactileHaptics = LocalTactileHaptics.current
+    val legacyHaptics = LocalTuduHaptics.current
+    var expanded by remember { mutableStateOf(false) }
+    val anchorHolder = rememberAnchorBoundsHolder()
+    var openAnchorBounds by remember { mutableStateOf(Rect.Zero) }
 
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .background(colors.bgCanvas.copy(alpha = 0.94f))
-            .statusBarsPadding()
-            .padding(horizontal = AppTheme.spacing.pageHorizontal, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
+    Box(
+        modifier = modifier.trackAnchorBounds(anchorHolder),
     ) {
-        if (leadingContent != null) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                content = leadingContent,
-            )
-        } else {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                BasicText(
-                    text = title,
-                    style = AppTheme.typography.headlineMd.copy(color = colors.textPrimary),
-                )
-                if (subtitle != null) {
-                    BasicText(
-                        text = subtitle,
-                        style = AppTheme.typography.labelMd.copy(color = colors.textSecondary),
-                    )
+        TuduDoublePillSelector(
+            label = label,
+            value = valueLabel(selected),
+            onClick = {
+                val next = !expanded
+                if (next) {
+                    openAnchorBounds = anchorHolder.resolveBoundsInRoot()
+                    performTactileOrLegacyHaptic(tactileHaptics, legacyHaptics, popupsConfig.openHaptic)
+                }
+                expanded = next
+            },
+            isCycle = false,
+            valueContainerColor = valueContainerColor,
+            valueContentColor = valueContentColor,
+            valueOutlineColor = valueOutlineColor,
+            enabled = enabled,
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        if (expanded && openAnchorBounds != Rect.Zero) {
+            TuduAnchoredDropdownOverlay(
+                anchorBoundsInRoot = openAnchorBounds,
+                onDismissRequest = { expanded = false },
+            ) {
+                val currentClarity = LocalGlassClarity.current
+                val popoverClarity = if (currentClarity == GlassClarity.REGULAR) {
+                    GlassClarity.TINTED
+                } else {
+                    currentClarity
+                }
+                CompositionLocalProvider(LocalGlassClarity provides popoverClarity) {
+                    ProvideConcentricContainerRadius(TactileTokens.RadiusDp.popover.dp) {
+                        TuduFrostedGlassSurface(
+                            modifier = Modifier
+                                .width(popoverWidth)
+                                .heightIn(max = maxMenuHeight),
+                            shape = AppTheme.shapes.popover,
+                            baseColor = colors.glassDockBase,
+                            rimColor = colors.borderOutline,
+                            blurRadius = AppTheme.spacing.dockGlassBlurRadius,
+                            cornerRadius = TactileTokens.RadiusDp.popover.dp,
+                            contentAlignment = Alignment.TopStart,
+                        ) {
+                            val menuScrollState = rememberScrollState()
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .curvedScrollEdgeFade(
+                                        scrollState = menuScrollState,
+                                        topFade = 20.dp,
+                                        bottomFade = 20.dp,
+                                        topRamp = 10.dp,
+                                        bottomRamp = 10.dp,
+                                        edgeBlurRadius = 4.dp,
+                                    )
+                                    .verticalScroll(menuScrollState)
+                                    .padding(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                options.forEach { option ->
+                                    val isSelected = option == selected
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .defaultMinSize(minHeight = 42.dp)
+                                            .clip(AppTheme.shapes.subCard)
+                                            .background(
+                                                if (isSelected) colors.bgSurface3 else Color.Transparent,
+                                                AppTheme.shapes.subCard,
+                                            )
+                                            .clickable(role = Role.Button) {
+                                                performTactileOrLegacyHaptic(
+                                                    tactileHaptics,
+                                                    legacyHaptics,
+                                                    HapticToken.DETENT_TICK,
+                                                )
+                                                expanded = false
+                                                onSelect(option)
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        BasicText(
+                                            text = optionLabel(option),
+                                            style = AppTheme.typography.bodyMd.copy(
+                                                color = optionTextColor(option, isSelected),
+                                            ),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        if (isSelected) {
+                                            TuduIcon(
+                                                glyph = TuduIconGlyph.CHECK,
+                                                tint = checkTint,
+                                                size = 14.dp,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
-        }
-
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            if (trailingActions != null) {
-                trailingActions()
-            }
-            TuduPill(
-                onClick = onSettingsClick,
-                size = TuduPillSize.MD,
-                variant = TuduPillVariant.GLASS,
-                leadingGlyph = TuduIconGlyph.SETTINGS,
-                animationPreset = PillAnimationPreset.POP,
-                contentDescription = "Settings",
-            )
         }
     }
 }

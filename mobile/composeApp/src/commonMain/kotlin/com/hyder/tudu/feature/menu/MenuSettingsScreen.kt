@@ -18,7 +18,6 @@ import androidx.compose.ui.unit.dp
 import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
-import com.hyder.tudu.app.AppBuildInfo
 import com.hyder.tudu.core.designsystem.AppTheme
 import com.hyder.tudu.core.designsystem.MenuDensityStyle
 import com.hyder.tudu.core.designsystem.ThemePolarity
@@ -80,8 +79,6 @@ fun MenuSettingsScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     onSetGlassClarity: (GlassClarity) -> Unit = {},
-    onCheckForUpdates: () -> Unit = {},
-    onInstallUpdate: () -> Unit = {},
 ) {
     val colors = AppTheme.colors
 

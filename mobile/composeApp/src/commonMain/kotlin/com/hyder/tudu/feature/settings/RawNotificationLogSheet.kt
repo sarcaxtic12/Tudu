@@ -1,7 +1,6 @@
 package com.hyder.tudu.feature.settings
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -49,8 +48,8 @@ import com.hyder.tudu.core.designsystem.TuduPillSize
 import com.hyder.tudu.core.designsystem.TuduPillVariant
 import com.hyder.tudu.core.designsystem.pillMotionFeedback
 import com.hyder.tudu.core.designsystem.tabular
-import com.hyder.tudu.core.designsystem.verticalScrollFadeMask
 import com.hyder.tudu.data.RawCaptureLogEntry
+import com.hyder.tudu.tactile.compose.glass.curvedScrollEdgeFade
 import com.hyder.tudu.shared.Temporal
 import com.hyder.tudu.tactile.compose.motion.LocalTactileHaptics
 import com.hyder.tudu.tactile.compose.motion.LocalTactileReducedMotion
@@ -142,12 +141,12 @@ fun RawNotificationLogSheet(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .verticalScrollFadeMask(lazyListState = listState),
+                .curvedScrollEdgeFade(lazyListState = listState),
             contentPadding = PaddingValues(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             if (entries.isEmpty() && !isLoading) {
-                item(key = "raw_log_empty") {
+                item(key = "raw_log_empty", contentType = "empty") {
                     TuduMatteCard(containerColor = colors.bgSurfaceLow) {
                         BasicText(
                             text = "No notifications captured yet",
@@ -161,7 +160,7 @@ fun RawNotificationLogSheet(
                     }
                 }
             } else {
-                items(entries, key = { "raw_${it.id}_${it.postedAtUtc}" }) { entry ->
+                items(entries, key = { "raw_${it.id}_${it.postedAtUtc}" }, contentType = { "raw_log_entry" }) { entry ->
                     val entryKey = "raw_${entry.id}_${entry.postedAtUtc}"
                     val isExpanded = expandedEntryKey == entryKey
                     RawCaptureEntryCard(
@@ -185,7 +184,7 @@ private fun RawCaptureEntryCard(
 ) {
     val colors = AppTheme.colors
     val animationEngine = LocalTuduAnimationEngine.current
-    val reducedMotion = LocalTactileReducedMotion.current || AppTheme.motion.reducedMotion
+    val reducedMotion = LocalTactileReducedMotion.current
     val tactileHaptics = LocalTactileHaptics.current
     val interactionSource = remember(entry.id, entry.postedAtUtc) { MutableInteractionSource() }
     val sizeSpec = animationEngine.lists.placementSpring.toComposeSpec<IntSize>(reducedMotion)
@@ -213,7 +212,6 @@ private fun RawCaptureEntryCard(
     TuduMatteCard(
         modifier = Modifier
             .fillMaxWidth()
-            .animateContentSize(animationSpec = sizeSpec)
             .pillMotionFeedback(
                 interactionSource = interactionSource,
                 preset = PillAnimationPreset.SETTLE,

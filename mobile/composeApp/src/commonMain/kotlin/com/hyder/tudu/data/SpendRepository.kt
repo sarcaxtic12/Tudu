@@ -672,7 +672,21 @@ class SpendRepository(
                 if (saveMerchantRule && savedEntity != null && cleanCategory != null) {
                     val norm = resolveNormalizedMerchant(savedEntity)
                     if (!norm.isNullOrBlank()) {
-                        upsertLocalMerchantRule(norm, cleanCategory, nowUtc)
+                        // Server already persisted the merchant rule in approveInboxTransaction;
+                        // cache locally without enqueueing a duplicate second sync_outbox mutation.
+                        val existingRule = db.pinnedSyncDao().listMerchantRules()
+                            .firstOrNull { it.normalizedMerchant.equals(norm, ignoreCase = true) }
+                        db.pinnedSyncDao().upsertMerchantRule(
+                            UserMerchantRuleEntity(
+                                id = existingRule?.id ?: UuidV7.generateBytes(nowUtc),
+                                normalizedMerchant = norm,
+                                instrumentId = existingRule?.instrumentId,
+                                amountBucket = existingRule?.amountBucket,
+                                coreCategory = cleanCategory,
+                                subcategory = existingRule?.subcategory,
+                                updatedAtUtc = nowUtc,
+                            ),
+                        )
                     }
                 }
 
@@ -896,6 +910,7 @@ class SpendRepository(
                 db.pinnedSyncDao().clearSpendMetricRollupsLocal()
             }
         }
+        db.invalidationTracker.refreshAsync()
     }
 
     /**

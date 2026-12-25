@@ -60,7 +60,7 @@ import com.hyder.tudu.core.designsystem.TuduPillVariant
 import com.hyder.tudu.core.designsystem.TuduSegmentedSwitcher
 import com.hyder.tudu.core.designsystem.TuduTimePickerField
 import com.hyder.tudu.core.designsystem.tabular
-import com.hyder.tudu.core.designsystem.verticalScrollFadeMask
+import com.hyder.tudu.tactile.compose.glass.curvedScrollEdgeFade
 import com.hyder.tudu.data.DailySessionSummary
 import com.hyder.tudu.data.TaskItem
 import com.hyder.tudu.shared.AppHaptics
@@ -128,8 +128,6 @@ fun FocusScreen(
     sharedDropdownState: SharedDropdownState = SharedDropdownState(),
     onSelectSharedDuration: (Int?) -> Unit = {},
 ) {
-    @Suppress("UNUSED_VARIABLE")
-    val settingsCallbackRef = onOpenSettings
     val colors = AppTheme.colors
     val window = state.session.config.window
     val windowRangeLabel = "${formatCompact24h(window.startMinuteOfDay)}–${formatCompact24h(window.endMinuteOfDay)}"
@@ -155,6 +153,7 @@ fun FocusScreen(
                 modeLabel = modeLabel,
                 onOpenWindowEditor = onOpenWindowEditor,
                 onToggleMode = onToggleMode,
+                onOpenSettings = onOpenSettings,
             )
 
             LazyColumn(
@@ -462,6 +461,7 @@ private fun FocusHeaderBar(
     modeLabel: String,
     onOpenWindowEditor: () -> Unit,
     onToggleMode: () -> Unit,
+    onOpenSettings: () -> Unit,
 ) {
     val colors = AppTheme.colors
     Column(
@@ -497,13 +497,26 @@ private fun FocusHeaderBar(
                 )
             }
 
-            TuduModeTogglePill(
-                valueLabel = modeLabel,
-                onToggle = onToggleMode,
-                size = TuduPillSize.MD,
-                variant = TuduPillVariant.GLASS,
-                contentDescription = "Switch schedule mode: $modeLabel",
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                TuduModeTogglePill(
+                    valueLabel = modeLabel,
+                    onToggle = onToggleMode,
+                    size = TuduPillSize.MD,
+                    variant = TuduPillVariant.GLASS,
+                    contentDescription = "Switch schedule mode: $modeLabel",
+                )
+                TuduPill(
+                    onClick = onOpenSettings,
+                    size = TuduPillSize.MD,
+                    variant = TuduPillVariant.GLASS,
+                    leadingGlyph = TuduIconGlyph.TUNE,
+                    animationPreset = PillAnimationPreset.POP,
+                    contentDescription = "Focus preferences",
+                )
+            }
         }
         Box(
             modifier = Modifier
@@ -1313,13 +1326,11 @@ private fun WorkWindowEditorSheet(
     TuduFloatingSheetModal(
         onDismiss = onDismiss,
         maxHeightFraction = null,
+        title = "Daily Work Window",
+        showCloseButton = true,
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
         verticalSpacing = 14.dp,
     ) {
-            BasicText(
-                text = "Daily Work Window",
-                style = AppTheme.typography.headlineMd.copy(color = colors.textPrimary),
-            )
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1413,37 +1424,6 @@ private fun parse24hToMinuteOfDay(raw: String?): Int? {
 }
 
 @Composable
-private fun StepperRow(
-    label: String,
-    valueText: String,
-    onMinus: () -> Unit,
-    onPlus: () -> Unit,
-) {
-    val colors = AppTheme.colors
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        BasicText(
-            text = label,
-            style = AppTheme.typography.bodyMd.copy(color = colors.textPrimary),
-        )
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            TuduPill(onClick = onMinus, size = TuduPillSize.SM, variant = TuduPillVariant.TONAL, label = "−30m")
-            BasicText(
-                text = valueText,
-                style = AppTheme.typography.titleMd.tabular().copy(color = colors.textHero),
-            )
-            TuduPill(onClick = onPlus, size = TuduPillSize.SM, variant = TuduPillVariant.TONAL, label = "+30m")
-        }
-    }
-}
-
-@Composable
 private fun PullTasksPickerSheet(
     openTasks: List<TaskItem>,
     queuedTaskIds: Set<String>,
@@ -1505,18 +1485,18 @@ private fun PullTasksPickerSheet(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        .verticalScrollFadeMask(lazyListState = listState),
+                        .curvedScrollEdgeFade(lazyListState = listState),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     if (openTasks.isEmpty()) {
-                        item {
+                        item(key = "pull_tasks_empty", contentType = "empty") {
                             BasicText(
                                 text = "No open tasks in Tasks yet. Add a task first.",
                                 style = AppTheme.typography.bodyMd.copy(color = colors.textSecondary),
                             )
                         }
                     } else {
-                        items(openTasks, key = { it.id }) { task ->
+                        items(openTasks, key = { it.id }, contentType = { "pull_task_row" }) { task ->
                             val alreadyQueued = task.id in queuedTaskIds
                             TuduMatteCard(
                                 containerColor = colors.bgSurfaceLow,
@@ -1542,6 +1522,7 @@ private fun PullTasksPickerSheet(
                                     }
                                     TuduPill(
                                         onClick = { onPullSingle(task) },
+                                        enabled = !alreadyQueued,
                                         size = TuduPillSize.SM,
                                         variant = if (alreadyQueued) TuduPillVariant.TONAL else TuduPillVariant.GLASS,
                                         label = if (alreadyQueued) "Queued" else "+ Add",
@@ -1551,103 +1532,5 @@ private fun PullTasksPickerSheet(
                         }
                     }
                 }
-    }
-}
-
-/**
- * Expanded Dock Timer Controls shown when pulling upward on the active timer strip across tabs.
- */
-@Composable
-fun FocusTimerDockTray(
-    activeBlock: ScheduledBlock,
-    onTogglePauseResume: () -> Unit,
-    onExtend5m: () -> Unit,
-    onDoneEarly: () -> Unit,
-    onJumpToFocus: () -> Unit,
-    onClose: () -> Unit,
-) {
-    val colors = AppTheme.colors
-    val isOvertime = activeBlock.status == BlockStatus.OVERTIME
-    val isPaused = activeBlock.status == BlockStatus.PAUSED
-    val clockText = if (isOvertime) {
-        TaskLifecycleEngine.formatTimerClock(activeBlock.overtimeSec, isOvertime = true)
-    } else {
-        TaskLifecycleEngine.formatTimerClock(activeBlock.remainingSec)
-    }
-
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                BasicText(
-                    text = if (isOvertime) "OVERTIME" else if (isPaused) "PAUSED" else "ACTIVE FOCUS",
-                    style = AppTheme.typography.labelSm.copy(
-                        color = if (isOvertime) colors.alertAccent else colors.textMuted,
-                    ),
-                )
-                BasicText(
-                    text = activeBlock.title,
-                    style = AppTheme.typography.titleLg.copy(color = colors.textPrimary),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            BasicText(
-                text = clockText,
-                style = AppTheme.typography.displayLg.tabular().copy(
-                    color = if (isOvertime) colors.alertAccent else colors.textHero,
-                ),
-            )
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            TuduButton(
-                text = if (isPaused) "Resume" else "Pause",
-                style = TuduButtonStyle.SECONDARY_GLASS,
-                leadingGlyph = if (isPaused) TuduIconGlyph.PLAY else TuduIconGlyph.PAUSE,
-                onClick = onTogglePauseResume,
-                modifier = Modifier.weight(1f),
-            )
-            TuduButton(
-                text = "+5m",
-                style = TuduButtonStyle.SECONDARY_GLASS,
-                onClick = onExtend5m,
-                modifier = Modifier.weight(0.7f),
-            )
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            TuduButton(
-                text = "Open Focus Tab",
-                style = TuduButtonStyle.GHOST,
-                onClick = {
-                    onClose()
-                    onJumpToFocus()
-                },
-                modifier = Modifier.weight(1f),
-            )
-            TuduButton(
-                text = if (isOvertime) "Finish Block" else "Done Early",
-                style = TuduButtonStyle.PRIMARY_MONOCHROME,
-                leadingGlyph = TuduIconGlyph.CHECK,
-                onClick = {
-                    onClose()
-                    onDoneEarly()
-                },
-                modifier = Modifier.weight(1f),
-            )
-        }
     }
 }

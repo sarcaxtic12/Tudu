@@ -31,7 +31,7 @@ const pushBodySchema = z.object({
 
 const workspaceImportSchema = z.object({
   schema_version: z.number().int().min(1).max(2),
-  exported_at_utc: z.string().optional(),
+  exported_at_utc: z.union([z.string(), z.number()]).optional(),
   tasks: z.array(z.record(z.string(), z.unknown())).default([]),
   focus_segments: z.array(z.record(z.string(), z.unknown())).default([]),
   focus_pauses: z.array(z.record(z.string(), z.unknown())).default([]),

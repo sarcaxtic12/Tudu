@@ -227,7 +227,6 @@ data class SpendUiState(
     val pendingCount: Int = 0,
     val selectedCategoryFilter: String? = null,
     val selectedTransaction: SpendTransactionItem? = null,
-    val showInboxSheet: Boolean = false,
     val showBudgetSheet: Boolean = false,
     val showSettlementSheet: Boolean = false,
     val showArchiveSheet: Boolean = false,
@@ -851,15 +850,6 @@ class SpendViewModel(
 
     fun toggleExcludedDrawer() {
         _uiState.update { it.copy(excludedDrawerExpanded = !it.excludedDrawerExpanded) }
-    }
-
-    fun openInboxSheet() {
-        _uiState.update { it.copy(showInboxSheet = true) }
-        refreshInbox()
-    }
-
-    fun closeInboxSheet() {
-        _uiState.update { it.copy(showInboxSheet = false) }
     }
 
     fun refreshInbox() {

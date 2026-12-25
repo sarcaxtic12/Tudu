@@ -162,9 +162,33 @@ data class FocusPauseEntity(
     @ColumnInfo(name = "deleted_at_utc") val deletedAtUtc: Long? = null,
 ) {
     override fun equals(other: Any?): Boolean =
-        this === other || (other is FocusPauseEntity && id.contentEquals(other.id) && segmentId.contentEquals(other.segmentId) && version == other.version)
+        this === other || (
+            other is FocusPauseEntity &&
+                id.contentEquals(other.id) &&
+                segmentId.contentEquals(other.segmentId) &&
+                pausedAtUtc == other.pausedAtUtc &&
+                resumedAtUtc == other.resumedAtUtc &&
+                reasonTag == other.reasonTag &&
+                logicalDate == other.logicalDate &&
+                version == other.version &&
+                serverSeq == other.serverSeq &&
+                syncState == other.syncState &&
+                deletedAtUtc == other.deletedAtUtc
+            )
 
-    override fun hashCode(): Int = id.contentHashCode() * 31 + version
+    override fun hashCode(): Int {
+        var result = id.contentHashCode()
+        result = 31 * result + segmentId.contentHashCode()
+        result = 31 * result + pausedAtUtc.hashCode()
+        result = 31 * result + (resumedAtUtc?.hashCode() ?: 0)
+        result = 31 * result + (reasonTag?.hashCode() ?: 0)
+        result = 31 * result + logicalDate.hashCode()
+        result = 31 * result + version
+        result = 31 * result + serverSeq.hashCode()
+        result = 31 * result + syncState.hashCode()
+        result = 31 * result + (deletedAtUtc?.hashCode() ?: 0)
+        return result
+    }
 }
 
 /** Pinned table: NEVER evicted locally. */
@@ -184,9 +208,33 @@ data class EnvelopeEntity(
     @ColumnInfo(name = "deleted_at_utc") val deletedAtUtc: Long? = null,
 ) {
     override fun equals(other: Any?): Boolean =
-        this === other || (other is EnvelopeEntity && id.contentEquals(other.id) && name == other.name && version == other.version)
+        this === other || (
+            other is EnvelopeEntity &&
+                id.contentEquals(other.id) &&
+                name == other.name &&
+                envelopeKind == other.envelopeKind &&
+                rolloverPolicy == other.rolloverPolicy &&
+                defaultDiscretionary == other.defaultDiscretionary &&
+                archivedAtUtc == other.archivedAtUtc &&
+                version == other.version &&
+                serverSeq == other.serverSeq &&
+                syncState == other.syncState &&
+                deletedAtUtc == other.deletedAtUtc
+            )
 
-    override fun hashCode(): Int = id.contentHashCode() * 31 + version
+    override fun hashCode(): Int {
+        var result = id.contentHashCode()
+        result = 31 * result + name.hashCode()
+        result = 31 * result + envelopeKind.hashCode()
+        result = 31 * result + rolloverPolicy.hashCode()
+        result = 31 * result + defaultDiscretionary
+        result = 31 * result + (archivedAtUtc?.hashCode() ?: 0)
+        result = 31 * result + version
+        result = 31 * result + serverSeq.hashCode()
+        result = 31 * result + syncState.hashCode()
+        result = 31 * result + (deletedAtUtc?.hashCode() ?: 0)
+        return result
+    }
 }
 
 /** Pinned table: NEVER evicted locally. */
@@ -213,9 +261,35 @@ data class BudgetAllocationEntity(
     @ColumnInfo(name = "deleted_at_utc") val deletedAtUtc: Long? = null,
 ) {
     override fun equals(other: Any?): Boolean =
-        this === other || (other is BudgetAllocationEntity && id.contentEquals(other.id) && version == other.version)
+        this === other || (
+            other is BudgetAllocationEntity &&
+                id.contentEquals(other.id) &&
+                envelopeId.contentEquals(other.envelopeId) &&
+                monthKey == other.monthKey &&
+                startDate == other.startDate &&
+                endDate == other.endDate &&
+                currencyCode == other.currencyCode &&
+                initialAssignedMinor == other.initialAssignedMinor &&
+                currentAssignedMinor == other.currentAssignedMinor &&
+                activeDaysMask == other.activeDaysMask &&
+                version == other.version &&
+                serverSeq == other.serverSeq &&
+                syncState == other.syncState &&
+                deletedAtUtc == other.deletedAtUtc
+            )
 
-    override fun hashCode(): Int = id.contentHashCode() * 31 + version
+    override fun hashCode(): Int {
+        var result = id.contentHashCode()
+        result = 31 * result + envelopeId.contentHashCode()
+        result = 31 * result + monthKey.hashCode()
+        result = 31 * result + currentAssignedMinor.hashCode()
+        result = 31 * result + activeDaysMask
+        result = 31 * result + version
+        result = 31 * result + serverSeq.hashCode()
+        result = 31 * result + syncState.hashCode()
+        result = 31 * result + (deletedAtUtc?.hashCode() ?: 0)
+        return result
+    }
 }
 
 @Entity(
@@ -253,9 +327,45 @@ data class TransactionEntity(
     @ColumnInfo(name = "deleted_at_utc") val deletedAtUtc: Long? = null,
 ) {
     override fun equals(other: Any?): Boolean =
-        this === other || (other is TransactionEntity && id.contentEquals(other.id) && version == other.version && serverSeq == other.serverSeq)
+        this === other || (
+            other is TransactionEntity &&
+                id.contentEquals(other.id) &&
+                ((envelopeId == null && other.envelopeId == null) ||
+                    (envelopeId != null && other.envelopeId != null && envelopeId.contentEquals(other.envelopeId))) &&
+                merchantId == other.merchantId &&
+                entryType == other.entryType &&
+                txKind == other.txKind &&
+                amountMinor == other.amountMinor &&
+                currencyCode == other.currencyCode &&
+                homeAmountMinor == other.homeAmountMinor &&
+                isDiscretionary == other.isDiscretionary &&
+                isExcludedLarge == other.isExcludedLarge &&
+                status == other.status &&
+                fxStatus == other.fxStatus &&
+                occurredAtUtc == other.occurredAtUtc &&
+                tzIana == other.tzIana &&
+                logicalDate == other.logicalDate &&
+                notes == other.notes &&
+                metadataJson == other.metadataJson &&
+                version == other.version &&
+                serverSeq == other.serverSeq &&
+                syncState == other.syncState &&
+                deletedAtUtc == other.deletedAtUtc
+            )
 
-    override fun hashCode(): Int = id.contentHashCode() * 31 + version
+    override fun hashCode(): Int {
+        var result = id.contentHashCode()
+        result = 31 * result + (merchantId?.hashCode() ?: 0)
+        result = 31 * result + amountMinor.hashCode()
+        result = 31 * result + status.hashCode()
+        result = 31 * result + isExcludedLarge
+        result = 31 * result + (notes?.hashCode() ?: 0)
+        result = 31 * result + (metadataJson?.hashCode() ?: 0)
+        result = 31 * result + version
+        result = 31 * result + serverSeq.hashCode()
+        result = 31 * result + (deletedAtUtc?.hashCode() ?: 0)
+        return result
+    }
 }
 
 @Entity(
@@ -278,9 +388,27 @@ data class TransactionSplitEntity(
     @ColumnInfo(name = "sync_state") val syncState: String = "synced",
 ) {
     override fun equals(other: Any?): Boolean =
-        this === other || (other is TransactionSplitEntity && id.contentEquals(other.id) && transactionId.contentEquals(other.transactionId) && amountMinor == other.amountMinor)
+        this === other || (
+            other is TransactionSplitEntity &&
+                id.contentEquals(other.id) &&
+                transactionId.contentEquals(other.transactionId) &&
+                categoryId == other.categoryId &&
+                amountMinor == other.amountMinor &&
+                logicalDate == other.logicalDate &&
+                serverSeq == other.serverSeq &&
+                syncState == other.syncState
+            )
 
-    override fun hashCode(): Int = id.contentHashCode() * 31 + amountMinor.hashCode()
+    override fun hashCode(): Int {
+        var result = id.contentHashCode()
+        result = 31 * result + transactionId.contentHashCode()
+        result = 31 * result + categoryId.hashCode()
+        result = 31 * result + amountMinor.hashCode()
+        result = 31 * result + logicalDate.hashCode()
+        result = 31 * result + serverSeq.hashCode()
+        result = 31 * result + syncState.hashCode()
+        return result
+    }
 }
 
 /** Pinned table: NEVER evicted locally. */
@@ -300,9 +428,27 @@ data class UserMerchantRuleEntity(
     @ColumnInfo(name = "updated_at_utc") val updatedAtUtc: Long,
 ) {
     override fun equals(other: Any?): Boolean =
-        this === other || (other is UserMerchantRuleEntity && id.contentEquals(other.id) && normalizedMerchant == other.normalizedMerchant)
+        this === other || (
+            other is UserMerchantRuleEntity &&
+                id.contentEquals(other.id) &&
+                normalizedMerchant == other.normalizedMerchant &&
+                instrumentId == other.instrumentId &&
+                amountBucket == other.amountBucket &&
+                coreCategory == other.coreCategory &&
+                subcategory == other.subcategory &&
+                updatedAtUtc == other.updatedAtUtc
+            )
 
-    override fun hashCode(): Int = id.contentHashCode()
+    override fun hashCode(): Int {
+        var result = id.contentHashCode()
+        result = 31 * result + normalizedMerchant.hashCode()
+        result = 31 * result + (instrumentId?.hashCode() ?: 0)
+        result = 31 * result + (amountBucket?.hashCode() ?: 0)
+        result = 31 * result + coreCategory.hashCode()
+        result = 31 * result + (subcategory?.hashCode() ?: 0)
+        result = 31 * result + updatedAtUtc.hashCode()
+        return result
+    }
 }
 
 /** Pinned table: NEVER evicted locally. Preserves exact opening balances across 90-day pruning. */
@@ -319,9 +465,23 @@ data class BalanceCheckpointEntity(
     @ColumnInfo(name = "as_of_server_seq") val asOfServerSeq: Long,
 ) {
     override fun equals(other: Any?): Boolean =
-        this === other || (other is BalanceCheckpointEntity && clientId == other.clientId && envelopeId.contentEquals(other.envelopeId))
+        this === other || (
+            other is BalanceCheckpointEntity &&
+                clientId == other.clientId &&
+                envelopeId.contentEquals(other.envelopeId) &&
+                asOfDate == other.asOfDate &&
+                openingBalanceMinor == other.openingBalanceMinor &&
+                asOfServerSeq == other.asOfServerSeq
+            )
 
-    override fun hashCode(): Int = clientId.hashCode() * 31 + envelopeId.contentHashCode()
+    override fun hashCode(): Int {
+        var result = clientId.hashCode()
+        result = 31 * result + envelopeId.contentHashCode()
+        result = 31 * result + asOfDate.hashCode()
+        result = 31 * result + openingBalanceMinor.hashCode()
+        result = 31 * result + asOfServerSeq.hashCode()
+        return result
+    }
 }
 
 /** Pinned table: NEVER evicted locally. */
@@ -362,9 +522,30 @@ data class SyncOutboxEntity(
     @ColumnInfo(name = "created_at_utc") val createdAtUtc: Long,
 ) {
     override fun equals(other: Any?): Boolean =
-        this === other || (other is SyncOutboxEntity && mutationId.contentEquals(other.mutationId) && entityId.contentEquals(other.entityId) && status == other.status)
+        this === other || (
+            other is SyncOutboxEntity &&
+                mutationId.contentEquals(other.mutationId) &&
+                entityType == other.entityType &&
+                entityId.contentEquals(other.entityId) &&
+                op == other.op &&
+                occurredAtUtc == other.occurredAtUtc &&
+                logicalDate == other.logicalDate &&
+                payloadJson == other.payloadJson &&
+                status == other.status &&
+                attemptCount == other.attemptCount &&
+                lastError == other.lastError &&
+                createdAtUtc == other.createdAtUtc
+            )
 
-    override fun hashCode(): Int = mutationId.contentHashCode() * 31 + status.hashCode()
+    override fun hashCode(): Int {
+        var result = mutationId.contentHashCode()
+        result = 31 * result + entityType.hashCode()
+        result = 31 * result + entityId.contentHashCode()
+        result = 31 * result + status.hashCode()
+        result = 31 * result + attemptCount
+        result = 31 * result + (lastError?.hashCode() ?: 0)
+        return result
+    }
 }
 
 /** Local-only singleton sync cursor & retention metadata (NEVER evicted). */

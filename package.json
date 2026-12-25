@@ -11,10 +11,11 @@
     "tokens:generate": "node scripts/generate-tokens.mjs",
     "tokens:check": "node scripts/generate-tokens.mjs --check",
     "lint:arch": "node scripts/lint-arch.mjs",
+    "lint:hierarchy": "node scripts/lint-hierarchy.mjs",
     "typecheck": "npm --prefix server run typecheck",
     "build:server": "npm --prefix server run build",
     "test:server": "npm --prefix server test",
-    "test:scripts": "node --test scripts/auto-version.test.mjs scripts/generate-tokens.test.mjs",
-    "test": "npm run tokens:check && npm run lint:arch && npm run typecheck && npm run test:server && npm run test:scripts"
+    "test:scripts": "node --test scripts/auto-version.test.mjs scripts/generate-tokens.test.mjs scripts/lint-hierarchy.test.mjs",
+    "test": "npm run tokens:check && npm run lint:arch && npm run lint:hierarchy && npm run typecheck && npm run test:server && npm run test:scripts"
   }
 }

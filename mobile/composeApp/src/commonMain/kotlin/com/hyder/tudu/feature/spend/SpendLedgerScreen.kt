@@ -60,14 +60,17 @@ import com.hyder.tudu.core.designsystem.TuduPillSize
 import com.hyder.tudu.core.designsystem.TuduPillVariant
 import com.hyder.tudu.core.designsystem.TuduSegmentedSwitcher
 import com.hyder.tudu.core.designsystem.liquidGlassSurface
-import com.hyder.tudu.core.designsystem.pillPressFeedback
+import com.hyder.tudu.core.designsystem.pillMotionFeedback
 import com.hyder.tudu.core.designsystem.tabular
 import com.hyder.tudu.shared.AppHaptics
 import com.hyder.tudu.shared.CurrencyCode
 import com.hyder.tudu.shared.HapticCue
 import com.hyder.tudu.shared.MoneyFormatter
 import com.hyder.tudu.shared.Temporal
+import com.hyder.tudu.tactile.compose.motion.LocalTactileReducedMotion
+import com.hyder.tudu.tactile.compose.motion.LocalTuduAnimationEngine
 import com.hyder.tudu.tactile.compose.motion.TuduRollingNumberText
+import com.hyder.tudu.tactile.compose.motion.toComposeSpec
 
 /**
  * Unified sticky Spend Header (`08_spend_overview`):
@@ -190,7 +193,7 @@ private fun CompactMonthSelectorPill(
             modifier = Modifier
                 .size(32.dp)
                 .clip(CircleShape)
-                .pillPressFeedback(prevInteraction)
+                .pillMotionFeedback(prevInteraction)
                 .clickable(
                     interactionSource = prevInteraction,
                     indication = null,
@@ -199,9 +202,10 @@ private fun CompactMonthSelectorPill(
                 ),
             contentAlignment = Alignment.Center,
         ) {
-            BasicText(
-                text = "‹",
-                style = AppTheme.typography.titleMd.copy(color = colors.textSecondary),
+            TuduIcon(
+                glyph = TuduIconGlyph.CHEVRON_LEFT,
+                tint = colors.textSecondary,
+                size = 16.dp,
             )
         }
         BasicText(
@@ -213,7 +217,7 @@ private fun CompactMonthSelectorPill(
             modifier = Modifier
                 .size(32.dp)
                 .clip(CircleShape)
-                .pillPressFeedback(nextInteraction)
+                .pillMotionFeedback(nextInteraction)
                 .clickable(
                     interactionSource = nextInteraction,
                     indication = null,
@@ -222,9 +226,10 @@ private fun CompactMonthSelectorPill(
                 ),
             contentAlignment = Alignment.Center,
         ) {
-            BasicText(
-                text = "›",
-                style = AppTheme.typography.titleMd.copy(color = colors.textSecondary),
+            TuduIcon(
+                glyph = TuduIconGlyph.CHEVRON_RIGHT,
+                tint = colors.textSecondary,
+                size = 16.dp,
             )
         }
     }
@@ -662,11 +667,12 @@ private fun RolloverHeroCard(
     onEditBudget: () -> Unit,
 ) {
     val colors = AppTheme.colors
-    val motion = AppTheme.motion
+    val animationEngine = LocalTuduAnimationEngine.current
+    val reducedMotion = LocalTactileReducedMotion.current
     val currency = state.primaryCurrency
     val chevronRotationState = animateFloatAsState(
         targetValue = if (breakdownExpanded) 180f else 0f,
-        animationSpec = motion.resolve(motion.standardFast),
+        animationSpec = animationEngine.numeric.rollSpatialSpring.toComposeSpec(reducedMotion),
         label = "rolloverBreakdownChevron",
     )
 
@@ -945,15 +951,16 @@ private fun PaceBarWithNotch(
     notchColor: Color,
     modifier: Modifier = Modifier,
 ) {
-    val motion = AppTheme.motion
+    val animationEngine = LocalTuduAnimationEngine.current
+    val reducedMotion = LocalTactileReducedMotion.current
     val animatedSpentState = animateFloatAsState(
         targetValue = spentFraction.coerceIn(0f, 1f),
-        animationSpec = motion.resolve(motion.standardDefault),
+        animationSpec = animationEngine.lists.placementSpring.toComposeSpec(reducedMotion),
         label = "paceBarFill",
     )
     val animatedExpectedState = animateFloatAsState(
         targetValue = expectedFraction.coerceIn(0f, 1f),
-        animationSpec = motion.resolve(motion.standardDefault),
+        animationSpec = animationEngine.lists.placementSpring.toComposeSpec(reducedMotion),
         label = "paceBarNotch",
     )
 
@@ -1081,7 +1088,7 @@ private fun MonthEndSettlementPromptPill(
                 baseColor = colors.bgSurface2.copy(alpha = 0.72f),
                 rimColor = colors.borderGlassRim,
             )
-            .pillPressFeedback(interaction)
+            .pillMotionFeedback(interaction)
             .clickable(
                 interactionSource = interaction,
                 indication = null,
@@ -1126,7 +1133,7 @@ private fun SpendTransactionRowCard(
         modifier = Modifier
             .fillMaxWidth()
             .graphicsLayer { alpha = if (isRefund) 0.68f else 1f }
-            .pillPressFeedback(interaction, pressedScale = 0.985f)
+            .pillMotionFeedback(interaction, preset = PillAnimationPreset.SETTLE)
             .clickable(
                 interactionSource = interaction,
                 indication = null,
@@ -1217,11 +1224,12 @@ private fun ExcludedLargePurchasesSection(
     onRestore: (SpendTransactionItem) -> Unit,
 ) {
     val colors = AppTheme.colors
-    val motion = AppTheme.motion
+    val animationEngine = LocalTuduAnimationEngine.current
+    val reducedMotion = LocalTactileReducedMotion.current
     val pillInteraction = remember { MutableInteractionSource() }
     val chevronRotationState = animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
-        animationSpec = motion.resolve(motion.standardFast),
+        animationSpec = animationEngine.numeric.rollSpatialSpring.toComposeSpec(reducedMotion),
         label = "excludedDrawerChevron",
     )
 
@@ -1231,7 +1239,7 @@ private fun ExcludedLargePurchasesSection(
             contentPadding = 16.dp,
             modifier = Modifier
                 .fillMaxWidth()
-                .pillPressFeedback(pillInteraction, pressedScale = 0.985f)
+                .pillMotionFeedback(pillInteraction, preset = PillAnimationPreset.SETTLE)
                 .clickable(
                     interactionSource = pillInteraction,
                     indication = null,

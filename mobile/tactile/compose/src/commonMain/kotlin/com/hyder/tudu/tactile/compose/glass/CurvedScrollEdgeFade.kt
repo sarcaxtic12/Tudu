@@ -121,11 +121,11 @@ internal fun resolveCurvedEdgeRadiusDp(
 }
 
 /**
- * Maximum Gaussian sigma supported by the 15-pair (`+/-30px` -> 61x61) exact separable kernel
- * (`30 / 11.0 = 2.73 sigma`, retaining > 99.3% Gaussian energy with zero box truncation).
+ * Maximum Gaussian sigma supported by the 6-pair (`+/-12px` -> 25x25) exact separable kernel
+ * (`12 / 4.5 = 2.67 sigma`, retaining > 99.2% Gaussian energy while cutting GPU taps ~2.5x).
  */
-internal const val CURVED_EDGE_MAX_SIGMA_PX: Float = 11.0f
-internal const val CURVED_EDGE_RADIUS_TO_SIGMA: Float = 0.38f
+internal const val CURVED_EDGE_MAX_SIGMA_PX: Float = 4.5f
+internal const val CURVED_EDGE_RADIUS_TO_SIGMA: Float = 0.34f
 
 /**
  * Gates progressive curved-edge blur radius against [GlassRenderTier] and [GlassClarity] so
@@ -225,13 +225,13 @@ half4 gaussian1D(float2 fragCoord, float2 axis, float sigma) {
     half4 acc = content.eval(centerCoord);
     float wSum = 1.0;
 
-    for (int k = 1; k <= 15; k++) {
+    for (int k = 1; k <= 6; k++) {
         float a = float(2 * k - 1);
         float b = float(2 * k);
         float wa = exp(-a * a * invTwoSigmaSq);
         float wb = exp(-b * b * invTwoSigmaSq);
         float wp = wa + wb;
-        if (wp < 0.001) {
+        if (wp < 0.002) {
             break;
         }
         float offset = (a * wa + b * wb) / wp;

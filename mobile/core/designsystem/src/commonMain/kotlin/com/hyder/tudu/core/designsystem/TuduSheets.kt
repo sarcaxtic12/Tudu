@@ -1,7 +1,6 @@
 package com.hyder.tudu.core.designsystem
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -11,6 +10,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -21,8 +23,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -36,9 +38,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.hyder.tudu.tactile.compose.glass.curvedScrollEdgeFade
 import com.hyder.tudu.tactile.compose.motion.LocalTactileHaptics
 import com.hyder.tudu.tactile.compose.motion.LocalTactileReducedMotion
 import com.hyder.tudu.tactile.compose.motion.LocalTuduAnimationEngine
@@ -52,74 +54,24 @@ import com.hyder.tudu.tactile.tokens.TactileTokens
 import kotlinx.coroutines.launch
 
 /**
- * Engine-backed curved progressive alpha dissolution & depth blur for scrollable sheet bodies,
- * delegating directly to `:tactile:compose`'s `Modifier.Node` [curvedScrollEdgeFade].
- *
- * Uses zero opaque color rectangles so live frosted Liquid Glass backdrops shine through cleanly
- * across Obsidian Charcoal and Light Porcelain themes.
+ * Standardized top-right circular close button for sheets, dialogs, and popovers.
  */
-fun Modifier.verticalScrollFadeMask(
-    topFade: Dp = 24.dp,
-    bottomFade: Dp = 28.dp,
-    fadeTop: () -> Boolean = { true },
-    fadeBottom: () -> Boolean = { true },
-    @Suppress("UNUSED_PARAMETER") edgeColor: Color = Color.Unspecified,
-    topCornerRadius: Dp = 0.dp,
-    bottomCornerRadius: Dp = Dp.Unspecified,
-    followContainerCurves: Boolean = true,
-    edgeBlurRadius: Dp = 6.dp,
-): Modifier = this.curvedScrollEdgeFade(
-    topFade = topFade,
-    bottomFade = bottomFade,
-    topFadeProgress = { if (fadeTop()) 1f else 0f },
-    bottomFadeProgress = { if (fadeBottom()) 1f else 0f },
-    topCornerRadius = topCornerRadius,
-    bottomCornerRadius = bottomCornerRadius,
-    followContainerCurves = followContainerCurves,
-    edgeBlurRadius = edgeBlurRadius,
-)
-
-/**
- * Smooth [ScrollState]-bound curved progressive edge fade for scrollable sheet columns.
- */
-fun Modifier.verticalScrollFadeMask(
-    scrollState: ScrollState,
-    topFade: Dp = 24.dp,
-    bottomFade: Dp = 28.dp,
-    topCornerRadius: Dp = 0.dp,
-    bottomCornerRadius: Dp = Dp.Unspecified,
-    followContainerCurves: Boolean = true,
-    edgeBlurRadius: Dp = 6.dp,
-): Modifier = this.curvedScrollEdgeFade(
-    scrollState = scrollState,
-    topFade = topFade,
-    bottomFade = bottomFade,
-    topCornerRadius = topCornerRadius,
-    bottomCornerRadius = bottomCornerRadius,
-    followContainerCurves = followContainerCurves,
-    edgeBlurRadius = edgeBlurRadius,
-)
-
-/**
- * Smooth [LazyListState]-bound curved progressive edge fade for scrollable sheet lazy lists.
- */
-fun Modifier.verticalScrollFadeMask(
-    lazyListState: LazyListState,
-    topFade: Dp = 24.dp,
-    bottomFade: Dp = 28.dp,
-    topCornerRadius: Dp = 0.dp,
-    bottomCornerRadius: Dp = Dp.Unspecified,
-    followContainerCurves: Boolean = true,
-    edgeBlurRadius: Dp = 6.dp,
-): Modifier = this.curvedScrollEdgeFade(
-    lazyListState = lazyListState,
-    topFade = topFade,
-    bottomFade = bottomFade,
-    topCornerRadius = topCornerRadius,
-    bottomCornerRadius = bottomCornerRadius,
-    followContainerCurves = followContainerCurves,
-    edgeBlurRadius = edgeBlurRadius,
-)
+@Composable
+fun TuduModalCloseButton(
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+    contentDescription: String = "Close",
+) {
+    TuduPill(
+        onClick = onClose,
+        size = TuduPillSize.SM,
+        variant = TuduPillVariant.GHOST,
+        leadingGlyph = TuduIconGlyph.CLOSE,
+        animationPreset = PillAnimationPreset.POP,
+        contentDescription = contentDescription,
+        modifier = modifier,
+    )
+}
 
 /**
  * Universal floating concentric Liquid Glass modal sheet routed through [TuduOverlayModal].
@@ -130,8 +82,9 @@ fun Modifier.verticalScrollFadeMask(
  * - Real 4-tier AGSL/SkSL frosted blur via [TuduFrostedGlassSurface], honoring Light Porcelain
  *   APCA scrim floors and user-selected Glass Clarity (`Regular | Tinted | Solid`).
  * - Concentric `36dp` [AppTheme.shapes.sheetOuter] shell with [ProvideConcentricContainerRadius].
- * - Full `statusBarsPadding()`, `navigationBarsPadding()`, and `imePadding()` clearance so
- *   sheet headers never clip under the status bar or soft keyboard.
+ * - Full `statusBarsPadding()`, `navigationBarsPadding()`, and `imePadding()` clearance.
+ * - Optional standardized header row with [title], [subtitle], [headerTrailing], and top-right
+ *   [TuduModalCloseButton] when [showCloseButton] is enabled.
  */
 @Composable
 fun TuduFloatingSheetModal(
@@ -142,6 +95,10 @@ fun TuduFloatingSheetModal(
     dismissOnBackdropTap: Boolean = true,
     showDragHandle: Boolean = true,
     opaque: Boolean = false,
+    title: String? = null,
+    subtitle: String? = null,
+    showCloseButton: Boolean = false,
+    headerTrailing: (@Composable RowScope.() -> Unit)? = null,
     contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
     verticalSpacing: Dp = 12.dp,
     content: @Composable ColumnScope.() -> Unit,
@@ -159,7 +116,7 @@ fun TuduFloatingSheetModal(
     val scope = rememberCoroutineScope()
     val tactileHaptics = LocalTactileHaptics.current
     val legacyHaptics = LocalTuduHaptics.current
-    val reducedMotion = LocalTactileReducedMotion.current || AppTheme.motion.reducedMotion
+    val reducedMotion = LocalTactileReducedMotion.current
     val popupsConfig = LocalTuduAnimationEngine.current.popups
     val backdropInteractionSource = remember { MutableInteractionSource() }
     val sheetInteractionSource = remember { MutableInteractionSource() }
@@ -204,8 +161,6 @@ fun TuduFloatingSheetModal(
                 baseColor = colors.bgSurface1.copy(alpha = if (opaque) 1f else if (dimBackdrop) 0.94f else 0.86f),
                 rimColor = colors.borderOutline,
                 borderWidth = 2.dp,
-                // Root backdrop is already blurred/dimmed when dimBackdrop = true; skipping
-                // redundant full-screen per-frame re-blur keeps sheet open/close & scroll at 120 FPS.
                 blurRadius = if (dimBackdrop || opaque) 0.dp else AppTheme.spacing.dockGlassBlurRadius,
                 cornerRadius = TactileTokens.RadiusDp.sheetOuter.dp,
                 opaque = opaque,
@@ -295,6 +250,46 @@ fun TuduFloatingSheetModal(
                                 )
                             }
                         }
+
+                        if (title != null || showCloseButton || headerTrailing != null) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    if (title != null) {
+                                        BasicText(
+                                            text = title,
+                                            style = AppTheme.typography.headlineSm.copy(color = colors.textPrimary),
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    if (subtitle != null) {
+                                        BasicText(
+                                            text = subtitle,
+                                            style = AppTheme.typography.bodySm.copy(color = colors.textSecondary),
+                                        )
+                                    }
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    if (headerTrailing != null) {
+                                        headerTrailing()
+                                    }
+                                    if (showCloseButton) {
+                                        TuduModalCloseButton(onClose = onDismiss)
+                                    }
+                                }
+                            }
+                        }
+
                         content()
                     }
                 }
@@ -306,13 +301,8 @@ fun TuduFloatingSheetModal(
 /**
  * Universal centered concentric Liquid Glass dialog routed through [TuduOverlayModal].
  *
- * Shares the same Tactile Engine guarantees as [TuduFloatingSheetModal]:
- * - Root-scoped rendering above the live glass backdrop with [TuduAnimationEngine.popups]
- *   spring choreography, open haptics, and predictive back.
- * - Real 4-tier AGSL/SkSL frosted blur via [TuduFrostedGlassSurface] with matching [cornerRadius]
- *   and [ProvideConcentricContainerRadius].
- * - Full `statusBarsPadding()`, `navigationBarsPadding()`, and `imePadding()` clearance so
- *   typed confirmation dialogs never clip under the status bar or soft keyboard.
+ * Supports optional standardized [title], [headerTrailing], and top-right [TuduModalCloseButton]
+ * (`showCloseButton = true` by default whenever [title] is provided or explicitly enabled).
  */
 @Composable
 fun TuduFloatingDialogModal(
@@ -325,6 +315,9 @@ fun TuduFloatingDialogModal(
     dimBackdrop: Boolean = true,
     dismissOnBackdropTap: Boolean = true,
     opaque: Boolean = false,
+    title: String? = null,
+    showCloseButton: Boolean = title != null,
+    headerTrailing: (@Composable RowScope.() -> Unit)? = null,
     horizontalPadding: Dp = 24.dp,
     maxWidth: Dp = 420.dp,
     contentPadding: PaddingValues = PaddingValues(20.dp),
@@ -378,10 +371,70 @@ fun TuduFloatingDialogModal(
                             )
                             .padding(contentPadding),
                         verticalArrangement = Arrangement.spacedBy(verticalSpacing),
-                        content = content,
-                    )
+                    ) {
+                        if (title != null || showCloseButton || headerTrailing != null) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (title != null) {
+                                    BasicText(
+                                        text = title,
+                                        style = AppTheme.typography.headlineSm.copy(color = colors.textPrimary),
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                } else {
+                                    Spacer(modifier = Modifier.weight(1f))
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    if (headerTrailing != null) {
+                                        headerTrailing()
+                                    }
+                                    if (showCloseButton) {
+                                        TuduModalCloseButton(onClose = onDismiss)
+                                    }
+                                }
+                            }
+                        }
+                        content()
+                    }
                 }
             }
         }
+    }
+}
+
+/**
+ * Universal confirmation dialog built on [TuduFloatingDialogModal] with a guaranteed top-right
+ * close button and clean body + action slot.
+ */
+@Composable
+fun TuduConfirmationDialog(
+    title: String,
+    body: String,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+    actions: @Composable ColumnScope.() -> Unit,
+) {
+    val colors = AppTheme.colors
+    TuduFloatingDialogModal(
+        onDismiss = onDismiss,
+        title = title,
+        showCloseButton = true,
+        verticalSpacing = 10.dp,
+        modifier = modifier,
+    ) {
+        BasicText(
+            text = body,
+            style = AppTheme.typography.bodyMd.copy(color = colors.textSecondary),
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        actions()
     }
 }

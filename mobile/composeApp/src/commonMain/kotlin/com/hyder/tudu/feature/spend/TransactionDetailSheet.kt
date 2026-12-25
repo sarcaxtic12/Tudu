@@ -32,15 +32,16 @@ import com.hyder.tudu.core.designsystem.TuduFloatingSheetModal
 import com.hyder.tudu.core.designsystem.TuduIcon
 import com.hyder.tudu.core.designsystem.TuduIconGlyph
 import com.hyder.tudu.core.designsystem.TuduMatteCard
+import com.hyder.tudu.core.designsystem.TuduModalCloseButton
 import com.hyder.tudu.core.designsystem.TuduPill
 import com.hyder.tudu.core.designsystem.TuduPillSize
 import com.hyder.tudu.core.designsystem.TuduPillVariant
 import com.hyder.tudu.core.designsystem.TuduSwitch
 import com.hyder.tudu.core.designsystem.TuduTextField
 import com.hyder.tudu.core.designsystem.tabular
-import com.hyder.tudu.core.designsystem.verticalScrollFadeMask
 import com.hyder.tudu.data.CORE_SPEND_CATEGORIES
 import com.hyder.tudu.shared.Temporal
+import com.hyder.tudu.tactile.compose.glass.curvedScrollEdgeFade
 import kotlin.math.abs
 
 private data class SplitDraftRow(
@@ -135,33 +136,14 @@ fun TransactionDetailSheet(
                         style = AppTheme.typography.labelMd.tabular().copy(color = colors.textMuted),
                     )
                 }
-                TuduPill(
-                    onClick = {
-                        if (merchantInput.trim().isNotEmpty()) {
-                            onSaveEdits(
-                                item.idBytes,
-                                merchantInput.trim(),
-                                selectedCategory,
-                                notesInput.trim().takeIf { it.isNotEmpty() },
-                                isExcludedLarge,
-                                saveMerchantRule,
-                            )
-                        } else {
-                            onClose()
-                        }
-                    },
-                    size = TuduPillSize.MD,
-                    variant = TuduPillVariant.GLASS,
-                    label = "Done",
-                    animationPreset = PillAnimationPreset.POP,
-                )
+                TuduModalCloseButton(onClose = onClose)
             }
 
             Column(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .verticalScrollFadeMask(
+                    .curvedScrollEdgeFade(
                         scrollState = bodyScrollState,
                         bottomCornerRadius = 0.dp,
                     )

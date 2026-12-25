@@ -880,7 +880,8 @@ class AndroidAvatarPickerBridge(
 
     companion object {
         private const val MAX_DIMENSION_PX = 256
-        private const val MAX_ENCODED_BYTES = 150 * 1024
+        // 110 KB raw binary -> max ~147 KB base64 data URI, safely under server's 160,000 char cap.
+        private const val MAX_ENCODED_BYTES = 110 * 1024
 
         fun encodeCompressedAvatarDataUri(context: Context, uri: Uri): Result<String> = runCatching {
             val resolver = context.applicationContext.contentResolver

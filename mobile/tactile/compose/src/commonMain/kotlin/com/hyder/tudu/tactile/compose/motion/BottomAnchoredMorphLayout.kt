@@ -322,6 +322,7 @@ fun TuduBottomAnchoredMorphLayout(
     modifier: Modifier = Modifier,
     fullHeightFraction: Float = 0.92f,
     maxPackTranslation: Dp = 14.dp,
+    onResizingChanged: ((Boolean) -> Unit)? = null,
     shellBackground: @Composable () -> Unit,
     shellRimOverlay: @Composable () -> Unit,
     bodyContent: (@Composable () -> Unit)?,
@@ -332,11 +333,7 @@ fun TuduBottomAnchoredMorphLayout(
     val dockMotion = LocalTuduAnimationEngine.current.dockComposer
     val scope = rememberCoroutineScope()
     val maxPackPx = with(density) { maxPackTranslation.toPx() }
-    val resizeSpec: FiniteAnimationSpec<Float> = if (reducedMotion) {
-        snap()
-    } else {
-        spring(dampingRatio = 1.0f, stiffness = dockMotion.collapseSpring.stiffness)
-    }
+    val resizeSpec: FiniteAnimationSpec<Float> = dockMotion.sizeSpring.toComposeSpec(reducedMotion)
 
     val openHeightAnim = remember { Animatable(0f) }
     val clipHolder = remember { MorphClipStateHolder() }
@@ -344,6 +341,10 @@ fun TuduBottomAnchoredMorphLayout(
     var lastEffectiveOpenHeightPx by remember { mutableIntStateOf(0) }
     var frozenCloseHeightPx by remember { mutableIntStateOf(0) }
     var wasExpanded by remember { mutableStateOf(isExpanded) }
+
+    LaunchedEffect(openHeightAnim.isRunning) {
+        onResizingChanged?.invoke(openHeightAnim.isRunning)
+    }
 
     if (isExpanded && !wasExpanded) {
         // Opening (or reversing mid-close): unfreeze close height so new body drives target height.

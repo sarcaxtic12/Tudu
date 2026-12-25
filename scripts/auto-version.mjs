@@ -95,6 +95,54 @@ function writeJsonVersion(relPath, nextVersion) {
   fs.writeFileSync(fullPath, `${JSON.stringify(pkg, null, 2)}\n`, 'utf8');
 }
 
+function cleanChangelogBullet(commitSubject) {
+  return commitSubject
+    .trim()
+    .replace(/^[a-z]+(\([^)]+\))?!?:\s*/i, '')
+    .replace(/\s*\[skip (?:ci|release)\]\s*/gi, '')
+    .replace(/^([a-z])/, (ch) => ch.toUpperCase())
+    .trim();
+}
+
+export function prependChangelogSection(existingMarkdown, nextVersion, dateIso, commits) {
+  const seen = new Set();
+  const bullets = [];
+  for (const raw of commits) {
+    const subject = raw.split(/\r?\n/)[0] ?? '';
+    const cleaned = cleanChangelogBullet(subject);
+    if (cleaned && !seen.has(cleaned.toLowerCase())) {
+      seen.add(cleaned.toLowerCase());
+      bullets.push(`- ${cleaned}`);
+    }
+  }
+  if (bullets.length === 0) {
+    bullets.push(`- Release v${nextVersion}`);
+  }
+  const section = `## [${nextVersion}] - ${dateIso}\n${bullets.join('\n')}\n`;
+  const headingMatch = /^##\s+\[/m.exec(existingMarkdown);
+  if (!headingMatch) {
+    const trimmed = existingMarkdown.trimEnd();
+    return `${trimmed}\n\n${section}`;
+  }
+  const idx = headingMatch.index;
+  const prefix = existingMarkdown.slice(0, idx).trimEnd();
+  const rest = existingMarkdown.slice(idx).trimStart();
+  return `${prefix}\n\n${section}\n${rest}`;
+}
+
+function updateChangelogMarkdown(nextVersion, commits) {
+  const changelogPath = path.join(ROOT, 'CHANGELOG.md');
+  const dateIso = new Date().toISOString().slice(0, 10);
+  const existing = fs.existsSync(changelogPath)
+    ? fs.readFileSync(changelogPath, 'utf8')
+    : '# Tudu Changelog\n\nAll notable changes to Tudu (Android KMP client & self-hosted Node.js server) are documented here.\n';
+  if (new RegExp(`^##\\s+\\[${nextVersion.replace(/\./g, '\\.')}\\]`, 'm').test(existing)) {
+    return;
+  }
+  const updated = prependChangelogSection(existing, nextVersion, dateIso, commits);
+  fs.writeFileSync(changelogPath, updated, 'utf8');
+}
+
 function updateReleasesManifest(nextVersion, commits) {
   const manifestPath = path.join(ROOT, 'releases.json');
   const manifest = fs.existsSync(manifestPath)
@@ -143,6 +191,7 @@ function main() {
     writeJsonVersion('server/package.json', nextVersion);
     writeJsonVersion('package.json', nextVersion);
     updateReleasesManifest(nextVersion, commits);
+    updateChangelogMarkdown(nextVersion, commits);
   }
 
   writeGithubOutput('released', 'true');

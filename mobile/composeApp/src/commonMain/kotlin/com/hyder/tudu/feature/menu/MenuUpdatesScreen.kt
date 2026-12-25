@@ -62,8 +62,9 @@ fun MenuUpdatesScreen(
         onBackCompleted = onBack,
     )
 
-    LaunchedEffect(Unit) {
-        if (state.changelogs.isEmpty() && !state.updateCheckInProgress && state.isServerConnected) {
+    val hasServerConfig = state.serverBaseUrl.isNotBlank() && state.hasStoredToken
+    LaunchedEffect(hasServerConfig) {
+        if (state.changelogs.isEmpty() && !state.updateCheckInProgress && hasServerConfig) {
             onCheckForUpdates()
         }
     }
@@ -71,6 +72,7 @@ fun MenuUpdatesScreen(
     val downloadProgress = state.updateDownloadProgress
     val availableUpdate = state.availableUpdate
     val hasUpdate = availableUpdate != null
+    val isReadyToInstall = hasUpdate && state.isUpdateDownloaded
 
     Column(
         modifier = modifier
@@ -95,12 +97,13 @@ fun MenuUpdatesScreen(
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
             // 1. Version & Update Status Card
-            item(key = "updates_status_card") {
+            item(key = "updates_status_card", contentType = "updates_status") {
                 val statusSubtitle = when {
                     downloadProgress != null -> "Downloading update (${(downloadProgress * 100).toInt()}%)"
-                    hasUpdate -> "Version v${availableUpdate.version} is ready to install"
+                    isReadyToInstall -> "Version v${availableUpdate.version} downloaded · Ready to install"
+                    hasUpdate -> "Version v${availableUpdate.version} is available to download"
                     state.updateStatusMessage != null -> state.updateStatusMessage
-                    !state.isServerConnected -> "Connect to your server in Self-Hosted Setup to check updates"
+                    !hasServerConfig -> "Connect to your server in Self-Hosted Setup to check updates"
                     else -> "Installed version ${AppBuildInfo.DISPLAY_VERSION}"
                 }
 
@@ -118,6 +121,7 @@ fun MenuUpdatesScreen(
                                 animationPreset = PillAnimationPreset.POP,
                                 label = when {
                                     downloadProgress != null -> "${(downloadProgress * 100).toInt()}%"
+                                    isReadyToInstall -> "Install"
                                     hasUpdate -> "Update now"
                                     state.updateCheckInProgress -> "Checking..."
                                     else -> "Check now"
@@ -189,7 +193,7 @@ fun MenuUpdatesScreen(
             }
 
             // 2. Detailed Changelog Section Header
-            item(key = "updates_changelog_header") {
+            item(key = "updates_changelog_header", contentType = "updates_header") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -209,7 +213,7 @@ fun MenuUpdatesScreen(
             }
 
             if (state.changelogs.isEmpty()) {
-                item(key = "updates_changelog_empty") {
+                item(key = "updates_changelog_empty", contentType = "updates_empty") {
                     TuduMatteCard(containerColor = colors.bgSurface1) {
                         BasicText(
                             text = if (state.updateCheckInProgress) {
@@ -221,7 +225,7 @@ fun MenuUpdatesScreen(
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         BasicText(
-                            text = if (state.isServerConnected) {
+                            text = if (hasServerConfig) {
                                 "Tap Check now above to pull the latest release notes and changelog history from your server."
                             } else {
                                 "Configure your server in Self-Hosted Setup to receive over-the-air updates and detailed changelogs."
@@ -234,6 +238,7 @@ fun MenuUpdatesScreen(
                 items(
                     items = state.changelogs,
                     key = { "changelog_${it.version}_${it.date}" },
+                    contentType = { "changelog_card" },
                 ) { entry ->
                     ChangelogReleaseCard(
                         entry = entry,

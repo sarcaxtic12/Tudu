@@ -128,7 +128,6 @@ private val FAN_LEVEL_OPTIONS: List<Pair<String, String>> = listOf(
 @Composable
 fun MenuServerControlsScreen(
     state: MenuUiState,
-    onRefresh: () -> Unit,
     onSetFanSpeed: (String) -> Unit,
     onControlService: (unit: String, action: String) -> Unit,
     onTriggerServerBackup: () -> Unit,
@@ -137,12 +136,12 @@ fun MenuServerControlsScreen(
     onShutdownServer: (confirmation: String) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
-    onRefreshServerHealth: (silent: Boolean) -> Unit = { onRefresh() },
+    onRefreshServerHealth: (silent: Boolean) -> Unit = {},
     onSetRefreshIntervalSeconds: (Int) -> Unit = {},
 ) {
     val colors = AppTheme.colors
     val popups = LocalTuduAnimationEngine.current.popups
-    val reducedMotion = LocalTactileReducedMotion.current || AppTheme.motion.reducedMotion
+    val reducedMotion = LocalTactileReducedMotion.current
     var viewMode by remember { mutableStateOf(TelemetryViewMode.LIVE) }
     var customRefreshExpanded by remember {
         mutableStateOf(state.serverRefreshIntervalSeconds !in setOf(1, 5, 10))

@@ -2,6 +2,7 @@ package com.hyder.tudu.sync
 
 import android.content.Context
 import android.os.Build
+import android.util.Log
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
@@ -58,9 +59,14 @@ class TuduSyncWorker(
             val today = Temporal.computeLogicalDate(nowUtc, TimeZone.getDefault().id, cutoffHour)
             orchestrator.syncNow(todayLogicalDate = today, nowUtc = nowUtc)
             Result.success()
-        } catch (_: SyncAuthException) {
+        } catch (e: SyncAuthException) {
+            Log.w("TuduSyncWorker", "Sync auth failed: ${e.message}")
             Result.failure()
-        } catch (_: Exception) {
+        } catch (e: IllegalArgumentException) {
+            Log.w("TuduSyncWorker", "Invalid server configuration: ${e.message}")
+            Result.failure()
+        } catch (e: Exception) {
+            Log.w("TuduSyncWorker", "Background sync will retry: ${e.message}")
             Result.retry()
         } finally {
             api.close()

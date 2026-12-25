@@ -7,6 +7,10 @@ on:
     branches: [main]
   workflow_dispatch:
 
+concurrency:
+  group: tudu-ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
@@ -29,12 +33,16 @@ jobs:
               - 'server/**'
               - 'scripts/**'
               - 'package.json'
+              - 'CHANGELOG.md'
+              - 'releases.json'
             mobile:
               - 'mobile/**'
               - 'tokens/**'
             ops:
               - 'ops/**'
               - 'server/**'
+              - 'CHANGELOG.md'
+              - 'releases.json'
 
   arch-lint:
     runs-on: ubuntu-latest
@@ -47,7 +55,9 @@ jobs:
         run: npm run tokens:check
       - name: Architectural boundary lint
         run: npm run lint:arch
-      - name: Auto-version script unit tests
+      - name: Engine hierarchy & sync-contract lint
+        run: npm run lint:hierarchy
+      - name: Script unit tests (auto-version, tokens, hierarchy)
         run: npm run test:scripts
 
   server-ci:
@@ -84,8 +94,7 @@ jobs:
       - name: Compute pending app version from Conventional Commits
         id: version_preview
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        run: |
-          node scripts/auto-version.mjs --dry-run
+        run: node scripts/auto-version.mjs --dry-run
       - name: Export pending app version for Gradle
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.version_preview.outputs.released == 'true'
         run: echo "TUDU_APP_VERSION=${{ steps.version_preview.outputs.version }}" >> "${GITHUB_ENV}"
@@ -96,6 +105,14 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.5.0'
+      - name: Cache Android SDK 37.1 platform & build-tools
+        id: android-sdk-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            /usr/local/lib/android/sdk/platforms/android-37.1
+            /usr/local/lib/android/sdk/build-tools/37.0.0
+          key: android-sdk-37.1-bt-37.0.0-v1
       - name: Setup Android SDK 37.1 (preinstalled cmdline-tools)
         run: |
           ANDROID_SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
@@ -105,10 +122,11 @@ jobs:
           echo "${ANDROID_SDK_ROOT}/platform-tools" >> "${GITHUB_PATH}"
           SDKMANAGER="${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
           yes | "${SDKMANAGER}" --licenses > /dev/null || true
-          "${SDKMANAGER}" "platform-tools" "platforms;android-37.1" "build-tools;37.0.0"
-      - name: Run KMP & Android JVM unit tests (tactile, shared, designsystem, composeApp, androidApp)
-        working-directory: mobile
-        run: gradle :tactile:tokens:jvmTest :tactile:physics:jvmTest :tactile:haptics:jvmTest :tactile:compose:jvmTest :shared:jvmTest :core:designsystem:jvmTest :composeApp:jvmTest :androidApp:testDebugUnitTest ${TUDU_APP_VERSION:+-PtuduAppVersion=${TUDU_APP_VERSION}} --stacktrace
+          if [ ! -d "${ANDROID_SDK_ROOT}/platforms/android-37.1" ] || [ ! -d "${ANDROID_SDK_ROOT}/build-tools/37.0.0" ]; then
+            "${SDKMANAGER}" "platform-tools" "platforms;android-37.1" "build-tools;37.0.0"
+          else
+            echo "Android SDK 37.1 & build-tools 37.0.0 restored from cache."
+          fi
       - name: Decode Android release keystore (if configured)
         env:
           TUDU_KEYSTORE_BASE64: ${{ secrets.TUDU_KEYSTORE_BASE64 }}
@@ -122,13 +140,25 @@ jobs:
           else
             echo "TUDU_KEYSTORE_BASE64 not set; building unsigned release APK."
           fi
-      - name: Build Android release APK
+      - name: Run KMP & Android unit tests + Build release APK (unified parallel Gradle pass)
         working-directory: mobile
         env:
           TUDU_KEYSTORE_PASSWORD: ${{ secrets.TUDU_KEYSTORE_PASSWORD }}
           TUDU_KEY_ALIAS: ${{ secrets.TUDU_KEY_ALIAS }}
           TUDU_KEY_PASSWORD: ${{ secrets.TUDU_KEY_PASSWORD }}
-        run: gradle :androidApp:assembleRelease ${TUDU_APP_VERSION:+-PtuduAppVersion=${TUDU_APP_VERSION}} --stacktrace
+        run: |
+          gradle \
+            :tactile:tokens:jvmTest \
+            :tactile:physics:jvmTest \
+            :tactile:haptics:jvmTest \
+            :tactile:compose:jvmTest \
+            :shared:jvmTest \
+            :core:designsystem:jvmTest \
+            :composeApp:jvmTest \
+            :androidApp:testDebugUnitTest \
+            :androidApp:assembleRelease \
+            ${TUDU_APP_VERSION:+-PtuduAppVersion=${TUDU_APP_VERSION}} \
+            --parallel --build-cache --stacktrace
       - name: Clean up decoded release keystore
         if: always()
         run: rm -f "${{ runner.temp }}/tudu-release.keystore"
@@ -177,7 +207,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add package.json server/package.json server/src/version.ts releases.json
+          git add package.json server/package.json server/src/version.ts releases.json CHANGELOG.md
           git commit -m "chore(release): ${{ steps.bump.outputs.tag }} [skip ci]"
           git tag "${{ steps.bump.outputs.tag }}"
           git push origin main --tags
@@ -225,8 +255,7 @@ jobs:
         with:
           name: tudu-release-apk
           path: ${{ runner.temp }}/tudu-release-apk
-      - name: Atomically stage latest release APK on labserver
-        if: needs.mobile-ci.result == 'success' && (needs.changes.outputs.mobile == 'true' || github.event_name == 'workflow_dispatch')
+      - name: Atomically stage latest release APK & merged changelogs on labserver
         run: |
           set -euo pipefail
           export PATH="/home/hyder/.local/node/bin:${PATH}"
@@ -235,54 +264,43 @@ jobs:
           mkdir -p "${RELEASES_DIR}"
 
           SRC_APK=""
-          if compgen -G "${APK_TMP_DIR}/*-release.apk" > /dev/null; then
-            SRC_APK=$(ls "${APK_TMP_DIR}"/*-release.apk | head -n 1)
-          elif compgen -G "${APK_TMP_DIR}/*.apk" > /dev/null; then
-            SRC_APK=$(ls "${APK_TMP_DIR}"/*.apk | head -n 1)
+          if [ -d "${APK_TMP_DIR}" ]; then
+            if compgen -G "${APK_TMP_DIR}/*-release.apk" > /dev/null; then
+              SRC_APK=$(ls "${APK_TMP_DIR}"/*-release.apk | head -n 1)
+            elif compgen -G "${APK_TMP_DIR}/*.apk" > /dev/null; then
+              SRC_APK=$(ls "${APK_TMP_DIR}"/*.apk | head -n 1)
+            fi
           fi
 
-          if [ -z "${SRC_APK}" ]; then
-            echo "[deploy] ERROR: No APK found in ${APK_TMP_DIR}" >&2
-            exit 1
-          fi
-
-          SHA256="$(sha256sum "${SRC_APK}" | awk '{print $1}')"
-          SIZE_BYTES="$(stat -c%s "${SRC_APK}")"
           VERSION="$(node -e "const fs = require('node:fs'); console.log(JSON.parse(fs.readFileSync('/home/hyder/tudu/package.json', 'utf8')).version);")"
           TAG="v${VERSION}"
           PUBLISHED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
-          cp "${SRC_APK}" "${RELEASES_DIR}/Tudu-latest.apk.tmp"
-          mv -f "${RELEASES_DIR}/Tudu-latest.apk.tmp" "${RELEASES_DIR}/Tudu-latest.apk"
+          if [ -n "${SRC_APK}" ]; then
+            SHA256="$(sha256sum "${SRC_APK}" | awk '{print $1}')"
+            SIZE_BYTES="$(stat -c%s "${SRC_APK}")"
+            cp "${SRC_APK}" "${RELEASES_DIR}/Tudu-latest.apk.tmp"
+            mv -f "${RELEASES_DIR}/Tudu-latest.apk.tmp" "${RELEASES_DIR}/Tudu-latest.apk"
+            rm -rf "${APK_TMP_DIR}"
+          elif [ -f "${RELEASES_DIR}/latest-release.json" ]; then
+            # Non-mobile deploy: refresh changelogs in existing release metadata without altering staged APK
+            SHA256="$(node -e "const fs = require('node:fs'); console.log(JSON.parse(fs.readFileSync(process.argv[1], 'utf8')).sha256 || '');" "${RELEASES_DIR}/latest-release.json")"
+            SIZE_BYTES="$(node -e "const fs = require('node:fs'); console.log(JSON.parse(fs.readFileSync(process.argv[1], 'utf8')).sizeBytes || 0);" "${RELEASES_DIR}/latest-release.json")"
+            VERSION="$(node -e "const fs = require('node:fs'); console.log(JSON.parse(fs.readFileSync(process.argv[1], 'utf8')).version || process.argv[2]);" "${RELEASES_DIR}/latest-release.json" "${VERSION}")"
+            TAG="v${VERSION}"
+            PUBLISHED_AT="$(node -e "const fs = require('node:fs'); console.log(JSON.parse(fs.readFileSync(process.argv[1], 'utf8')).publishedAt || process.argv[2]);" "${RELEASES_DIR}/latest-release.json" "${PUBLISHED_AT}")"
+          else
+            echo "[deploy] No new APK and no existing latest-release.json; skipping APK staging."
+            exit 0
+          fi
 
-          node -e "
-            const fs = require('node:fs');
+          node --input-type=module -e "
+            import fs from 'node:fs';
+            import { loadMergedRepoChangelogs } from '/home/hyder/tudu/scripts/build-release-changelogs.mjs';
             const [metaTmp, version, tag, sha256, sizeBytes, publishedAt] = process.argv.slice(1);
-            let changelogs = [];
-            try {
-              const md = fs.readFileSync('/home/hyder/tudu/CHANGELOG.md', 'utf8');
-              let cur = null;
-              for (const raw of md.split(/\r?\n/)) {
-                const line = raw.trim();
-                const m = /^##\s+\[([^\]]+)\](?:\s*-\s*(\d{4}-\d{2}-\d{2}))?(?:\s*[—–-]\s*(.+))?$/.exec(line);
-                if (m) {
-                  if (cur && cur.changes.length) changelogs.push(cur);
-                  const rv = (m[1] || '').trim();
-                  cur = {
-                    version: rv.toLowerCase() === 'unreleased' ? version : rv,
-                    date: (m[2] || '').trim(),
-                    title: (m[3] || '').trim(),
-                    changes: [],
-                  };
-                } else if (cur && (line.startsWith('- ') || line.startsWith('* '))) {
-                  const cleaned = line.slice(2).replace(/\*\*([^*]+)\*\*/g, '\$1').replace(/\`([^\`]+)\`/g, '\$1').trim();
-                  if (cleaned) cur.changes.push(cleaned);
-                }
-              }
-              if (cur && cur.changes.length) changelogs.push(cur);
-              changelogs = changelogs.slice(0, 15);
-            } catch {}
-            const notes = changelogs[0] ? changelogs[0].changes.map((c) => '• ' + c).join('\n') : '';
+            const changelogs = loadMergedRepoChangelogs('/home/hyder/tudu', version, 25);
+            const matching = changelogs.find((c) => c.version === version) || changelogs[0];
+            const notes = matching ? matching.changes.map((c) => '• ' + c).join('\n') : '';
             const payload = {
               version,
               tag,
@@ -296,8 +314,7 @@ jobs:
             fs.writeFileSync(metaTmp, JSON.stringify(payload, null, 2) + '\n', 'utf8');
           " "${RELEASES_DIR}/latest-release.json.tmp" "${VERSION}" "${TAG}" "${SHA256}" "${SIZE_BYTES}" "${PUBLISHED_AT}"
           mv -f "${RELEASES_DIR}/latest-release.json.tmp" "${RELEASES_DIR}/latest-release.json"
-          rm -rf "${APK_TMP_DIR}"
-          echo "[deploy] Staged Tudu ${TAG} (${SIZE_BYTES} bytes, sha256=${SHA256}) in ${RELEASES_DIR}"
+          echo "[deploy] Staged Tudu ${TAG} (${SIZE_BYTES} bytes, sha256=${SHA256}) with merged changelogs in ${RELEASES_DIR}"
       - name: Run atomic deploy on labserver
         run: |
           cd /home/hyder/tudu

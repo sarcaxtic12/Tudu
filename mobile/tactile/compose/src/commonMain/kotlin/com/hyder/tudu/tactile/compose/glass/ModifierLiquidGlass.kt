@@ -2,12 +2,9 @@ package com.hyder.tudu.tactile.compose.glass
 
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.composed
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -17,13 +14,22 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.RenderEffect
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
-import androidx.compose.ui.graphics.rememberGraphicsLayer
-import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.node.CompositionLocalConsumerModifierNode
+import androidx.compose.ui.node.DrawModifierNode
+import androidx.compose.ui.node.GlobalPositionAwareModifierNode
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.currentValueOf
+import androidx.compose.ui.node.invalidateDraw
+import androidx.compose.ui.platform.InspectorInfo
+import androidx.compose.ui.platform.LocalGraphicsContext
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
@@ -36,7 +42,7 @@ import kotlin.math.ceil
 private class GlassNodeBoundsHolder {
     /**
      * Draw-phase observed position in root coordinates.
-     * Written in `onGloballyPositioned` and read ONLY inside `drawWithContent`.
+     * Written in `onGloballyPositioned` and read ONLY inside `draw`.
      */
     var positionInRoot: Offset by mutableStateOf(Offset.Zero)
 }
@@ -148,9 +154,8 @@ private class CachedGlassGeometryHolder {
     }
 }
 
-private class CachedGlassRenderEffectHolder(
-    private val platformHolder: PlatformLiquidGlassEffectHolder = createPlatformLiquidGlassEffectHolder(),
-) {
+private class CachedGlassRenderEffectHolder {
+    private val platformHolder: PlatformLiquidGlassEffectHolder = createPlatformLiquidGlassEffectHolder()
     private var lastTier: GlassRenderTier? = null
     private var lastBlurPx: Float = -1f
     private var lastWidthPx: Float = -1f
@@ -162,6 +167,7 @@ private class CachedGlassRenderEffectHolder(
     private var lastDispersion: Float = -1f
     private var lastIsDark: Boolean = false
     private var cachedEffect: RenderEffect? = null
+    private var hasComputed: Boolean = false
 
     fun getOrCreate(
         tier: GlassRenderTier,
@@ -175,23 +181,20 @@ private class CachedGlassRenderEffectHolder(
         dispersionStrength: Float,
         isDarkTheme: Boolean,
     ): RenderEffect? {
-        val dispersionBoundaryMatch = (dispersionStrength <= 0.001f) == (lastDispersion <= 0.001f)
-        val matches = lastTier == tier &&
-            dispersionBoundaryMatch &&
+        if (hasComputed &&
+            lastTier == tier &&
             abs(lastBlurPx - blurRadiusPx) < 0.25f &&
-            abs(lastWidthPx - widthPx) < 2f &&
-            abs(lastHeightPx - heightPx) < 2f &&
-            abs(lastMarginPx - marginPx) < 1f &&
+            abs(lastWidthPx - widthPx) < 0.5f &&
+            abs(lastHeightPx - heightPx) < 0.5f &&
+            abs(lastMarginPx - marginPx) < 0.5f &&
             abs(lastCornerRadiusPx - cornerRadiusPx) < 0.25f &&
             abs(lastBevelWidthPx - bevelWidthPx) < 0.25f &&
             lastRimProfile == rimProfile &&
-            abs(lastDispersion - dispersionStrength) < 0.04f &&
+            abs(lastDispersion - dispersionStrength) < 0.005f &&
             lastIsDark == isDarkTheme
-
-        if (matches) {
+        ) {
             return cachedEffect
         }
-
         lastTier = tier
         lastBlurPx = blurRadiusPx
         lastWidthPx = widthPx
@@ -202,7 +205,7 @@ private class CachedGlassRenderEffectHolder(
         lastRimProfile = rimProfile
         lastDispersion = dispersionStrength
         lastIsDark = isDarkTheme
-
+        hasComputed = true
         val created = platformHolder.getOrCreate(
             tier = tier,
             blurRadiusPx = blurRadiusPx,
@@ -221,17 +224,10 @@ private class CachedGlassRenderEffectHolder(
 }
 
 /**
- * Renders a real optical Liquid Glass surface by sampling a cropped overscan slice from
- * [backdropState] (or [LocalLiquidGlassBackdropState]), chaining platform blur + AGSL lens
- * refraction, applying an APCA-calibrated tint scrim, and stroking a crisp hairline rim.
- *
- * Keep this modifier permanently attached and toggle [enabled] instead of removing it during
- * exit animations so the remembered [androidx.compose.ui.graphics.layer.GraphicsLayer] is never
- * disposed mid-transition. When [enabled] is `false`, this draws content directly with zero
- * background, border, or blur overhead.
- *
- * Falls back cleanly to crisp matte fill + border when `tier == STATIC_MATTE`, no backdrop
- * state is available, or a layer teardown frame is encountered.
+ * Zero-`Modifier.composed` `Modifier.Node` optical Liquid Glass surface.
+ * Samples a cropped overscan slice from [backdropState] (or [LocalLiquidGlassBackdropState]),
+ * chains platform blur + AGSL lens refraction, applies an APCA-calibrated tint scrim, clips
+ * child content to the G2 contour, and strokes a crisp hairline rim on top.
  */
 fun Modifier.liquidGlass(
     shape: Shape,
@@ -245,165 +241,306 @@ fun Modifier.liquidGlass(
     activeMotionProgress: () -> Float = { 0f },
     backdropState: LiquidGlassBackdropState? = null,
     enabled: Boolean = true,
-): Modifier = composed {
-    val tier = LocalGlassRenderTier.current
-    val clarity = LocalGlassClarity.current
-    val resolvedBackdrop = backdropState ?: LocalLiquidGlassBackdropState.current
-    val boundsHolder = remember { GlassNodeBoundsHolder() }
-    val sliceLayer = rememberGraphicsLayer()
-    val effectCache = remember { CachedGlassRenderEffectHolder() }
-    val geometryCache = remember { CachedGlassGeometryHolder() }
+): Modifier = this.then(
+    LiquidGlassElement(
+        shape = shape,
+        tintColor = tintColor,
+        borderColor = borderColor,
+        blurRadius = blurRadius,
+        rimProfile = rimProfile,
+        cornerRadius = cornerRadius,
+        isDarkTheme = isDarkTheme,
+        borderWidth = borderWidth,
+        activeMotionProgress = activeMotionProgress,
+        backdropState = backdropState,
+        enabled = enabled,
+    ),
+)
 
-    this
-        .onGloballyPositioned { coordinates ->
-            if (coordinates.isAttached) {
-                val origin = coordinates.positionInRoot()
-                Snapshot.withoutReadObservation {
-                    if (boundsHolder.positionInRoot != origin) {
-                        boundsHolder.positionInRoot = origin
-                    }
+private class LiquidGlassElement(
+    private val shape: Shape,
+    private val tintColor: Color,
+    private val borderColor: Color,
+    private val blurRadius: Dp,
+    private val rimProfile: LiquidGlassRimProfile,
+    private val cornerRadius: Dp,
+    private val isDarkTheme: Boolean,
+    private val borderWidth: Dp,
+    private val activeMotionProgress: () -> Float,
+    private val backdropState: LiquidGlassBackdropState?,
+    private val enabled: Boolean,
+) : ModifierNodeElement<LiquidGlassNode>() {
+    override fun create(): LiquidGlassNode = LiquidGlassNode(
+        shape = shape,
+        tintColor = tintColor,
+        borderColor = borderColor,
+        blurRadius = blurRadius,
+        rimProfile = rimProfile,
+        cornerRadius = cornerRadius,
+        isDarkTheme = isDarkTheme,
+        borderWidth = borderWidth,
+        activeMotionProgress = activeMotionProgress,
+        backdropState = backdropState,
+        enabled = enabled,
+    )
+
+    override fun update(node: LiquidGlassNode) {
+        val visualChanged = node.shape != shape ||
+            node.tintColor != tintColor ||
+            node.borderColor != borderColor ||
+            node.blurRadius != blurRadius ||
+            node.rimProfile != rimProfile ||
+            node.cornerRadius != cornerRadius ||
+            node.isDarkTheme != isDarkTheme ||
+            node.borderWidth != borderWidth ||
+            node.backdropState !== backdropState ||
+            node.enabled != enabled
+        node.shape = shape
+        node.tintColor = tintColor
+        node.borderColor = borderColor
+        node.blurRadius = blurRadius
+        node.rimProfile = rimProfile
+        node.cornerRadius = cornerRadius
+        node.isDarkTheme = isDarkTheme
+        node.borderWidth = borderWidth
+        node.activeMotionProgress = activeMotionProgress
+        node.backdropState = backdropState
+        node.enabled = enabled
+        if (visualChanged) {
+            node.invalidateDraw()
+        }
+    }
+
+    override fun InspectorInfo.inspectableProperties() {
+        name = "liquidGlass"
+        properties["blurRadius"] = blurRadius
+        properties["rimProfile"] = rimProfile
+        properties["cornerRadius"] = cornerRadius
+        properties["enabled"] = enabled
+    }
+
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is LiquidGlassElement) return false
+        return shape == other.shape &&
+            tintColor == other.tintColor &&
+            borderColor == other.borderColor &&
+            blurRadius == other.blurRadius &&
+            rimProfile == other.rimProfile &&
+            cornerRadius == other.cornerRadius &&
+            isDarkTheme == other.isDarkTheme &&
+            borderWidth == other.borderWidth &&
+            backdropState === other.backdropState &&
+            enabled == other.enabled
+    }
+
+    override fun hashCode(): Int {
+        var result = shape.hashCode()
+        result = 31 * result + tintColor.hashCode()
+        result = 31 * result + borderColor.hashCode()
+        result = 31 * result + blurRadius.hashCode()
+        result = 31 * result + rimProfile.hashCode()
+        result = 31 * result + cornerRadius.hashCode()
+        result = 31 * result + isDarkTheme.hashCode()
+        result = 31 * result + borderWidth.hashCode()
+        result = 31 * result + (backdropState?.hashCode() ?: 0)
+        result = 31 * result + enabled.hashCode()
+        return result
+    }
+}
+
+private class LiquidGlassNode(
+    var shape: Shape,
+    var tintColor: Color,
+    var borderColor: Color,
+    var blurRadius: Dp,
+    var rimProfile: LiquidGlassRimProfile,
+    var cornerRadius: Dp,
+    var isDarkTheme: Boolean,
+    var borderWidth: Dp,
+    var activeMotionProgress: () -> Float,
+    var backdropState: LiquidGlassBackdropState?,
+    var enabled: Boolean,
+) : Modifier.Node(),
+    DrawModifierNode,
+    GlobalPositionAwareModifierNode,
+    CompositionLocalConsumerModifierNode {
+
+    private val boundsHolder = GlassNodeBoundsHolder()
+    private val effectCache = CachedGlassRenderEffectHolder()
+    private val geometryCache = CachedGlassGeometryHolder()
+    private var sliceLayer: GraphicsLayer? = null
+
+    override fun onDetach() {
+        releaseSliceLayer()
+    }
+
+    private fun ensureSliceLayer(): GraphicsLayer? {
+        val existing = sliceLayer
+        if (existing != null) return existing
+        if (!isAttached) return null
+        return runCatching {
+            currentValueOf(LocalGraphicsContext).createGraphicsLayer().also { sliceLayer = it }
+        }.getOrNull()
+    }
+
+    private fun releaseSliceLayer() {
+        val layer = sliceLayer ?: return
+        sliceLayer = null
+        runCatching {
+            if (isAttached) {
+                currentValueOf(LocalGraphicsContext).releaseGraphicsLayer(layer)
+            }
+        }
+    }
+
+    override fun onGloballyPositioned(coordinates: LayoutCoordinates) {
+        if (coordinates.isAttached) {
+            val origin = coordinates.positionInRoot()
+            Snapshot.withoutReadObservation {
+                if (boundsHolder.positionInRoot != origin) {
+                    boundsHolder.positionInRoot = origin
                 }
             }
         }
-        .drawWithContent {
-            if (!enabled) {
-                drawContent()
-                return@drawWithContent
+    }
+
+    override fun ContentDrawScope.draw() {
+        if (!enabled) {
+            drawContent()
+            return
+        }
+
+        val tier = currentValueOf(LocalGlassRenderTier)
+        val clarity = currentValueOf(LocalGlassClarity)
+        val resolvedBackdrop = backdropState ?: currentValueOf(LocalLiquidGlassBackdropState)
+
+        val (outline, clip) = geometryCache.getOutlineAndPath(
+            shape = shape,
+            size = size,
+            layoutDirection = layoutDirection,
+            density = this,
+        )
+        val blurPx = resolveAdaptiveGlassBlurRadiusPx(
+            requestedBlurDp = blurRadius.value,
+            density = density,
+            tier = tier,
+        )
+        val backdropSize = resolvedBackdrop?.layer?.size ?: IntSize.Zero
+        val canSampleSlice = canRenderLiveGlassSlice(
+            enabled = enabled,
+            tier = tier,
+            hasBackdrop = resolvedBackdrop != null,
+            nodeWidthPx = size.width,
+            nodeHeightPx = size.height,
+            backdropWidthPx = backdropSize.width,
+            backdropHeightPx = backdropSize.height,
+        )
+        val liveBlurActive = canSampleSlice && blurRadius > 0.dp && blurPx > 0.5f
+
+        val scrimAlpha = resolveGlassScrimAlpha(
+            isDarkTheme = isDarkTheme,
+            clarity = clarity,
+            tier = if (liveBlurActive) tier else GlassRenderTier.STATIC_MATTE,
+        )
+        val effectiveTint = if (tintColor.alpha > 0f) {
+            tintColor.copy(alpha = scrimAlpha)
+        } else {
+            Color.Transparent
+        }
+
+        var renderedLiveSlice = false
+        if (liveBlurActive && resolvedBackdrop != null) {
+            val activeSliceLayer = ensureSliceLayer()
+            val backdropVersion = resolvedBackdrop.drawVersion
+            val nodeOrigin = boundsHolder.positionInRoot
+            val backdropOrigin = resolvedBackdrop.backdropOriginInRoot
+            if (activeSliceLayer != null && backdropVersion >= 0L) {
+                val relativeOrigin = computeGlassBackdropRelativeOrigin(
+                    nodeOriginInRoot = nodeOrigin,
+                    backdropOriginInRoot = backdropOrigin,
+                )
+                val marginPx = computeGlassOverscanMarginPx(blurPx)
+                val sliceWidth = ceil(size.width + 2f * marginPx).toInt().coerceAtLeast(1)
+                val sliceHeight = ceil(size.height + 2f * marginPx).toInt().coerceAtLeast(1)
+
+                val motion = activeMotionProgress().coerceIn(0f, 1f)
+                val dispersion = if (tier == GlassRenderTier.HIGH) {
+                    motion * TactileTokens.Glass.dispersionMaxStrength
+                } else {
+                    0f
+                }
+                val bevelWidthPx = TactileTokens.Glass.rimBevelWidthDp.dp.toPx()
+                val cornerRadiusPx = cornerRadius.toPx().coerceAtLeast(0f)
+
+                renderedLiveSlice = runCatching {
+                    activeSliceLayer.clip = true
+                    activeSliceLayer.record(size = IntSize(sliceWidth, sliceHeight)) {
+                        if (tintColor.alpha > 0f) {
+                            drawRect(color = tintColor.copy(alpha = 1f))
+                        }
+                        translate(
+                            left = -(relativeOrigin.x - marginPx),
+                            top = -(relativeOrigin.y - marginPx),
+                        ) {
+                            drawLayer(resolvedBackdrop.layer)
+                        }
+                    }
+
+                    activeSliceLayer.renderEffect = effectCache.getOrCreate(
+                        tier = tier,
+                        blurRadiusPx = blurPx,
+                        widthPx = size.width,
+                        heightPx = size.height,
+                        marginPx = marginPx,
+                        cornerRadiusPx = cornerRadiusPx,
+                        bevelWidthPx = bevelWidthPx,
+                        rimProfile = rimProfile,
+                        dispersionStrength = dispersion,
+                        isDarkTheme = isDarkTheme,
+                    )
+
+                    clipPath(clip) {
+                        translate(left = -marginPx, top = -marginPx) {
+                            drawLayer(activeSliceLayer)
+                        }
+                        if (effectiveTint.alpha > 0f) {
+                            drawOutline(outline = outline, color = effectiveTint)
+                        }
+                    }
+                }.isSuccess
             }
+        }
 
-            val (outline, clip) = geometryCache.getOutlineAndPath(
-                shape = shape,
-                size = size,
-                layoutDirection = layoutDirection,
-                density = this,
-            )
-            val blurPx = resolveAdaptiveGlassBlurRadiusPx(
-                requestedBlurDp = blurRadius.value,
-                density = density,
-                tier = tier,
-            )
-            val backdropSize = resolvedBackdrop?.layer?.size ?: IntSize.Zero
-            val canSampleSlice = canRenderLiveGlassSlice(
-                enabled = enabled,
-                tier = tier,
-                hasBackdrop = resolvedBackdrop != null,
-                nodeWidthPx = size.width,
-                nodeHeightPx = size.height,
-                backdropWidthPx = backdropSize.width,
-                backdropHeightPx = backdropSize.height,
-            )
-            val liveBlurActive = canSampleSlice && blurRadius > 0.dp && blurPx > 0.5f
-
-            val scrimAlpha = resolveGlassScrimAlpha(
+        if (!renderedLiveSlice && effectiveTint.alpha > 0f) {
+            val fallbackAlpha = resolveGlassScrimAlpha(
                 isDarkTheme = isDarkTheme,
                 clarity = clarity,
-                tier = if (liveBlurActive) tier else GlassRenderTier.STATIC_MATTE,
+                tier = GlassRenderTier.STATIC_MATTE,
             )
-            val effectiveTint = if (tintColor.alpha > 0f) {
-                tintColor.copy(alpha = scrimAlpha)
-            } else {
-                Color.Transparent
-            }
-
-            var renderedLiveSlice = false
-            if (liveBlurActive && resolvedBackdrop != null) {
-                // Draw-phase reads only: subscribe this glass node's draw scope to backdrop
-                // updates and animated layout movement without causing recomposition.
-                val backdropVersion = resolvedBackdrop.drawVersion
-                val nodeOrigin = boundsHolder.positionInRoot
-                val backdropOrigin = resolvedBackdrop.backdropOriginInRoot
-                if (backdropVersion >= 0L) {
-                    val relativeOrigin = computeGlassBackdropRelativeOrigin(
-                        nodeOriginInRoot = nodeOrigin,
-                        backdropOriginInRoot = backdropOrigin,
-                    )
-                    val marginPx = computeGlassOverscanMarginPx(blurPx)
-                    val sliceWidth = ceil(size.width + 2f * marginPx).toInt().coerceAtLeast(1)
-                    val sliceHeight = ceil(size.height + 2f * marginPx).toInt().coerceAtLeast(1)
-
-                    val motion = activeMotionProgress().coerceIn(0f, 1f)
-                    val dispersion = if (tier == GlassRenderTier.HIGH) {
-                        motion * TactileTokens.Glass.dispersionMaxStrength
-                    } else {
-                        0f
-                    }
-                    val bevelWidthPx = TactileTokens.Glass.rimBevelWidthDp.dp.toPx()
-                    val cornerRadiusPx = cornerRadius.toPx().coerceAtLeast(0f)
-
-                    renderedLiveSlice = runCatching {
-                        sliceLayer.clip = true
-                        sliceLayer.record(size = IntSize(sliceWidth, sliceHeight)) {
-                            // Fill full slice with opaque base so backdrop gaps or scroll ends
-                            // never bleed transparent pixels into the bottom of blurred popups.
-                            if (tintColor.alpha > 0f) {
-                                drawRect(color = tintColor.copy(alpha = 1f))
-                            }
-                            translate(
-                                left = -(relativeOrigin.x - marginPx),
-                                top = -(relativeOrigin.y - marginPx),
-                            ) {
-                                drawLayer(resolvedBackdrop.layer)
-                            }
-                        }
-
-                        sliceLayer.renderEffect = effectCache.getOrCreate(
-                            tier = tier,
-                            blurRadiusPx = blurPx,
-                            widthPx = size.width,
-                            heightPx = size.height,
-                            marginPx = marginPx,
-                            cornerRadiusPx = cornerRadiusPx,
-                            bevelWidthPx = bevelWidthPx,
-                            rimProfile = rimProfile,
-                            dispersionStrength = dispersion,
-                            isDarkTheme = isDarkTheme,
-                        )
-
-                        clipPath(clip) {
-                            translate(left = -marginPx, top = -marginPx) {
-                                drawLayer(sliceLayer)
-                            }
-                            if (effectiveTint.alpha > 0f) {
-                                drawOutline(outline = outline, color = effectiveTint)
-                            }
-                        }
-                    }.isSuccess
-                }
-            }
-
-            if (!renderedLiveSlice && effectiveTint.alpha > 0f) {
-                val fallbackAlpha = resolveGlassScrimAlpha(
-                    isDarkTheme = isDarkTheme,
-                    clarity = clarity,
-                    tier = GlassRenderTier.STATIC_MATTE,
-                )
-                clipPath(clip) {
-                    drawOutline(outline = outline, color = tintColor.copy(alpha = fallbackAlpha))
-                }
-            }
-
-            // Clip all child content strictly to the container's continuous squircle / pill contour
-            // BEFORE stroking the optical rim so scrolling/nested content glides cleanly underneath.
             clipPath(clip) {
-                this@drawWithContent.drawContent()
-            }
-
-            if (borderWidth > 0.dp && borderColor.alpha > 0f) {
-                // Inner-clipped double-width stroke yields a razor-sharp anti-aliased hairline rim
-                // that hugs continuous squircles and pill curves cleanly with zero outer halo bleed.
-                val rimStrokePx = (borderWidth.toPx() * 2f).coerceAtLeast(1.5f)
-                val rimBrush = geometryCache.getRimBrush(
-                    size = size,
-                    borderColor = borderColor,
-                    isDarkTheme = isDarkTheme,
-                )
-                clipPath(clip) {
-                    drawOutline(
-                        outline = outline,
-                        brush = rimBrush,
-                        style = Stroke(width = rimStrokePx),
-                    )
-                }
+                drawOutline(outline = outline, color = tintColor.copy(alpha = fallbackAlpha))
             }
         }
+
+        clipPath(clip) {
+            this@draw.drawContent()
+        }
+
+        if (borderWidth > 0.dp && borderColor.alpha > 0f) {
+            val rimStrokePx = (borderWidth.toPx() * 2f).coerceAtLeast(1.5f)
+            val rimBrush = geometryCache.getRimBrush(
+                size = size,
+                borderColor = borderColor,
+                isDarkTheme = isDarkTheme,
+            )
+            clipPath(clip) {
+                drawOutline(
+                    outline = outline,
+                    brush = rimBrush,
+                    style = Stroke(width = rimStrokePx),
+                )
+            }
+        }
+    }
 }

@@ -15,7 +15,6 @@ import com.hyder.tudu.data.local.IncrementalVacuumDriver
 import com.hyder.tudu.data.local.RoomSyncLocalStore
 import com.hyder.tudu.data.local.TuduDatabase
 import com.hyder.tudu.feature.spend.SpendComposerDraft
-import com.hyder.tudu.shared.TaskPriority
 import com.hyder.tudu.shared.Temporal
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -56,64 +55,34 @@ class SharedDropdownAndThemeCycleTest {
     }
 
     @Test
-    fun sharedDropdownStateDefaultsToNoneAndBasicMode() {
+    fun sharedDropdownStateDefaultsToNone() {
         val state = SharedDropdownState()
-        assertNull(state.priority)
         assertNull(state.durationMinutes)
         assertNull(state.spendCategory)
-        assertEquals(ComposerMode.BASIC, state.composerMode)
     }
 
     @Test
-    fun controllerUpdatesSharedSelectionsToggleModeAndResetsPreservingMode() {
+    fun controllerUpdatesSharedSelectionsAndResetsCleanly() {
         val (controller, db, dir) = createController()
         try {
             // Initial state defaults
             val initial = controller.sharedDropdownState.value
-            assertNull(initial.priority)
             assertNull(initial.durationMinutes)
             assertNull(initial.spendCategory)
-            assertEquals(ComposerMode.BASIC, initial.composerMode)
 
             // Cross-tab dropdown updates
-            controller.setSharedPriority(TaskPriority.HIGH)
             controller.setSharedDurationMinutes(45)
             controller.setSharedSpendCategory("Groceries")
 
             val populated = controller.sharedDropdownState.value
-            assertEquals(TaskPriority.HIGH, populated.priority)
             assertEquals(45, populated.durationMinutes)
             assertEquals("Groceries", populated.spendCategory)
-            assertEquals(ComposerMode.BASIC, populated.composerMode)
 
-            // Toggle Basic -> Advanced -> Basic -> Advanced
-            controller.toggleComposerMode()
-            assertEquals(ComposerMode.ADVANCED, controller.sharedDropdownState.value.composerMode)
-
-            controller.toggleComposerMode()
-            assertEquals(ComposerMode.BASIC, controller.sharedDropdownState.value.composerMode)
-
-            controller.setComposerMode(ComposerMode.ADVANCED)
-            assertEquals(ComposerMode.ADVANCED, controller.sharedDropdownState.value.composerMode)
-
-            // Reset clears selections back to null ("None") while preserving ComposerMode
+            // Reset clears selections back to null ("None")
             controller.resetComposerSelections()
             val afterReset = controller.sharedDropdownState.value
-            assertNull(afterReset.priority)
             assertNull(afterReset.durationMinutes)
             assertNull(afterReset.spendCategory)
-            assertEquals(ComposerMode.ADVANCED, afterReset.composerMode)
-
-            // Clearing back to BASIC and resetting also preserves BASIC
-            controller.setSharedPriority(TaskPriority.NONE)
-            controller.setSharedSpendCategory("Dining & Coffee")
-            controller.setComposerMode(ComposerMode.BASIC)
-            controller.resetComposerSelections()
-            val afterBasicReset = controller.sharedDropdownState.value
-            assertNull(afterBasicReset.priority)
-            assertNull(afterBasicReset.durationMinutes)
-            assertNull(afterBasicReset.spendCategory)
-            assertEquals(ComposerMode.BASIC, afterBasicReset.composerMode)
         } finally {
             runBlocking { controller.scope.coroutineContext[Job]?.cancelAndJoin() }
             db.close()
@@ -166,12 +135,14 @@ class SharedDropdownAndThemeCycleTest {
     }
 
     @Test
-    fun spendComposerDraftValidatesMerchantAndPositiveIntegerMinorUnits() {
+    fun spendComposerDraftValidatesPositiveIntegerMinorUnitsAndAllowsBlankMerchantFallback() {
         assertFalse(SpendComposerDraft().canSubmit)
         assertFalse(SpendComposerDraft(merchantInput = "Farm Boy", amountInput = "").canSubmit)
         assertFalse(SpendComposerDraft(merchantInput = "Farm Boy", amountInput = "0.00").canSubmit)
-        assertFalse(SpendComposerDraft(merchantInput = "   ", amountInput = "12.50").canSubmit)
         assertFalse(SpendComposerDraft(merchantInput = "Farm Boy", amountInput = "12.345").canSubmit)
+
+        // Blank merchant falls back to selected category in TuduApp, matching header Add pill
+        assertTrue(SpendComposerDraft(merchantInput = "   ", amountInput = "12.50").canSubmit)
 
         val valid = SpendComposerDraft(merchantInput = "Farm Boy", amountInput = "24.75")
         assertTrue(valid.canSubmit)

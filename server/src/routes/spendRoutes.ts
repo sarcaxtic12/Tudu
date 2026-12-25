@@ -892,16 +892,23 @@ export function createSpendRouter(params: {
         .prepare("UPDATE inbox_pairs SET status = 'UNMERGED', resolved_at_utc = ? WHERE id = ?")
         .run(nowUtc, pair.id);
 
-      syncRepo.recordChangeAndEvent({
-        entityType: 'transaction',
-        entityId: pair.secondary_tx_id,
-        op: 'upsert',
-        version: 1,
-        logicalDate: null,
-        occurredAtUtc: nowUtc,
-        payload: { pair_id: pair.id, restored_tx_id: pair.secondary_tx_id },
-        eventType: 'transaction.unmerged',
-      });
+      for (const restoredId of [pair.primary_tx_id, pair.secondary_tx_id]) {
+        const restoredTx = spendRepo.getTransactionById(restoredId);
+        if (!restoredTx) continue;
+        const seq = syncRepo.recordChangeAndEvent({
+          entityType: 'transaction',
+          entityId: restoredTx.id,
+          op: 'upsert',
+          version: restoredTx.version,
+          logicalDate: restoredTx.logical_date,
+          occurredAtUtc: nowUtc,
+          payload: restoredTx,
+          eventType: 'transaction.unmerged',
+        });
+        database.db
+          .prepare('UPDATE transactions SET server_seq = ? WHERE id = ?')
+          .run(seq, restoredTx.id);
+      }
 
       return {
         pair_id: pair.id,
@@ -1267,6 +1274,9 @@ export function createSpendRouter(params: {
           .run(nowUtc, seq, tx.id);
       }
 
+      const deletedSplitsRes = database.db.prepare('DELETE FROM transaction_splits').run();
+      const deletedSplits = Number(deletedSplitsRes.changes ?? 0);
+
       database.db
         .prepare("UPDATE inbox_pairs SET status = 'DISMISSED', resolved_at_utc = ? WHERE status = 'REVIEW'")
         .run(nowUtc);
@@ -1275,6 +1285,10 @@ export function createSpendRouter(params: {
       return {
         ok: true as const,
         cleared_transactions: activeTxs.length,
+        deleted_transactions: activeTxs.length,
+        deleted_splits: deletedSplits,
+        deleted_allocations: 0,
+        server_head_seq: syncRepo.getHeadSeq(),
       };
     });
 

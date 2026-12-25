@@ -94,7 +94,7 @@ fun BlockEndDecisionSheet(
     }
 
     TuduFloatingSheetModal(
-        onDismiss = {},
+        onDismiss = {}, // mandatory-gate: user must choose Extend, Adjust, or Complete
         modifier = modifier,
         maxHeightFraction = null,
         dismissOnBackdropTap = false,

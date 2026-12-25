@@ -72,6 +72,7 @@ class UserSettingsRepository(
         localStore.clearSyncedLocalCache()
 
     suspend fun resetSyncCursorForBootstrap() {
+        localStore.resetDeadLetterOutbox()
         localStore.resetSyncCursorForBootstrap()
     }
 
@@ -143,66 +144,33 @@ class UserSettingsRepository(
     }
 
     /**
-     * Bridges an existing local [UserPreferencesSnapshot] mutation into the synced `user_settings`
-     * table + `sync_outbox` so changes made through legacy settings screens also sync to labserver.
-     */
-    suspend fun syncFromPreferencesSnapshot(
-        snapshot: UserPreferencesSnapshot,
-        nowUtc: Long,
-    ): UserSettingsDocument = updateSettings(nowUtc) { cur ->
-        cur.copy(
-            preferences = cur.preferences.copy(
-                logicalDayCutoffHour = snapshot.logicalDayCutoffHour,
-                lateStartSilentThresholdMinutes = snapshot.lateStartSilentThresholdMinutes,
-                lateStartDefaultAction = snapshot.lateStartDefaultAction.wireValue,
-                defaultBreakMinutes = snapshot.defaultBreakMinutes,
-                workWindowStartMinute = snapshot.workWindowStartMinute,
-                workWindowEndMinute = snapshot.workWindowEndMinute,
-                defaultBudgetModeWire = snapshot.defaultBudgetModeWire,
-                largePurchaseThresholdMinor = snapshot.largePurchaseThresholdMinor,
-                ignoreKeywords = snapshot.ignoreKeywords,
-            ),
-            spendSettings = cur.spendSettings.copy(
-                activeDaysMask = snapshot.defaultActiveDaysMask,
-            ),
-            appSettings = cur.appSettings.copy(
-                themePolarityWire = snapshot.themePolarityWire,
-                highContrast = snapshot.highContrast,
-                reducedMotionOverride = snapshot.reducedMotionOverride,
-                reducedTransparency = snapshot.reducedTransparency,
-                glassClarity = snapshot.glassClarity,
-                serverRefreshIntervalSeconds = snapshot.serverRefreshIntervalSeconds.coerceIn(1, 300),
-            ),
-        )
-    }
-
-    /**
      * Mirrors a pulled/bootstrapped or locally updated [UserSettingsDocument] into [AppPreferencesStore]
      * while preserving device-local fields (task ordering, payment instruments, settled months, redacted counter).
      */
-    fun bridgeToPreferencesStore(document: UserSettingsDocument) {
-        val store = preferencesStore ?: return
+    fun bridgeToPreferencesStore(document: UserSettingsDocument): UserPreferencesSnapshot? {
+        val store = preferencesStore ?: return null
         val existing = store.load()
-        store.save(
-            existing.copy(
-                themePolarityWire = document.appSettings.themePolarityWire,
-                highContrast = document.appSettings.highContrast,
-                reducedMotionOverride = document.appSettings.reducedMotionOverride,
-                reducedTransparency = document.appSettings.reducedTransparency,
-                glassClarity = document.appSettings.glassClarity,
-                serverRefreshIntervalSeconds = document.appSettings.serverRefreshIntervalSeconds.coerceIn(1, 300),
-                logicalDayCutoffHour = document.preferences.logicalDayCutoffHour,
-                lateStartSilentThresholdMinutes = document.preferences.lateStartSilentThresholdMinutes,
-                lateStartDefaultAction = LateStartDefaultAction.fromWire(document.preferences.lateStartDefaultAction),
-                defaultBreakMinutes = document.preferences.defaultBreakMinutes,
-                workWindowStartMinute = document.preferences.workWindowStartMinute,
-                workWindowEndMinute = document.preferences.workWindowEndMinute,
-                defaultActiveDaysMask = document.spendSettings.activeDaysMask,
-                defaultBudgetModeWire = document.preferences.defaultBudgetModeWire,
-                largePurchaseThresholdMinor = document.preferences.largePurchaseThresholdMinor,
-                ignoreKeywords = document.preferences.ignoreKeywords,
-            ),
+        val updated = existing.copy(
+            themePolarityWire = document.appSettings.themePolarityWire,
+            highContrast = document.appSettings.highContrast,
+            reducedMotionOverride = document.appSettings.reducedMotionOverride,
+            reducedTransparency = document.appSettings.reducedTransparency,
+            glassClarity = document.appSettings.glassClarity,
+            serverRefreshIntervalSeconds = document.appSettings.serverRefreshIntervalSeconds.coerceIn(1, 300),
+            logicalDayCutoffHour = document.preferences.logicalDayCutoffHour,
+            lateStartSilentThresholdMinutes = document.preferences.lateStartSilentThresholdMinutes,
+            lateStartDefaultAction = LateStartDefaultAction.fromWire(document.preferences.lateStartDefaultAction),
+            defaultBreakMinutes = document.preferences.defaultBreakMinutes,
+            workWindowStartMinute = document.preferences.workWindowStartMinute,
+            workWindowEndMinute = document.preferences.workWindowEndMinute,
+            defaultActiveDaysMask = document.spendSettings.activeDaysMask,
+            defaultBudgetModeWire = document.preferences.defaultBudgetModeWire,
+            largePurchaseThresholdMinor = document.preferences.largePurchaseThresholdMinor,
+            ignoreKeywords = document.preferences.ignoreKeywords,
         )
+        if (updated == existing) return null
+        store.save(updated)
+        return updated
     }
 
     private fun defaultDocumentFromPreferences(): UserSettingsDocument {

@@ -16,7 +16,7 @@ import com.hyder.tudu.data.local.TUDU_MIGRATION_2_3
 import com.hyder.tudu.data.local.TaskEntity
 import com.hyder.tudu.data.local.TransactionEntity
 import com.hyder.tudu.data.local.TuduDatabase
-import com.hyder.tudu.feature.settings.SettingsViewModel
+import com.hyder.tudu.feature.menu.MenuViewModel
 import com.hyder.tudu.feature.spend.SpendComposerDraft
 import com.hyder.tudu.feature.spend.SpendSubTab
 import com.hyder.tudu.feature.spend.SpendTabMode
@@ -1082,7 +1082,7 @@ class Phase4SpendViewModelTest {
     }
 
     @Test
-    fun settingsViewModelPersistsSpendDefaultsAndImportsCibcCsv() = runBlocking {
+    fun menuViewModelPersistsSpendInstrumentsIgnoreKeywordsAndImportsCibcCsv() = runBlocking {
         val (db, dir) = openTempDatabase()
         val vmScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         var capturedCsvPayload: String? = null
@@ -1126,7 +1126,8 @@ class Phase4SpendViewModelTest {
             """.trimIndent()
             val csvPicker = FakeCsvFilePickerBridge(Result.success(sampleCsv))
 
-            val settingsVm = SettingsViewModel(
+            val menuVm = MenuViewModel(
+                userSettingsRepository = null,
                 preferencesStore = prefs,
                 tokenStore = creds,
                 endpointProvider = creds,
@@ -1138,56 +1139,34 @@ class Phase4SpendViewModelTest {
                 csvFilePicker = csvPicker,
             )
 
-            // 1. toggleDefaultActiveDay (toggle Sunday on, then verify last-remaining-day guard)
-            assertEquals(Temporal.ACTIVE_DAYS_MON_FRI, settingsVm.uiState.value.defaultActiveDaysMask)
-            settingsVm.toggleDefaultActiveDay(1 shl 0) // enable Sunday
-            assertEquals(Temporal.ACTIVE_DAYS_MON_FRI or 1, settingsVm.uiState.value.defaultActiveDaysMask)
-            assertEquals(Temporal.ACTIVE_DAYS_MON_FRI or 1, prefs.load().defaultActiveDaysMask)
-            settingsVm.toggleDefaultActiveDay(1 shl 0) // disable Sunday back to Mon-Fri
-            assertEquals(Temporal.ACTIVE_DAYS_MON_FRI, settingsVm.uiState.value.defaultActiveDaysMask)
-
-            // 2. setDefaultBudgetMode
-            settingsVm.setDefaultBudgetMode("WEEKLY")
-            assertEquals("WEEKLY", settingsVm.uiState.value.defaultBudgetModeWire)
-            assertEquals("WEEKLY", prefs.load().defaultBudgetModeWire)
-
-            // 3. setLargePurchaseThreshold (reject invalid, accept valid)
-            settingsVm.setLargePurchaseThreshold("-50")
-            assertEquals(15_000L, prefs.load().largePurchaseThresholdMinor)
-            assertNotNull(settingsVm.uiState.value.largePurchaseThresholdStatus)
-
-            settingsVm.setLargePurchaseThreshold("225.50")
-            assertEquals("225.50", settingsVm.uiState.value.largePurchaseThresholdInput)
-            assertEquals(22_550L, prefs.load().largePurchaseThresholdMinor)
-
-            // 4. addIgnoreKeyword (case-insensitive dedup) & removeIgnoreKeyword
-            settingsVm.addIgnoreKeyword("E-TRANSFER")
-            settingsVm.addIgnoreKeyword("e-transfer")
-            settingsVm.addIgnoreKeyword("PREAUTH")
-            assertEquals(listOf("E-TRANSFER", "PREAUTH"), settingsVm.uiState.value.ignoreKeywords)
+            // 1. addIgnoreKeyword (case-insensitive dedup) & removeIgnoreKeyword
+            menuVm.addIgnoreKeyword("E-TRANSFER")
+            menuVm.addIgnoreKeyword("e-transfer")
+            menuVm.addIgnoreKeyword("PREAUTH")
+            assertEquals(listOf("E-TRANSFER", "PREAUTH"), menuVm.uiState.value.ignoreKeywords)
             assertEquals(listOf("E-TRANSFER", "PREAUTH"), prefs.load().ignoreKeywords)
 
-            settingsVm.removeIgnoreKeyword("E-TRANSFER")
-            assertEquals(listOf("PREAUTH"), settingsVm.uiState.value.ignoreKeywords)
+            menuVm.removeIgnoreKeyword("E-TRANSFER")
+            assertEquals(listOf("PREAUTH"), menuVm.uiState.value.ignoreKeywords)
             assertEquals(listOf("PREAUTH"), prefs.load().ignoreKeywords)
 
-            // 5. addPaymentInstrument & removePaymentInstrument
-            settingsVm.addPaymentInstrument("CIBC Dividend Visa", "4242", "CREDIT_CARD")
-            settingsVm.addPaymentInstrument("CIBC Chequing Debit", "9876", "DEBIT_INTERAC")
-            assertEquals(2, settingsVm.uiState.value.paymentInstruments.size)
-            val visa = settingsVm.uiState.value.paymentInstruments.first { it.last4 == "4242" }
+            // 2. addPaymentInstrument & removePaymentInstrument
+            menuVm.addPaymentInstrument("CIBC Dividend Visa", "4242", "CREDIT_CARD")
+            menuVm.addPaymentInstrument("CIBC Chequing Debit", "9876", "DEBIT_INTERAC")
+            assertEquals(2, menuVm.uiState.value.paymentInstruments.size)
+            val visa = menuVm.uiState.value.paymentInstruments.first { it.last4 == "4242" }
             assertEquals("CREDIT_CARD", visa.kind)
             assertTrue(prefs.load().paymentInstrumentsJson.contains("CIBC Dividend Visa"))
 
-            settingsVm.removePaymentInstrument(visa.id)
-            assertEquals(1, settingsVm.uiState.value.paymentInstruments.size)
-            assertEquals("9876", settingsVm.uiState.value.paymentInstruments.single().last4)
+            menuVm.removePaymentInstrument(visa.id)
+            assertEquals(1, menuVm.uiState.value.paymentInstruments.size)
+            assertEquals("9876", menuVm.uiState.value.paymentInstruments.single().last4)
 
-            // 6. importCibcCsv via CsvFilePickerBridge + MockEngine /api/v1/spend/import/cibc-csv
-            settingsVm.importCibcCsv()
+            // 3. importCibcCsv via CsvFilePickerBridge + MockEngine /api/v1/spend/import/cibc-csv
+            menuVm.importCibcCsv()
             awaitCondition(description = "CIBC CSV import completes") {
-                !settingsVm.uiState.value.csvImportInProgress &&
-                    settingsVm.uiState.value.csvImportStatus == "Imported: 2 matched, 1 pending, 1 refunds"
+                !menuVm.uiState.value.csvImportInProgress &&
+                    menuVm.uiState.value.csvImportStatus == "Imported: 2 matched, 1 pending, 1 refunds"
             }
             assertEquals(1, csvPicker.pickCount)
             assertEquals(sampleCsv, capturedCsvPayload)

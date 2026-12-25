@@ -6,9 +6,11 @@ import com.hyder.tudu.data.TaskRepository
 import com.hyder.tudu.data.UserSettingsRepository
 import com.hyder.tudu.shared.AppHaptics
 import com.hyder.tudu.shared.AppPreferencesStore
+import com.hyder.tudu.shared.AppUpdateBridge
 import com.hyder.tudu.shared.AvatarPickerBridge
 import com.hyder.tudu.shared.CsvFilePickerBridge
 import com.hyder.tudu.shared.LiveTimerBridge
+import com.hyder.tudu.shared.NoOpAppUpdateBridge
 import com.hyder.tudu.shared.NoOpAvatarPickerBridge
 import com.hyder.tudu.shared.NoOpSpendAlertsBridge
 import com.hyder.tudu.shared.NoOpWorkspaceSnapshotBridge
@@ -51,6 +53,7 @@ data class TuduAppDependencies(
     val avatarPickerBridge: AvatarPickerBridge = NoOpAvatarPickerBridge,
     val spendAlertsBridge: SpendAlertsBridge = NoOpSpendAlertsBridge,
     val serverControlBridge: ServerControlBridge = NoOpServerControlBridge,
+    val appUpdateBridge: AppUpdateBridge = NoOpAppUpdateBridge,
     val healthClientFactory: (() -> TuduSyncApiClient?) = { null },
     val localDbSizeBytesProvider: () -> Long = { 0L },
     val appVersion: String = AppBuildInfo.DISPLAY_VERSION,

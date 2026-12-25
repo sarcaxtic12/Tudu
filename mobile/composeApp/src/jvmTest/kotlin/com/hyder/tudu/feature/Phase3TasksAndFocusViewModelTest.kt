@@ -11,7 +11,7 @@ import com.hyder.tudu.data.local.IncrementalVacuumDriver
 import com.hyder.tudu.data.local.RoomSyncLocalStore
 import com.hyder.tudu.data.local.TuduDatabase
 import com.hyder.tudu.feature.focus.FocusViewModel
-import com.hyder.tudu.feature.settings.SettingsViewModel
+import com.hyder.tudu.feature.menu.MenuViewModel
 import com.hyder.tudu.feature.tasks.FocusDurationUnit
 import com.hyder.tudu.feature.tasks.TaskTapOutcome
 import com.hyder.tudu.feature.tasks.TasksViewModel
@@ -448,7 +448,8 @@ class Phase3TasksAndFocusViewModelTest {
                 clockUtcMs = { nowUtc },
                 enableRealtimeTicker = false,
             )
-            val settingsVm = SettingsViewModel(
+            val menuVm = MenuViewModel(
+                userSettingsRepository = null,
                 preferencesStore = prefs,
                 tokenStore = creds,
                 endpointProvider = creds,
@@ -488,17 +489,17 @@ class Phase3TasksAndFocusViewModelTest {
             focusVm.resolveEarlyCompletion(EarlyCompletionResolution.BANK_BUFFER)
             assertTrue(focusVm.uiState.value.session.bankedBufferSec > 0L)
 
-            // Verify Settings persistence & credentials save
-            settingsVm.setLogicalDayCutoffHour(3)
-            settingsVm.setLateStartThreshold(10)
-            settingsVm.setLateStartDefaultAction(LateStartDefaultAction.TRIM_BREAKS)
-            settingsVm.onServerBaseUrlInput("https://tudu.example.ts.net:10000")
-            settingsVm.onApiTokenInput("secret-token-value")
-            settingsVm.saveServerCredentials()
+            // Verify Menu preferences persistence & credentials save
+            menuVm.setLogicalDayCutoffHour(3)
+            menuVm.setLateStartThreshold(10)
+            menuVm.setLateStartDefaultAction(LateStartDefaultAction.TRIM_BREAKS)
+            menuVm.onServerBaseUrlInput("https://tudu.example.ts.net:10000")
+            menuVm.onApiTokenInput("secret-token-value")
+            menuVm.saveServerCredentials()
             assertEquals(3, prefs.load().logicalDayCutoffHour)
             assertEquals(10, focusVm.uiState.value.session.config.lateStartSilentThresholdMinutes)
             assertEquals("https://tudu.example.ts.net:10000", creds.getBaseUrl())
-            assertTrue(settingsVm.uiState.value.hasStoredToken)
+            assertTrue(menuVm.uiState.value.hasStoredToken)
         } finally {
             withContext(NonCancellable) { vmScope.coroutineContext[Job]?.cancelAndJoin() }
             db.close()

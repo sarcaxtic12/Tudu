@@ -4,7 +4,6 @@ import com.hyder.tudu.feature.focus.FocusViewModel
 import com.hyder.tudu.feature.menu.MenuViewModel
 import com.hyder.tudu.feature.spend.SpendViewModel
 import com.hyder.tudu.feature.tasks.TasksViewModel
-import com.hyder.tudu.shared.TaskPriority
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -91,14 +90,11 @@ class TuduAppController(
         csvFilePicker = dependencies.csvFilePicker,
         clockUtcMs = dependencies.clockUtcMs,
         tzIanaProvider = dependencies.tzIanaProvider,
+        appUpdateBridge = dependencies.appUpdateBridge,
     )
 
     private val _sharedDropdownState = MutableStateFlow(SharedDropdownState())
     val sharedDropdownState: StateFlow<SharedDropdownState> = _sharedDropdownState.asStateFlow()
-
-    fun setSharedPriority(priority: TaskPriority?) {
-        _sharedDropdownState.update { it.copy(priority = priority) }
-    }
 
     fun setSharedDurationMinutes(durationMinutes: Int?) {
         _sharedDropdownState.update { it.copy(durationMinutes = durationMinutes) }
@@ -108,29 +104,12 @@ class TuduAppController(
         _sharedDropdownState.update { it.copy(spendCategory = category) }
     }
 
-    fun toggleComposerMode() {
-        _sharedDropdownState.update { current ->
-            val next = if (current.composerMode == ComposerMode.BASIC) {
-                ComposerMode.ADVANCED
-            } else {
-                ComposerMode.BASIC
-            }
-            current.copy(composerMode = next)
-        }
-    }
-
-    fun setComposerMode(mode: ComposerMode) {
-        _sharedDropdownState.update { it.copy(composerMode = mode) }
-    }
-
     /**
-     * Resets dropdown selections back to `null` ("None") after saving while preserving
-     * the user's preferred [ComposerMode].
+     * Resets dropdown selections back to `null` ("None") after saving.
      */
     fun resetComposerSelections() {
         _sharedDropdownState.update { current ->
             current.copy(
-                priority = null,
                 durationMinutes = null,
                 spendCategory = null,
             )

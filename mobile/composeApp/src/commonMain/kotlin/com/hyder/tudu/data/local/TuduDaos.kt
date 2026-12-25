@@ -347,8 +347,22 @@ interface SyncOutboxDao {
     @Query("UPDATE sync_outbox SET status = 'acked', last_error = NULL WHERE mutation_id = :mutationId")
     suspend fun markAcked(mutationId: ByteArray)
 
-    @Query("UPDATE sync_outbox SET attempt_count = attempt_count + 1, last_error = :error WHERE mutation_id = :mutationId")
-    suspend fun markFailed(mutationId: ByteArray, error: String)
+    @Query(
+        """
+        UPDATE sync_outbox
+        SET attempt_count = attempt_count + 1,
+            last_error = :error,
+            status = CASE WHEN attempt_count + 1 >= :maxAttempts THEN 'dead_letter' ELSE 'pending' END
+        WHERE mutation_id = :mutationId
+        """,
+    )
+    suspend fun markFailed(mutationId: ByteArray, error: String, maxAttempts: Int = 5)
+
+    @Query("SELECT COUNT(*) FROM sync_outbox WHERE status = 'dead_letter'")
+    suspend fun countDeadLetter(): Int
+
+    @Query("UPDATE sync_outbox SET status = 'pending', attempt_count = 0, last_error = NULL WHERE status = 'dead_letter'")
+    suspend fun resetDeadLetterLocal(): Int
 
     @Query("DELETE FROM sync_outbox WHERE status = 'acked'")
     suspend fun clearAckedLocal(): Int

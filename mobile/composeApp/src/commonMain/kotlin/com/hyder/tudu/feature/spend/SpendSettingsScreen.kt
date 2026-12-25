@@ -50,7 +50,7 @@ import com.hyder.tudu.core.designsystem.TuduTextField
 import com.hyder.tudu.core.designsystem.tabular
 import com.hyder.tudu.data.CORE_SPEND_CATEGORIES
 import com.hyder.tudu.data.local.UserMerchantRuleEntity
-import com.hyder.tudu.feature.settings.PaymentInstrumentConfig
+import com.hyder.tudu.feature.menu.PaymentInstrumentConfig
 import com.hyder.tudu.shared.CurrencyCode
 import com.hyder.tudu.shared.MoneyFormatter
 import com.hyder.tudu.shared.OverspendHandling
@@ -427,10 +427,20 @@ fun SpendSettingsScreen(
                             subtitle = CORE_SPEND_CATEGORIES.take(5).joinToString(", "),
                             onClick = { showCategoriesPreview = !showCategoriesPreview },
                             trailing = {
-                                BasicText(
-                                    text = "${CORE_SPEND_CATEGORIES.size} active",
-                                    style = AppTheme.typography.labelSm.tabular().copy(color = colors.textMuted),
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    BasicText(
+                                        text = "${CORE_SPEND_CATEGORIES.size} active",
+                                        style = AppTheme.typography.labelSm.tabular().copy(color = colors.textMuted),
+                                    )
+                                    TuduIcon(
+                                        glyph = if (showCategoriesPreview) TuduIconGlyph.CHEVRON_UP else TuduIconGlyph.CHEVRON_DOWN,
+                                        tint = colors.textMuted,
+                                        size = 16.dp,
+                                    )
+                                }
                             },
                         )
                         if (showCategoriesPreview) {
@@ -797,27 +807,26 @@ fun SpendSettingsScreen(
             }
         }
 
-        // Explicit Reset Confirmation Dialog Overlay (rendered via TuduFloatingDialogModal for live glass backdrop)
+        // Explicit Reset Confirmation Dialog Overlay (rendered via TuduFloatingDialogModal with close button)
         if (showResetConfirm) {
             TuduFloatingDialogModal(
                 onDismiss = { showResetConfirm = false },
                 rimColor = colors.alertAccent.copy(alpha = 0.45f),
+                title = "Reset Spend Ledger?",
+                showCloseButton = true,
                 horizontalPadding = 20.dp,
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    TuduIcon(glyph = TuduIconGlyph.WARNING, tint = colors.alertAccent, size = 20.dp)
+                    TuduIcon(glyph = TuduIconGlyph.WARNING, tint = colors.alertAccent, size = 18.dp)
                     BasicText(
-                        text = "Reset Spend Ledger?",
-                        style = AppTheme.typography.headlineMd.copy(color = colors.textPrimary),
+                        text = "Choose whether to clear spend transactions and rollover checkpoints on this device only, or also wipe Spend history on labserver.",
+                        style = AppTheme.typography.bodySm.copy(color = colors.textSecondary),
+                        modifier = Modifier.weight(1f),
                     )
                 }
-                BasicText(
-                    text = "Choose whether to clear spend transactions and rollover checkpoints on this device only, or also wipe Spend history on labserver.",
-                    style = AppTheme.typography.bodySm.copy(color = colors.textSecondary),
-                )
                 Spacer(modifier = Modifier.height(4.dp))
                 TuduButton(
                     text = "Local only (keep labserver)",

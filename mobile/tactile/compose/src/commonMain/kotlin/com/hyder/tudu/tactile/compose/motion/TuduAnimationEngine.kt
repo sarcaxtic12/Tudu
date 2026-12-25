@@ -19,12 +19,18 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.GraphicsLayerScope
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.layout.Measurable
 import androidx.compose.ui.layout.MeasureResult
 import androidx.compose.ui.layout.MeasureScope
 import androidx.compose.ui.node.CompositionLocalConsumerModifierNode
+import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.node.LayoutModifierNode
 import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.node.currentValueOf
@@ -33,6 +39,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.hyder.tudu.tactile.haptics.HapticToken
 import com.hyder.tudu.tactile.haptics.NoOpTactileHapticsEngine
@@ -79,6 +86,10 @@ data class PopupMotionConfig(
 data class DockComposerMotionConfig(
     val expandSpring: SpringTokenSpec = TactileTokens.Spring.spatialExpressiveDefault,
     val collapseSpring: SpringTokenSpec = TactileTokens.Spring.spatialStandardDefault,
+    val sizeSpring: SpringTokenSpec = SpringTokenSpec(
+        dampingRatio = 1.0f,
+        stiffness = TactileTokens.Spring.spatialStandardDefault.stiffness,
+    ),
     val fadeSpring: SpringTokenSpec = TactileTokens.Spring.effectsFast,
     val detentHaptic: HapticToken = HapticToken.DETENT_TICK,
     val boundaryHaptic: HapticToken = HapticToken.BOUNDARY_SOFT,
@@ -150,18 +161,26 @@ val LocalTuduAnimationEngine = staticCompositionLocalOf { TuduAnimationEngine.De
 
 /**
  * Phase-deferred `Modifier.Node` tactile press modifier (zero `Modifier.composed`).
- * Collects [PressInteraction] without recomposing and reads animated scale exclusively
- * inside the GraphicsLayer draw phase.
+ * Collects [PressInteraction] without recomposing and reads animated scale + optional ink wash
+ * exclusively inside the GraphicsLayer / Draw phases.
  */
 fun Modifier.tactilePress(
     interactionSource: InteractionSource,
     enabled: Boolean = true,
     emitHaptic: Boolean = true,
+    pressedScaleOverride: Float? = null,
+    releaseSpringOverride: SpringTokenSpec? = null,
+    inkShape: Shape? = null,
+    inkColor: Color = Color.Unspecified,
 ): Modifier = this.then(
     TactilePressElement(
         interactionSource = interactionSource,
         enabled = enabled,
         emitHaptic = emitHaptic,
+        pressedScaleOverride = pressedScaleOverride,
+        releaseSpringOverride = releaseSpringOverride,
+        inkShape = inkShape,
+        inkColor = inkColor,
     ),
 )
 
@@ -169,11 +188,19 @@ private class TactilePressElement(
     private val interactionSource: InteractionSource,
     private val enabled: Boolean,
     private val emitHaptic: Boolean,
+    private val pressedScaleOverride: Float?,
+    private val releaseSpringOverride: SpringTokenSpec?,
+    private val inkShape: Shape?,
+    private val inkColor: Color,
 ) : ModifierNodeElement<TactilePressNode>() {
     override fun create(): TactilePressNode = TactilePressNode(
         interactionSource = interactionSource,
         enabled = enabled,
         emitHaptic = emitHaptic,
+        pressedScaleOverride = pressedScaleOverride,
+        releaseSpringOverride = releaseSpringOverride,
+        inkShape = inkShape,
+        inkColor = inkColor,
     )
 
     override fun update(node: TactilePressNode) {
@@ -181,6 +208,10 @@ private class TactilePressElement(
         node.interactionSource = interactionSource
         node.enabled = enabled
         node.emitHaptic = emitHaptic
+        node.pressedScaleOverride = pressedScaleOverride
+        node.releaseSpringOverride = releaseSpringOverride
+        node.inkShape = inkShape
+        node.inkColor = inkColor
         if (needsRestart) {
             node.restartCollection()
         }
@@ -197,13 +228,21 @@ private class TactilePressElement(
         if (other !is TactilePressElement) return false
         return interactionSource == other.interactionSource &&
             enabled == other.enabled &&
-            emitHaptic == other.emitHaptic
+            emitHaptic == other.emitHaptic &&
+            pressedScaleOverride == other.pressedScaleOverride &&
+            releaseSpringOverride == other.releaseSpringOverride &&
+            inkShape == other.inkShape &&
+            inkColor == other.inkColor
     }
 
     override fun hashCode(): Int {
         var result = interactionSource.hashCode()
         result = 31 * result + enabled.hashCode()
         result = 31 * result + emitHaptic.hashCode()
+        result = 31 * result + (pressedScaleOverride?.hashCode() ?: 0)
+        result = 31 * result + (releaseSpringOverride?.hashCode() ?: 0)
+        result = 31 * result + (inkShape?.hashCode() ?: 0)
+        result = 31 * result + inkColor.hashCode()
         return result
     }
 }
@@ -212,11 +251,22 @@ private class TactilePressNode(
     var interactionSource: InteractionSource,
     var enabled: Boolean,
     var emitHaptic: Boolean,
-) : Modifier.Node(), LayoutModifierNode, CompositionLocalConsumerModifierNode {
+    var pressedScaleOverride: Float?,
+    var releaseSpringOverride: SpringTokenSpec?,
+    var inkShape: Shape?,
+    var inkColor: Color,
+) : Modifier.Node(), LayoutModifierNode, DrawModifierNode, CompositionLocalConsumerModifierNode {
     override val shouldAutoInvalidate: Boolean = false
 
     private val scale = Animatable(1f)
+    private val inkAlpha = Animatable(0f)
     private var collectJob: Job? = null
+
+    private var cachedShape: Shape? = null
+    private var cachedSize: Size = Size.Unspecified
+    private var cachedDirection: LayoutDirection? = null
+    private var cachedDensity: Float = -1f
+    private var cachedOutline: Outline? = null
 
     private val layerBlock: GraphicsLayerScope.() -> Unit = {
         val s = scale.value
@@ -239,23 +289,24 @@ private class TactilePressNode(
         if (!isAttached) return
         if (!enabled) {
             collectJob = coroutineScope.launch {
-                if (scale.value != 1f) {
-                    scale.snapTo(1f)
-                }
+                if (scale.value != 1f) scale.snapTo(1f)
+                if (inkAlpha.value != 0f) inkAlpha.snapTo(0f)
             }
             return
         }
         val activeSource = interactionSource
         collectJob = coroutineScope.launch {
-            if (scale.value != 1f) {
-                scale.snapTo(1f)
-            }
+            if (scale.value != 1f) scale.snapTo(1f)
+            if (inkAlpha.value != 0f) inkAlpha.snapTo(0f)
             var activePresses = 0
             activeSource.interactions.collect { interaction ->
                 if (!isAttached) return@collect
                 val config = currentValueOf(LocalTuduAnimationEngine).buttons
                 val reducedMotion = currentValueOf(LocalTactileReducedMotion)
                 val haptics = currentValueOf(LocalTactileHaptics)
+                val targetPressedScale = pressedScaleOverride ?: config.pressedScale
+                val releaseSpec = (releaseSpringOverride ?: config.releaseSpring).toComposeSpec<Float>(reducedMotion)
+                val glowSpec = config.glowSpring.toComposeSpec<Float>(reducedMotion)
                 when (interaction) {
                     is PressInteraction.Press -> {
                         activePresses += 1
@@ -265,9 +316,17 @@ private class TactilePressNode(
                             }
                             launch {
                                 scale.animateTo(
-                                    targetValue = config.pressedScale,
-                                    animationSpec = config.glowSpring.toComposeSpec(reducedMotion),
+                                    targetValue = targetPressedScale,
+                                    animationSpec = glowSpec,
                                 )
+                            }
+                            if (inkShape != null && inkColor != Color.Unspecified) {
+                                launch {
+                                    inkAlpha.animateTo(
+                                        targetValue = config.pressGlowAlpha,
+                                        animationSpec = glowSpec,
+                                    )
+                                }
                             }
                         }
                     }
@@ -280,8 +339,16 @@ private class TactilePressNode(
                             launch {
                                 scale.animateTo(
                                     targetValue = 1f,
-                                    animationSpec = config.releaseSpring.toComposeSpec(reducedMotion),
+                                    animationSpec = releaseSpec,
                                 )
+                            }
+                            if (inkAlpha.value > 0f || inkAlpha.targetValue > 0f) {
+                                launch {
+                                    inkAlpha.animateTo(
+                                        targetValue = 0f,
+                                        animationSpec = glowSpec,
+                                    )
+                                }
                             }
                         }
                     }
@@ -298,6 +365,32 @@ private class TactilePressNode(
         return layout(placeable.width, placeable.height) {
             placeable.placeWithLayer(0, 0, layerBlock = layerBlock)
         }
+    }
+
+    override fun ContentDrawScope.draw() {
+        drawContent()
+        val shape = inkShape ?: return
+        if (inkColor == Color.Unspecified) return
+        val alpha = inkAlpha.value
+        if (alpha <= 0.001f) return
+        val outline = if (
+            cachedOutline != null &&
+            cachedShape == shape &&
+            cachedSize == size &&
+            cachedDirection == layoutDirection &&
+            cachedDensity == density
+        ) {
+            cachedOutline!!
+        } else {
+            shape.createOutline(size, layoutDirection, this).also {
+                cachedShape = shape
+                cachedSize = size
+                cachedDirection = layoutDirection
+                cachedDensity = density
+                cachedOutline = it
+            }
+        }
+        drawOutline(outline = outline, color = inkColor.copy(alpha = alpha))
     }
 }
 

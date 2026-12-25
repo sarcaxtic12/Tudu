@@ -119,7 +119,7 @@ class MainActivity : ComponentActivity() {
             viewProvider = { window?.decorView },
         )
         val haptics = AndroidPlatformHaptics(tactileHapticsEngine)
-        val appUpdateBridge = AndroidAppUpdateBridge(applicationContext)
+        val appUpdateBridge = app.appDependencies.appUpdateBridge
 
         setContent {
             TuduApp(

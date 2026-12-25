@@ -27,6 +27,7 @@ import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
 import com.hyder.tudu.core.designsystem.AppTheme
+import com.hyder.tudu.core.designsystem.TuduConfirmationDialog
 import com.hyder.tudu.core.designsystem.TuduDestructivePill
 import com.hyder.tudu.core.designsystem.TuduFloatingDialogModal
 import com.hyder.tudu.core.designsystem.TuduGroupedCard
@@ -354,20 +355,10 @@ internal fun MenuConfirmationOverlay(
     onDismiss: () -> Unit,
     actions: @Composable () -> Unit,
 ) {
-    val colors = AppTheme.colors
-    TuduFloatingDialogModal(
+    TuduConfirmationDialog(
+        title = title,
+        body = body,
         onDismiss = onDismiss,
-        verticalSpacing = 10.dp,
-    ) {
-        BasicText(
-            text = title,
-            style = AppTheme.typography.headlineSm.copy(color = colors.textPrimary),
-        )
-        BasicText(
-            text = body,
-            style = AppTheme.typography.bodyMd.copy(color = colors.textSecondary),
-        )
-        Spacer(modifier = Modifier.height(4.dp))
-        actions()
-    }
+        actions = { actions() },
+    )
 }

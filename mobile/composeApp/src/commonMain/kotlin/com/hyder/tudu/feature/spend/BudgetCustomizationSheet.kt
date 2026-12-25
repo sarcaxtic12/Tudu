@@ -43,10 +43,10 @@ import com.hyder.tudu.core.designsystem.TuduPillSize
 import com.hyder.tudu.core.designsystem.TuduPillVariant
 import com.hyder.tudu.core.designsystem.TuduSegmentedSwitcher
 import com.hyder.tudu.core.designsystem.TuduTextField
-import com.hyder.tudu.core.designsystem.pillPressFeedback
+import com.hyder.tudu.core.designsystem.pillMotionFeedback
 import com.hyder.tudu.core.designsystem.tabular
-import com.hyder.tudu.core.designsystem.verticalScrollFadeMask
 import com.hyder.tudu.shared.Temporal
+import com.hyder.tudu.tactile.compose.glass.curvedScrollEdgeFade
 
 private enum class BudgetModeOption(val wire: String, val label: String) {
     WEEKLY("WEEKLY", "Weekly"),
@@ -133,7 +133,7 @@ fun BudgetCustomizationSheet(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .verticalScrollFadeMask(
+                    .curvedScrollEdgeFade(
                         scrollState = budgetScrollState,
                         bottomCornerRadius = 0.dp,
                     )
@@ -170,6 +170,7 @@ fun BudgetCustomizationSheet(
                         },
                         placeholder = "e.g. 600.00",
                         singleLine = true,
+                        tabularNumerals = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         trailingContent = {
                             BasicText(
@@ -231,7 +232,7 @@ fun BudgetCustomizationSheet(
                                         if (isActive) colors.primaryAction else colors.borderHairline,
                                         CircleShape,
                                     )
-                                    .pillPressFeedback(interaction)
+                                    .pillMotionFeedback(interaction)
                                     .clickable(
                                         interactionSource = interaction,
                                         indication = null,
@@ -411,7 +412,7 @@ fun MonthEndSettlementSheet(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .verticalScrollFadeMask(
+                    .curvedScrollEdgeFade(
                         scrollState = settleScrollState,
                         bottomCornerRadius = 0.dp,
                     )
@@ -487,6 +488,7 @@ fun MonthEndSettlementSheet(
                             },
                             placeholder = "Bank to Annual Savings (CAD)",
                             singleLine = true,
+                            tabularNumerals = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                             trailingContent = {
                                 BasicText(

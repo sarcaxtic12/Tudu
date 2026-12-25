@@ -8,7 +8,6 @@ import com.hyder.tudu.core.designsystem.ThemePolarity
 import com.hyder.tudu.data.RawCaptureLogEntry
 import com.hyder.tudu.data.SpendRepository
 import com.hyder.tudu.data.UserSettingsRepository
-import com.hyder.tudu.feature.settings.PaymentInstrumentConfig
 import com.hyder.tudu.shared.AppPreferencesStore
 import com.hyder.tudu.shared.AppUpdateBridge
 import com.hyder.tudu.shared.AppUpdateInstallResult
@@ -141,6 +140,7 @@ data class MenuUiState(
     val updateCheckInProgress: Boolean = false,
     val updateStatusMessage: String? = null,
     val updateDownloadProgress: Float? = null,
+    val isUpdateDownloaded: Boolean = false,
     val updateError: String? = null,
     val statusBanner: String? = null,
 ) {
@@ -231,6 +231,7 @@ class MenuViewModel(
     private var explicitReducedMotionOverride: Boolean? = preferencesStore?.load()?.reducedMotionOverride
     private val settingsWriteMutex = Mutex()
     private var isHealthPollInFlight: Boolean = false
+    private var lastAutoSyncAtUtc: Long = 0L
 
     private val _uiState = MutableStateFlow(loadInitialState())
     val uiState: StateFlow<MenuUiState> = _uiState.asStateFlow()
@@ -276,6 +277,12 @@ class MenuViewModel(
         scope.launch {
             repo.observeSettings().collect { doc ->
                 explicitReducedMotionOverride = doc.appSettings.reducedMotionOverride
+                // Keep SharedPreferences snapshot in sync when settings arrive via server pull/bootstrap
+                // so background workers and cold start always read the latest synced preferences.
+                val bridged = repo.bridgeToPreferencesStore(doc)
+                if (bridged != null) {
+                    onPreferencesApplied(bridged)
+                }
                 _uiState.update { state ->
                     state.copy(
                         displayName = doc.profile.displayName,
@@ -388,13 +395,21 @@ class MenuViewModel(
                     candidateVersion = release.version,
                 )
                 if (isNewer) {
+                    val alreadyDownloaded = runCatching {
+                        appUpdateBridge.isUpdateDownloaded(release.sha256)
+                    }.getOrDefault(false)
                     _uiState.update { cur ->
                         cur.copy(
                             updateCheckInProgress = false,
                             availableUpdate = release,
                             changelogs = release.changelogs.ifEmpty { cur.changelogs },
                             dismissedUpdateVersion = if (manual) null else cur.dismissedUpdateVersion,
-                            updateStatusMessage = "Update available: v${release.version}",
+                            isUpdateDownloaded = alreadyDownloaded,
+                            updateStatusMessage = if (alreadyDownloaded) {
+                                "Update v${release.version} downloaded · Ready to install"
+                            } else {
+                                "Update available: v${release.version}"
+                            },
                             updateError = null,
                         )
                     }
@@ -403,6 +418,7 @@ class MenuViewModel(
                         cur.copy(
                             updateCheckInProgress = false,
                             availableUpdate = null,
+                            isUpdateDownloaded = false,
                             changelogs = release.changelogs.ifEmpty { cur.changelogs },
                             updateStatusMessage = "Up to date (v${AppBuildInfo.VERSION_NAME})",
                             updateError = null,
@@ -413,6 +429,7 @@ class MenuViewModel(
                         cur.copy(
                             updateCheckInProgress = false,
                             availableUpdate = null,
+                            isUpdateDownloaded = false,
                             changelogs = release.changelogs.ifEmpty { cur.changelogs },
                         )
                     }
@@ -442,24 +459,91 @@ class MenuViewModel(
         }
     }
 
+    fun refreshUpdateDownloadState(bridge: AppUpdateBridge = appUpdateBridge) {
+        val release = _uiState.value.availableUpdate ?: return
+        scope.launch {
+            val cached = runCatching { bridge.isUpdateDownloaded(release.sha256) }.getOrDefault(false)
+            _uiState.update { cur ->
+                if (cur.availableUpdate?.version != release.version) return@update cur
+                cur.copy(
+                    isUpdateDownloaded = cached,
+                    updateStatusMessage = if (cached && cur.updateDownloadProgress == null) {
+                        "Update v${release.version} downloaded · Ready to install"
+                    } else {
+                        cur.updateStatusMessage
+                    },
+                )
+            }
+        }
+    }
+
     fun installAvailableUpdate(bridge: AppUpdateBridge = appUpdateBridge) {
         if (_uiState.value.updateDownloadProgress != null) return
         val release = _uiState.value.availableUpdate ?: return
-        val baseUrl = endpointProvider?.getBaseUrl()?.trim().orEmpty()
-        val token = tokenStore?.getApiToken()?.trim().orEmpty()
-        if (baseUrl.isBlank() || token.isBlank()) {
-            _uiState.update { it.copy(updateError = "Connect your server first") }
-            return
-        }
-        val apkUrl = TuduSyncApiClient.latestReleaseApkUrl(baseUrl)
-        _uiState.update {
-            it.copy(
-                updateDownloadProgress = 0f,
-                updateError = null,
-                updateStatusMessage = "Downloading update...",
-            )
-        }
         scope.launch {
+            val alreadyDownloaded = runCatching { bridge.isUpdateDownloaded(release.sha256) }.getOrDefault(false)
+            if (alreadyDownloaded) {
+                _uiState.update {
+                    it.copy(
+                        isUpdateDownloaded = true,
+                        updateError = null,
+                        updateStatusMessage = "Opening installer...",
+                    )
+                }
+                val installResult = try {
+                    bridge.installDownloadedApk(expectedSha256 = release.sha256)
+                } catch (c: CancellationException) {
+                    throw c
+                } catch (e: Exception) {
+                    AppUpdateInstallResult.Failed(e.message ?: "Could not open installer")
+                }
+                when (installResult) {
+                    AppUpdateInstallResult.InstallerLaunched -> {
+                        _uiState.update {
+                            it.copy(
+                                isUpdateDownloaded = true,
+                                updateDownloadProgress = null,
+                                updateStatusMessage = "Update v${release.version} downloaded · Ready to install",
+                                updateError = null,
+                            )
+                        }
+                    }
+                    AppUpdateInstallResult.PermissionRequired -> {
+                        _uiState.update {
+                            it.copy(
+                                isUpdateDownloaded = true,
+                                updateDownloadProgress = null,
+                                updateError = "Allow installs from Tudu in Android Settings, then tap Install again.",
+                            )
+                        }
+                    }
+                    is AppUpdateInstallResult.Failed -> {
+                        _uiState.update {
+                            it.copy(
+                                isUpdateDownloaded = false,
+                                updateDownloadProgress = null,
+                                updateError = installResult.message,
+                            )
+                        }
+                    }
+                }
+                return@launch
+            }
+
+            val baseUrl = endpointProvider?.getBaseUrl()?.trim().orEmpty()
+            val token = tokenStore?.getApiToken()?.trim().orEmpty()
+            if (baseUrl.isBlank() || token.isBlank()) {
+                _uiState.update { it.copy(updateError = "Connect your server first") }
+                return@launch
+            }
+            val apkUrl = TuduSyncApiClient.latestReleaseApkUrl(baseUrl)
+            _uiState.update {
+                it.copy(
+                    updateDownloadProgress = 0f,
+                    updateError = null,
+                    updateStatusMessage = "Downloading update...",
+                )
+            }
             val result = try {
                 bridge.downloadAndInstall(
                     apkUrl = apkUrl,
@@ -481,23 +565,31 @@ class MenuViewModel(
                 AppUpdateInstallResult.InstallerLaunched -> {
                     _uiState.update {
                         it.copy(
+                            isUpdateDownloaded = true,
                             updateDownloadProgress = null,
-                            updateStatusMessage = "Installer opened",
+                            updateStatusMessage = "Update v${release.version} downloaded · Ready to install",
                             updateError = null,
                         )
                     }
                 }
                 AppUpdateInstallResult.PermissionRequired -> {
+                    val cachedAfterPerm = runCatching { bridge.isUpdateDownloaded(release.sha256) }.getOrDefault(false)
                     _uiState.update {
                         it.copy(
+                            isUpdateDownloaded = cachedAfterPerm,
                             updateDownloadProgress = null,
-                            updateError = "Allow installs from Tudu in Android Settings, then tap Update now again.",
+                            updateError = if (cachedAfterPerm) {
+                                "Allow installs from Tudu in Android Settings, then tap Install again."
+                            } else {
+                                "Allow installs from Tudu in Android Settings, then tap Update now again."
+                            },
                         )
                     }
                 }
                 is AppUpdateInstallResult.Failed -> {
                     _uiState.update {
                         it.copy(
+                            isUpdateDownloaded = false,
                             updateDownloadProgress = null,
                             updateError = result.message,
                         )
@@ -680,6 +772,11 @@ class MenuViewModel(
                 healthCheckOk = null,
             )
         }
+        if (baseUrl.trim().isNotEmpty() && hasToken) {
+            probeServerConnectionSilently()
+            syncNow(silent = true)
+            checkForUpdates(manual = false)
+        }
     }
 
     fun saveServerCredentials() {
@@ -772,6 +869,10 @@ class MenuViewModel(
                         },
                     )
                 }
+                if (connected) {
+                    syncNow(silent = true)
+                    checkForUpdates(manual = false)
+                }
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(
@@ -787,10 +888,26 @@ class MenuViewModel(
         }
     }
 
-    fun syncNow() {
+    fun syncIfStale(minIntervalMs: Long = 15_000L) {
+        val state = _uiState.value
+        if (state.serverBaseUrl.isBlank() || !state.hasStoredToken || state.syncInProgress) return
+        val now = clockUtcMs()
+        if (now - lastAutoSyncAtUtc < minIntervalMs) return
+        lastAutoSyncAtUtc = now
+        syncNow(silent = true)
+    }
+
+    fun syncNow(silent: Boolean = false) {
         val trigger = syncTrigger
         if (trigger == null) {
-            _uiState.update { it.copy(syncStatusMessage = "Sync unavailable on this platform") }
+            if (!silent) {
+                _uiState.update {
+                    it.copy(
+                        syncStatusMessage = "Sync unavailable on this platform",
+                        statusBanner = "Sync unavailable on this platform",
+                    )
+                }
+            }
             return
         }
         val state = _uiState.value
@@ -808,11 +925,12 @@ class MenuViewModel(
                 apiTokenInput = "",
                 hasStoredToken = hasToken,
                 syncInProgress = true,
-                syncStatusMessage = "Syncing with labserver...",
+                syncStatusMessage = if (silent) it.syncStatusMessage else "Syncing with labserver...",
             )
         }
         scope.launch {
             val result = trigger.runSyncNow()
+            lastAutoSyncAtUtc = clockUtcMs()
             refreshLocalDbSize()
             _uiState.update { cur ->
                 val succeeded = result.isSuccess
@@ -822,13 +940,17 @@ class MenuViewModel(
                 )
                 cur.copy(
                     syncInProgress = false,
-                    healthCheckOk = if (succeeded) true else cur.healthCheckOk,
+                    healthCheckOk = if (succeeded) true else false,
                     isServerConnected = if (succeeded && cur.serverBaseUrl.isNotBlank() && cur.hasStoredToken) {
                         true
                     } else {
                         cur.isServerConnected
                     },
                     syncStatusMessage = formattedMsg,
+                    statusBanner = when {
+                        !succeeded && !silent -> "Sync failed: $formattedMsg"
+                        else -> cur.statusBanner
+                    },
                 )
             }
         }
@@ -837,7 +959,12 @@ class MenuViewModel(
     fun forceBootstrapResync() {
         val trigger = syncTrigger
         if (trigger == null) {
-            _uiState.update { it.copy(syncStatusMessage = "Sync unavailable on this platform") }
+            _uiState.update {
+                it.copy(
+                    syncStatusMessage = "Sync unavailable on this platform",
+                    statusBanner = "Sync unavailable on this platform",
+                )
+            }
             return
         }
         val state = _uiState.value
@@ -861,21 +988,24 @@ class MenuViewModel(
         scope.launch {
             userSettingsRepository?.resetSyncCursorForBootstrap()
             val result = trigger.runSyncNow()
+            lastAutoSyncAtUtc = clockUtcMs()
             refreshLocalDbSize()
             _uiState.update { cur ->
                 val succeeded = result.isSuccess
+                val formattedMsg = result.fold(
+                    onSuccess = { msg -> normalizeSyncSuccessMessage(msg) },
+                    onFailure = { err -> err.message ?: "Resync failed" },
+                )
                 cur.copy(
                     syncInProgress = false,
-                    healthCheckOk = if (succeeded) true else cur.healthCheckOk,
+                    healthCheckOk = if (succeeded) true else false,
                     isServerConnected = if (succeeded && cur.serverBaseUrl.isNotBlank() && cur.hasStoredToken) {
                         true
                     } else {
                         cur.isServerConnected
                     },
-                    syncStatusMessage = result.fold(
-                        onSuccess = { msg -> normalizeSyncSuccessMessage(msg) },
-                        onFailure = { err -> err.message ?: "Full resync failed" },
-                    ),
+                    syncStatusMessage = formattedMsg,
+                    statusBanner = if (!succeeded) "Resync failed: $formattedMsg" else "Resync complete",
                 )
             }
         }

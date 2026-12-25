@@ -5,22 +5,16 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -30,11 +24,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.hyder.tudu.core.designsystem.AppTheme
-import com.hyder.tudu.core.designsystem.PillAnimationPreset
 import com.hyder.tudu.core.designsystem.TuduButton
 import com.hyder.tudu.core.designsystem.TuduButtonStyle
 import com.hyder.tudu.core.designsystem.TuduDropdown
-import com.hyder.tudu.core.designsystem.TuduFloatingSheetModal
 import com.hyder.tudu.core.designsystem.TuduIcon
 import com.hyder.tudu.core.designsystem.TuduIconGlyph
 import com.hyder.tudu.core.designsystem.TuduMatteCard
@@ -43,170 +35,17 @@ import com.hyder.tudu.core.designsystem.TuduPillSize
 import com.hyder.tudu.core.designsystem.TuduPillVariant
 import com.hyder.tudu.core.designsystem.TuduSwitch
 import com.hyder.tudu.core.designsystem.tabular
-import com.hyder.tudu.core.designsystem.verticalScrollFadeMask
 import com.hyder.tudu.data.CORE_SPEND_CATEGORIES
 import com.hyder.tudu.shared.CurrencyCode
 import com.hyder.tudu.shared.MoneyFormatter
 import com.hyder.tudu.shared.Temporal
-import com.hyder.tudu.tactile.compose.motion.TuduRollingNumberText
 import kotlin.math.roundToInt
 
 /**
- * Full-screen dimmed backdrop + bottom-anchored Liquid Glass sheet for reviewing:
- * 1. Possible Duplicates / Review Pairs (side-by-side CIBC vs. Google Wallet diff cards).
- * 2. Pending Captures (with inline category assignment, large-purchase badge, and 1-tap Approve/Exclude/Dismiss).
+ * Reusable Pending Review cards rendered inline by [SpendPendingScreen]:
+ * - [ReviewPairDiffCard]: side-by-side CIBC vs. Google Wallet duplicate review card.
+ * - [PendingCaptureCard]: 1-tap category, exclude, merchant rule & Approve/Dismiss card.
  */
-@Composable
-fun PendingInboxSheet(
-    pendingCount: Int,
-    reviewPairs: List<PendingReviewPairItem>,
-    pendingItems: List<SpendTransactionItem>,
-    onApproveAll: () -> Unit,
-    onRefresh: () -> Unit,
-    onMergePair: (String) -> Unit,
-    onKeepBothPair: (String) -> Unit,
-    onDismissPair: (String) -> Unit,
-    onApproveItem: (txIdBytes: ByteArray, category: String?, isExcludedLarge: Boolean?, saveMerchantRule: Boolean) -> Unit,
-    onDismissItem: (txIdBytes: ByteArray) -> Unit,
-    onClose: () -> Unit,
-) {
-    val colors = AppTheme.colors
-    val listState = rememberLazyListState()
-
-    TuduFloatingSheetModal(
-        onDismiss = onClose,
-        maxHeightFraction = 0.88f,
-    ) {
-            // Header Row: "Pending Review (N)" + 1-tap "Approve All" + Close
-            var previousPendingCount by remember { mutableIntStateOf(pendingCount) }
-            val pendingRollDirection = pendingCount.compareTo(previousPendingCount)
-            SideEffect { previousPendingCount = pendingCount }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        BasicText(
-                            text = "Pending Review (",
-                            style = AppTheme.typography.headlineMd.tabular().copy(color = colors.textPrimary),
-                        )
-                        TuduRollingNumberText(
-                            value = pendingCount.toString(),
-                            numericDirection = pendingRollDirection,
-                            style = AppTheme.typography.headlineMd,
-                            color = colors.textPrimary,
-                        )
-                        BasicText(
-                            text = ")",
-                            style = AppTheme.typography.headlineMd.tabular().copy(color = colors.textPrimary),
-                        )
-                    }
-                    BasicText(
-                        text = "Review captures & duplicate pairs before posting",
-                        style = AppTheme.typography.labelMd.copy(color = colors.textMuted),
-                    )
-                }
-                TuduPill(
-                    onClick = onClose,
-                    size = TuduPillSize.MD,
-                    variant = TuduPillVariant.GLASS,
-                    label = "Done",
-                    animationPreset = PillAnimationPreset.POP,
-                )
-            }
-
-            // Action Bar: Approve All + Refresh
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                TuduButton(
-                    text = "Approve All",
-                    style = TuduButtonStyle.PRIMARY_MONOCHROME,
-                    leadingGlyph = TuduIconGlyph.CHECK,
-                    enabled = pendingItems.isNotEmpty(),
-                    onClick = onApproveAll,
-                    modifier = Modifier.weight(1f),
-                )
-                TuduButton(
-                    text = "Refresh",
-                    style = TuduButtonStyle.SECONDARY_GLASS,
-                    leadingGlyph = TuduIconGlyph.SYNC,
-                    onClick = onRefresh,
-                )
-            }
-
-            LazyColumn(
-                state = listState,
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .verticalScrollFadeMask(lazyListState = listState),
-                contentPadding = PaddingValues(bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                if (reviewPairs.isEmpty() && pendingItems.isEmpty()) {
-                    item(key = "inbox_empty") {
-                        TuduMatteCard(containerColor = colors.bgSurfaceLow) {
-                            BasicText(
-                                text = "Inbox is clear",
-                                style = AppTheme.typography.titleMd.copy(color = colors.textPrimary),
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            BasicText(
-                                text = "Captured CIBC, Google Wallet, and CSV imports will appear here for calm 1-tap approval.",
-                                style = AppTheme.typography.bodySm.copy(color = colors.textSecondary),
-                            )
-                        }
-                    }
-                }
-
-                // Section 1: Possible Duplicates / Review Pairs
-                if (reviewPairs.isNotEmpty()) {
-                    item(key = "section_pairs_header") {
-                        BasicText(
-                            text = "POSSIBLE DUPLICATES (${reviewPairs.size})",
-                            style = AppTheme.typography.labelSm.tabular().copy(color = colors.textMuted),
-                        )
-                    }
-
-                    items(reviewPairs, key = { "pair_${it.pairId}" }) { pair ->
-                        ReviewPairDiffCard(
-                            pair = pair,
-                            onMerge = { onMergePair(pair.pairId) },
-                            onKeepBoth = { onKeepBothPair(pair.pairId) },
-                            onDismiss = { onDismissPair(pair.pairId) },
-                        )
-                    }
-                }
-
-                // Section 2: Pending Captures
-                if (pendingItems.isNotEmpty()) {
-                    item(key = "section_pending_header") {
-                        BasicText(
-                            text = "PENDING CAPTURES (${pendingItems.size})",
-                            style = AppTheme.typography.labelSm.tabular().copy(color = colors.textMuted),
-                            modifier = Modifier.padding(top = if (reviewPairs.isNotEmpty()) 4.dp else 0.dp),
-                        )
-                    }
-
-                    items(pendingItems, key = { "pending_${it.idHex}" }) { item ->
-                        PendingCaptureCard(
-                            item = item,
-                            onApprove = { cat, exclude, saveRule ->
-                                onApproveItem(item.idBytes, cat, exclude, saveRule)
-                            },
-                            onDismiss = { onDismissItem(item.idBytes) },
-                        )
-                    }
-                }
-            }
-    }
-}
-
 @Composable
 internal fun ReviewPairDiffCard(
     pair: PendingReviewPairItem,

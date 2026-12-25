@@ -239,11 +239,7 @@ fun FloatingBottomNavBar(
         }
     }
 
-    val safeSizeSpec: FiniteAnimationSpec<IntSize> = if (reducedMotion) {
-        snap()
-    } else {
-        spring(dampingRatio = 1.0f, stiffness = dockConfig.collapseSpring.stiffness)
-    }
+    val safeSizeSpec: FiniteAnimationSpec<IntSize> = dockConfig.sizeSpring.toComposeSpec(reducedMotion)
     val expandFloatSpec = dockConfig.expandSpring.toComposeSpec<Float>(reducedMotion)
     val collapseFloatSpec = dockConfig.collapseSpring.toComposeSpec<Float>(reducedMotion)
     val fadeFloatSpec = dockConfig.fadeSpring.toComposeSpec<Float>(reducedMotion)
@@ -279,9 +275,10 @@ fun FloatingBottomNavBar(
             !hasConcentricSheet || sheetMorphProgressState.value < 0.52f
         }
     }
-    val enableComposerEdgeBlur by remember(hasConcentricSheet) {
+    var isMorphResizing by remember { mutableStateOf(false) }
+    val enableComposerEdgeBlur by remember(hasConcentricSheet, isMorphResizing) {
         derivedStateOf {
-            hasConcentricSheet && sheetMorphProgressState.value >= 0.99f
+            hasConcentricSheet && !isMorphResizing && sheetMorphProgressState.value >= 0.99f
         }
     }
 
@@ -355,6 +352,7 @@ fun FloatingBottomNavBar(
                 shellShape = sheetShape,
                 closedCornerRadius = navHeightDp / 2,
                 openCornerRadius = TactileTokens.RadiusDp.sheetOuter.dp,
+                onResizingChanged = { resizing -> isMorphResizing = resizing },
                 shellBackground = {
                     // Root backdrop behind the composer is already blurred and dimmed in TuduApp;
                     // skipping a second full-sheet live slice re-blur (matching TuduFloatingSheetModal)
@@ -655,11 +653,7 @@ private fun FloatingNavPill(
     // Keep normal 56dp dock height inside composer sheets so its 28dp radius concentrically
     // hugs the 36dp sheetOuter curve with 8dp inset across every composer universally.
     val navHeight = TactileTokens.SpacingDp.dockNavHeight.dp
-    val safeSizeSpec: FiniteAnimationSpec<IntSize> = if (reducedMotion) {
-        snap()
-    } else {
-        spring(dampingRatio = 1.0f, stiffness = dockConfig.collapseSpring.stiffness)
-    }
+    val safeSizeSpec: FiniteAnimationSpec<IntSize> = dockConfig.sizeSpring.toComposeSpec(reducedMotion)
     val internalPadding = TactileTokens.SpacingDp.dockInternalPadding.dp
     val tabSize = resolveIconOnlyTabSize(navHeight = navHeight, internalPadding = internalPadding)
     val padLeftPx = with(density) { internalPadding.toPx() }

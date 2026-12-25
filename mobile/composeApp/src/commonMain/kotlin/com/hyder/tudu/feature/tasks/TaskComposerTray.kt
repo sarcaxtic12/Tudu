@@ -2,8 +2,6 @@ package com.hyder.tudu.feature.tasks
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FiniteAnimationSpec
-import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -38,10 +36,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.layout.boundsInRoot
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -55,6 +50,7 @@ import com.hyder.tudu.core.designsystem.PillAnimationPreset
 import com.hyder.tudu.core.designsystem.TuduChipFlowRow
 import com.hyder.tudu.core.designsystem.TuduDatePickerField
 import com.hyder.tudu.core.designsystem.TuduDestructivePill
+import com.hyder.tudu.core.designsystem.TuduDoublePillDropdown
 import com.hyder.tudu.core.designsystem.TuduDoublePillSelector
 import com.hyder.tudu.core.designsystem.TuduDropdown
 import com.hyder.tudu.core.designsystem.TuduIcon
@@ -66,7 +62,6 @@ import com.hyder.tudu.core.designsystem.TuduSubtaskConnectorRow
 import com.hyder.tudu.core.designsystem.TuduTagChip
 import com.hyder.tudu.core.designsystem.TuduTextField
 import com.hyder.tudu.core.designsystem.TuduTimePickerField
-import com.hyder.tudu.core.designsystem.liquidGlassSurface
 import com.hyder.tudu.core.designsystem.pillMotionFeedback
 import com.hyder.tudu.core.designsystem.tabular
 import com.hyder.tudu.shared.RecurrenceEndMode
@@ -77,9 +72,6 @@ import com.hyder.tudu.shared.TaskPriority
 import com.hyder.tudu.tactile.compose.motion.LocalTactileReducedMotion
 import com.hyder.tudu.tactile.compose.motion.LocalTuduAnimationEngine
 import com.hyder.tudu.tactile.compose.motion.toComposeSpec
-import com.hyder.tudu.tactile.compose.overlay.TuduAnchoredDropdownOverlay
-import com.hyder.tudu.tactile.compose.shape.ProvideConcentricContainerRadius
-import com.hyder.tudu.tactile.tokens.TactileTokens
 
 private val FOCUS_PRESET_MINUTES = listOf(15, 25, 45, 60)
 
@@ -159,16 +151,10 @@ fun TaskComposerCard(
     modifier: Modifier = Modifier,
 ) {
     val colors = AppTheme.colors
-    val reducedMotion = LocalTactileReducedMotion.current || AppTheme.motion.reducedMotion
+    val reducedMotion = LocalTactileReducedMotion.current
     val dockMotion = LocalTuduAnimationEngine.current.dockComposer
     val dockFadeSpec = dockMotion.fadeSpring.toComposeSpec<Float>(reducedMotion)
-    val expandShrinkSpec: FiniteAnimationSpec<IntSize> = if (reducedMotion) {
-        snap()
-    } else {
-        spring(dampingRatio = 1.0f, stiffness = dockMotion.collapseSpring.stiffness)
-    }
-    var priorityMenuOpen by remember { mutableStateOf(false) }
-    var priorityAnchorBounds by remember { mutableStateOf(Rect.Zero) }
+    val expandShrinkSpec: FiniteAnimationSpec<IntSize> = dockMotion.sizeSpring.toComposeSpec(reducedMotion)
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -188,8 +174,8 @@ fun TaskComposerCard(
             )
             AnimatedVisibility(
                 visible = state.canSubmit,
-                enter = fadeIn(),
-                exit = fadeOut(),
+                enter = fadeIn(animationSpec = dockFadeSpec),
+                exit = fadeOut(animationSpec = dockFadeSpec),
             ) {
                 TuduPill(
                     onClick = onSubmit,
@@ -201,97 +187,36 @@ fun TaskComposerCard(
             }
         }
 
-        // 2-col TuduDoublePillSelector: Priority + Options (Basic ⇅ Advanced)
+        // 2-col TuduDoublePillSelector: Priority (zero-recomposition TuduDoublePillDropdown) + Options (Basic <-> Advanced)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .onGloballyPositioned { coords ->
-                        if (coords.isAttached) {
-                            val bounds = coords.boundsInRoot()
-                            if (priorityAnchorBounds != bounds) {
-                                priorityAnchorBounds = bounds
-                            }
-                        }
-                    },
-            ) {
-                val (pBg, pFg) = when (state.priority) {
-                    TaskPriority.HIGH -> colors.priorityContainer to colors.priorityAccent
-                    TaskPriority.MEDIUM -> colors.slateContainer to colors.slateFocus
-                    TaskPriority.NONE -> null to null
-                }
-                TuduDoublePillSelector(
-                    label = "Priority",
-                    value = state.priority.label,
-                    onClick = { priorityMenuOpen = !priorityMenuOpen },
-                    isCycle = false,
-                    valueContainerColor = pBg,
-                    valueContentColor = pFg,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                if (priorityMenuOpen && priorityAnchorBounds != Rect.Zero) {
-                    TuduAnchoredDropdownOverlay(
-                        anchorBoundsInRoot = priorityAnchorBounds,
-                        onDismissRequest = { priorityMenuOpen = false },
-                    ) {
-                        ProvideConcentricContainerRadius(TactileTokens.RadiusDp.popover.dp) {
-                            Column(
-                                modifier = Modifier
-                                    .width(176.dp)
-                                    .liquidGlassSurface(
-                                        shape = AppTheme.shapes.popover,
-                                        baseColor = colors.bgSurface2.copy(alpha = 0.90f),
-                                        rimColor = colors.borderOutline,
-                                        blurRadius = AppTheme.spacing.dockGlassBlurRadius,
-                                        cornerRadius = TactileTokens.RadiusDp.popover.dp,
-                                    )
-                                    .padding(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(2.dp),
-                            ) {
-                            listOf(TaskPriority.NONE, TaskPriority.MEDIUM, TaskPriority.HIGH).forEach { tier ->
-                                val selected = state.priority == tier
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .defaultMinSize(minHeight = 42.dp)
-                                        .clip(AppTheme.shapes.subCard)
-                                        .background(
-                                            if (selected) colors.bgSurface3 else colors.bgSurface2.copy(alpha = 0f),
-                                            AppTheme.shapes.subCard,
-                                        )
-                                        .clickable {
-                                            priorityMenuOpen = false
-                                            onUpdateState { it.copy(priority = tier) }
-                                        }
-                                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    BasicText(
-                                        text = tier.label,
-                                        style = AppTheme.typography.bodyMd.copy(
-                                            color = when {
-                                                tier == TaskPriority.HIGH -> colors.priorityAccent
-                                                tier == TaskPriority.MEDIUM -> colors.slateFocus
-                                                selected -> colors.textPrimary
-                                                else -> colors.textSecondary
-                                            },
-                                        ),
-                                    )
-                                    if (selected) {
-                                        TuduIcon(glyph = TuduIconGlyph.CHECK, tint = colors.textPrimary, size = 14.dp)
-                                    }
-                                }
-                            }
-                            }
-                        }
-                    }
-                }
+            val (pBg, pFg) = when (state.priority) {
+                TaskPriority.HIGH -> colors.priorityContainer to colors.priorityAccent
+                TaskPriority.MEDIUM -> colors.slateContainer to colors.slateFocus
+                TaskPriority.NONE -> null to null
             }
+            TuduDoublePillDropdown(
+                label = "Priority",
+                selected = state.priority,
+                options = listOf(TaskPriority.NONE, TaskPriority.MEDIUM, TaskPriority.HIGH),
+                valueLabel = { it.label },
+                onSelect = { tier -> onUpdateState { it.copy(priority = tier) } },
+                valueContainerColor = pBg,
+                valueContentColor = pFg,
+                optionTextColor = { tier, selected ->
+                    when {
+                        tier == TaskPriority.HIGH -> colors.priorityAccent
+                        tier == TaskPriority.MEDIUM -> colors.slateFocus
+                        selected -> colors.textPrimary
+                        else -> colors.textSecondary
+                    }
+                },
+                popoverWidth = 176.dp,
+                modifier = Modifier.weight(1f),
+            )
 
             TuduDoublePillSelector(
                 label = "Options",
@@ -369,7 +294,11 @@ fun TaskComposerCard(
                     }
 
                     // Screen 05: Custom offset + unit + Repeat selector when Custom is selected
-                    AnimatedVisibility(visible = state.reminderPreset == ReminderPreset.CUSTOM) {
+                    AnimatedVisibility(
+                        visible = state.reminderPreset == ReminderPreset.CUSTOM,
+                        enter = expandVertically(animationSpec = expandShrinkSpec) + fadeIn(animationSpec = dockFadeSpec),
+                        exit = shrinkVertically(animationSpec = expandShrinkSpec) + fadeOut(animationSpec = dockFadeSpec),
+                    ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -405,11 +334,9 @@ fun TaskComposerCard(
         }
 
         // D2 Advanced & Edit Mode Content (Stitch screens 06, 11, 12)
-        AnimatedVisibility(
-            visible = state.isFullHeight,
-            enter = expandVertically(animationSpec = expandShrinkSpec) + fadeIn(animationSpec = dockFadeSpec),
-            exit = shrinkVertically(animationSpec = expandShrinkSpec) + fadeOut(animationSpec = dockFadeSpec),
-        ) {
+        // Height morph is owned solely by TuduBottomAnchoredMorphLayout (zero competing
+        // expandVertically relayout fight during Basic <-> Advanced transitions).
+        if (state.isFullHeight) {
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -489,7 +416,11 @@ fun TaskComposerCard(
                         fillWidth = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    AnimatedVisibility(visible = state.reminderPreset == ReminderPreset.CUSTOM) {
+                    AnimatedVisibility(
+                        visible = state.reminderPreset == ReminderPreset.CUSTOM,
+                        enter = expandVertically(animationSpec = expandShrinkSpec) + fadeIn(animationSpec = dockFadeSpec),
+                        exit = shrinkVertically(animationSpec = expandShrinkSpec) + fadeOut(animationSpec = dockFadeSpec),
+                    ) {
                         CustomReminderOffsetRow(
                             value = state.reminderCustomValue,
                             unit = state.reminderCustomUnit,
@@ -851,8 +782,6 @@ private fun CustomReminderOffsetRow(
 ) {
     val colors = AppTheme.colors
     var textValue by remember(value) { mutableStateOf(value.toString()) }
-    var unitMenuOpen by remember { mutableStateOf(false) }
-    var unitAnchorBounds by remember { mutableStateOf(Rect.Zero) }
 
     Row(
         modifier = modifier
@@ -878,83 +807,18 @@ private fun CustomReminderOffsetRow(
             cursorBrush = SolidColor(colors.textPrimary),
             modifier = Modifier.width(34.dp),
         )
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .onGloballyPositioned { coords ->
-                    if (coords.isAttached) {
-                        val bounds = coords.boundsInRoot()
-                        if (unitAnchorBounds != bounds) {
-                            unitAnchorBounds = bounds
-                        }
-                    }
-                },
-        ) {
-            TuduPill(
-                onClick = { unitMenuOpen = !unitMenuOpen },
-                size = TuduPillSize.SM,
-                variant = TuduPillVariant.GHOST,
-                label = "${unit.label} before",
-                trailingGlyph = TuduIconGlyph.CHEVRON_DOWN,
-                fillWidth = true,
-                spreadContent = true,
-                compactVerticalApron = true,
-                selected = unitMenuOpen,
-            )
-            if (unitMenuOpen && unitAnchorBounds != Rect.Zero) {
-                TuduAnchoredDropdownOverlay(
-                    anchorBoundsInRoot = unitAnchorBounds,
-                    onDismissRequest = { unitMenuOpen = false },
-                ) {
-                    ProvideConcentricContainerRadius(TactileTokens.RadiusDp.popover.dp) {
-                        Column(
-                            modifier = Modifier
-                                .width(156.dp)
-                                .liquidGlassSurface(
-                                    shape = AppTheme.shapes.popover,
-                                    baseColor = colors.bgSurface2.copy(alpha = 0.90f),
-                                    rimColor = colors.borderOutline,
-                                    blurRadius = AppTheme.spacing.dockGlassBlurRadius,
-                                    cornerRadius = TactileTokens.RadiusDp.popover.dp,
-                                )
-                                .padding(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                        ) {
-                        ReminderOffsetUnit.entries.forEach { option ->
-                            val isSelected = option == unit
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .defaultMinSize(minHeight = 40.dp)
-                                    .clip(AppTheme.shapes.subCard)
-                                    .background(
-                                        if (isSelected) colors.bgSurface3 else colors.bgSurface2.copy(alpha = 0f),
-                                        AppTheme.shapes.subCard,
-                                    )
-                                    .clickable(role = Role.Button) {
-                                        unitMenuOpen = false
-                                        onUnitChange(option)
-                                    }
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                BasicText(
-                                    text = "${option.label} before",
-                                    style = AppTheme.typography.bodyMd.copy(
-                                        color = if (isSelected) colors.textPrimary else colors.textSecondary,
-                                    ),
-                                )
-                                if (isSelected) {
-                                    TuduIcon(glyph = TuduIconGlyph.CHECK, tint = colors.textPrimary, size = 14.dp)
-                                }
-                            }
-                        }
-                        }
-                    }
-                }
-            }
-        }
+        TuduDropdown(
+            selected = unit,
+            options = ReminderOffsetUnit.entries,
+            optionLabel = { "${it.label} before" },
+            onSelect = { chosen -> if (chosen != null) onUnitChange(chosen) },
+            size = TuduPillSize.SM,
+            variant = TuduPillVariant.GHOST,
+            openUpward = true,
+            fillWidth = true,
+            popoverWidth = 156.dp,
+            modifier = Modifier.weight(1f),
+        )
     }
 }
 

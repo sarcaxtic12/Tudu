@@ -36,9 +36,9 @@ import com.hyder.tudu.core.designsystem.TuduPill
 import com.hyder.tudu.core.designsystem.TuduPillSize
 import com.hyder.tudu.core.designsystem.TuduPillVariant
 import com.hyder.tudu.core.designsystem.tabular
-import com.hyder.tudu.core.designsystem.verticalScrollFadeMask
 import com.hyder.tudu.data.TaskItem
 import com.hyder.tudu.shared.TaskLifecycleEngine
+import com.hyder.tudu.tactile.compose.glass.curvedScrollEdgeFade
 import kotlin.math.max
 
 /**
@@ -94,12 +94,12 @@ fun TaskArchiveSheet(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .verticalScrollFadeMask(lazyListState = listState),
+                    .curvedScrollEdgeFade(lazyListState = listState),
                 contentPadding = PaddingValues(bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 if (localArchivedTasks.isEmpty() && remoteItems.isEmpty()) {
-                    item {
+                    item(key = "archive_empty", contentType = "empty") {
                         TuduMatteCard {
                             BasicText(
                                 text = "No archived tasks yet",
@@ -113,21 +113,21 @@ fun TaskArchiveSheet(
                         }
                     }
                 } else {
-                    items(localArchivedTasks, key = { "local_${it.id}" }) { task ->
+                    items(localArchivedTasks, key = { "local_${it.id}" }, contentType = { "local_task" }) { task ->
                         ArchivedTaskCalibrationCard(task = task)
                     }
                 }
 
                 // Remote >90-day ArchivePager section
                 if (remoteItems.isNotEmpty()) {
-                    item {
+                    item(key = "archive_remote_header", contentType = "section_header") {
                         BasicText(
                             text = "SERVER HISTORY (>90 DAYS)",
                             style = AppTheme.typography.labelSm.copy(color = colors.textMuted),
                             modifier = Modifier.padding(top = 8.dp),
                         )
                     }
-                    items(remoteItems, key = { "remote_${it.id}" }) { remote ->
+                    items(remoteItems, key = { "remote_${it.id}" }, contentType = { "remote_task" }) { remote ->
                         TuduMatteCard(containerColor = colors.bgSurfaceLow) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -150,7 +150,7 @@ fun TaskArchiveSheet(
                     }
                 }
 
-                item {
+                item(key = "archive_footer", contentType = "footer") {
                     Column(
                         modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,

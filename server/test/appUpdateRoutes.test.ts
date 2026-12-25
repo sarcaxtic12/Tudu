@@ -115,6 +115,9 @@ describe('In-app update routes (/api/v1/app/*)', () => {
       notes: 'In-app updates support.',
     });
     expect(Array.isArray(metaRes.body.changelogs)).toBe(true);
+    expect(metaRes.body.changelogs.length).toBeGreaterThan(3);
+    // Ensures releases.json entries (e.g. 0.12.8) are surfaced instead of only stale CHANGELOG.md
+    expect(metaRes.body.changelogs[0].version).toMatch(/^0\.\d+\.\d+$/);
 
     const apkRes = await request(app)
       .get('/api/v1/app/latest-release/apk')

@@ -2,8 +2,6 @@ package com.hyder.tudu.app
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.snap
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -23,12 +21,15 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -37,23 +38,16 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.RenderEffect
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.hyder.tudu.core.designsystem.AppTheme
 import com.hyder.tudu.core.designsystem.FloatingBottomNavBar
-import com.hyder.tudu.core.designsystem.LocalGlassBackdropLayer
 import com.hyder.tudu.core.designsystem.LocalTuduHaptics
 import com.hyder.tudu.core.designsystem.PillAnimationPreset
 import com.hyder.tudu.core.designsystem.TuduChip
@@ -88,7 +82,6 @@ import com.hyder.tudu.feature.menu.MenuUpdatesScreen
 import com.hyder.tudu.feature.settings.RawNotificationLogSheet
 import com.hyder.tudu.feature.spend.BudgetCustomizationSheet
 import com.hyder.tudu.feature.spend.MonthEndSettlementSheet
-import com.hyder.tudu.feature.spend.PendingInboxSheet
 import com.hyder.tudu.feature.spend.SpendComposerCard
 import com.hyder.tudu.feature.spend.SpendComposerDraft
 import com.hyder.tudu.feature.spend.SpendComposerExcludeFooterButton
@@ -114,10 +107,11 @@ import com.hyder.tudu.shared.TaskPriority
 import com.hyder.tudu.tactile.compose.glass.GlassClarity
 import com.hyder.tudu.tactile.compose.glass.GlassRenderTier
 import com.hyder.tudu.tactile.compose.glass.LocalLiquidGlassBackdropState
-import com.hyder.tudu.tactile.compose.glass.createPlatformBlurRenderEffect
+import com.hyder.tudu.tactile.compose.glass.curvedScrollEdgeFade
 import com.hyder.tudu.tactile.compose.glass.liquidGlassBackdrop
+import com.hyder.tudu.tactile.compose.glass.liquidGlassBackdropBlur
 import com.hyder.tudu.tactile.compose.glass.rememberLiquidGlassBackdropState
-import com.hyder.tudu.tactile.compose.glass.resolveAdaptiveGlassBlurRadiusPx
+import com.hyder.tudu.tactile.compose.glass.rememberScrollNotifier
 import com.hyder.tudu.tactile.compose.motion.LocalTuduAnimationEngine
 import com.hyder.tudu.tactile.compose.motion.toComposeSpec
 import com.hyder.tudu.tactile.compose.overlay.LocalTuduModalOverlayHost
@@ -126,34 +120,7 @@ import com.hyder.tudu.tactile.compose.overlay.rememberTuduModalOverlayController
 import com.hyder.tudu.tactile.haptics.NoOpTactileHapticsEngine
 import com.hyder.tudu.tactile.haptics.TactileHapticsEngine
 import kotlinx.coroutines.delay
-import kotlin.math.abs
 import kotlin.math.roundToInt
-
-private class CachedBackdropBlurHolder(
-    private val edgeTreatmentClamp: Boolean,
-) {
-    private var lastRadiusPx: Float = -1f
-    private var cachedEffect: RenderEffect? = null
-
-    fun get(radiusPx: Float): RenderEffect? {
-        if (radiusPx <= 0.5f) {
-            if (lastRadiusPx != 0f) {
-                lastRadiusPx = 0f
-                cachedEffect = null
-            }
-            return null
-        }
-        if (cachedEffect != null && abs(lastRadiusPx - radiusPx) < 0.5f) {
-            return cachedEffect
-        }
-        lastRadiusPx = radiusPx
-        cachedEffect = createPlatformBlurRenderEffect(
-            blurRadiusPx = radiusPx,
-            edgeTreatmentClamp = edgeTreatmentClamp,
-        )
-        return cachedEffect
-    }
-}
 
 private enum class ActiveComposer {
     NONE,
@@ -168,7 +135,7 @@ fun TuduApp(
     supportsGlassBlur: Boolean = true,
     onResolvedDarkThemeChanged: (Boolean) -> Unit = {},
     tactileHaptics: TactileHapticsEngine = NoOpTactileHapticsEngine,
-    @Suppress("UNUSED_PARAMETER") appUpdateBridge: AppUpdateBridge = NoOpAppUpdateBridge,
+    appUpdateBridge: AppUpdateBridge = controller.dependencies.appUpdateBridge,
     resolveGlassRenderTier: @Composable (GlassClarity, Boolean) -> GlassRenderTier = { clarity, reduced ->
         if (reduced || clarity == GlassClarity.SOLID) {
             GlassRenderTier.STATIC_MATTE
@@ -193,6 +160,15 @@ fun TuduApp(
     var selectedTab by remember { mutableStateOf(TuduTab.TASKS) }
     var activeComposer by remember { mutableStateOf(ActiveComposer.NONE) }
     var spendDraft by remember { mutableStateOf(SpendComposerDraft()) }
+    // Snapshot the active composer state while open so closing morph animations never flash
+    // reset state (e.g. "Edit task" flipping to "New task" when Save resets TasksViewModel).
+    var lastOpenTaskComposerState by remember { mutableStateOf(tasksState.composerState) }
+    var lastOpenSpendDraft by remember { mutableStateOf(spendDraft) }
+    if (activeComposer == ActiveComposer.TASK) {
+        lastOpenTaskComposerState = tasksState.composerState
+    } else if (activeComposer == ActiveComposer.SPEND) {
+        lastOpenSpendDraft = spendDraft
+    }
 
     val scrollCollapse = rememberDockScrollCollapseState()
 
@@ -315,30 +291,14 @@ fun TuduApp(
             LocalTuduHaptics provides tuduHaptics,
             LocalLiquidGlassBackdropState provides backdropState,
             LocalTuduModalOverlayHost provides modalOverlayController,
-            LocalGlassBackdropLayer provides backdropState.layer,
         ) {
             val colors = AppTheme.colors
-            val motion = AppTheme.motion
             val animationEngine = LocalTuduAnimationEngine.current
             val isComposerOpen = activeComposer != ActiveComposer.NONE
             val isOnMenuSubpage = selectedTab == TuduTab.MENU && menuState.currentRoute != MenuRoute.ROOT
             val isSubpageOpen = isOnMenuSubpage || spendState.isSpendSettingsOpen
             val hasBlockingOverlay = isComposerOpen || modalOverlayController.hasDimmedOverlay
-            val currentHasBlockingOverlay by rememberUpdatedState(hasBlockingOverlay)
-            val backdropScrollNotifier = remember(backdropState) {
-                object : NestedScrollConnection {
-                    override fun onPostScroll(
-                        consumed: Offset,
-                        available: Offset,
-                        source: NestedScrollSource,
-                    ): Offset {
-                        if (consumed != Offset.Zero && !currentHasBlockingOverlay) {
-                            backdropState.notifyContentChanged()
-                        }
-                        return Offset.Zero
-                    }
-                }
-            }
+            val backdropScrollNotifier = backdropState.rememberScrollNotifier(isBlocked = hasBlockingOverlay)
 
             val pagerState = rememberPagerState(
                 initialPage = selectedTab.ordinal,
@@ -365,26 +325,7 @@ fun TuduApp(
             }
 
             val modalBlurTarget = AppTheme.spacing.modalBackdropBlurRadius
-            val backdropBlurRadiusState = animateDpAsState(
-                targetValue = if (hasBlockingOverlay && supportsGlassBlur && !menuState.reducedTransparency) {
-                    modalBlurTarget
-                } else {
-                    0.dp
-                },
-                animationSpec = animationEngine.popups.scrimAlphaSpring.toComposeSpec(menuState.reducedMotion),
-                label = "backdropBlurRadius",
-            )
-            val dockBlurRadiusState = animateDpAsState(
-                targetValue = if (modalOverlayController.hasDimmedOverlay && supportsGlassBlur && !menuState.reducedTransparency) {
-                    modalBlurTarget
-                } else {
-                    0.dp
-                },
-                animationSpec = animationEngine.popups.scrimAlphaSpring.toComposeSpec(menuState.reducedMotion),
-                label = "dockBlurRadius",
-            )
-            val viewportBlurCache = remember { CachedBackdropBlurHolder(edgeTreatmentClamp = true) }
-            val dockBlurCache = remember { CachedBackdropBlurHolder(edgeTreatmentClamp = false) }
+            val blurAllowed = supportsGlassBlur && !menuState.reducedTransparency
 
             Box(
                 modifier = Modifier
@@ -394,20 +335,17 @@ fun TuduApp(
                     .nestedScroll(scrollCollapse.nestedScrollConnection),
             ) {
             // Active Tab Viewport & Full-Screen Subpages:
-            // Draw-phase RenderEffect blur wraps OUTSIDE liquidGlassBackdrop so opening/closing
-            // popups never recomposes TuduApp and never double-blurs inside the recorded backdrop layer,
-            // while keeping live timers and modal-triggered list updates continuously refreshed.
+            // Engine-level draw-phase RenderEffect blur wraps OUTSIDE liquidGlassBackdrop so
+            // opening/closing popups never recomposes TuduApp and never double-blurs recorded slices.
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .graphicsLayer {
-                        val blurPx = resolveAdaptiveGlassBlurRadiusPx(
-                            requestedBlurDp = backdropBlurRadiusState.value.value,
-                            density = density,
-                            tier = resolvedTier,
-                        )
-                        renderEffect = viewportBlurCache.get(blurPx)
-                    }
+                    .liquidGlassBackdropBlur(
+                        active = hasBlockingOverlay,
+                        blurRadius = modalBlurTarget,
+                        enabled = blurAllowed,
+                        edgeTreatmentClamp = true,
+                    )
                     .liquidGlassBackdrop(
                         state = backdropState,
                         canvasColor = colors.bgCanvas,
@@ -657,7 +595,6 @@ fun TuduApp(
                         )
                         MenuRoute.SERVER_CONTROLS -> MenuServerControlsScreen(
                             state = menuState,
-                            onRefresh = { menuViewModel.refreshServerHealth() },
                             onRefreshServerHealth = { silent -> menuViewModel.refreshServerHealth(silent = silent) },
                             onSetRefreshIntervalSeconds = { menuViewModel.setServerRefreshIntervalSeconds(it) },
                             onSetFanSpeed = { menuViewModel.setServerFanSpeed(it) },
@@ -698,8 +635,6 @@ fun TuduApp(
                             onOpenExactAlarms = { menuViewModel.openExactAlarmSettings() },
                             onRequestNotifications = { menuViewModel.requestNotificationsPermission() },
                             onOpenBatteryOptimization = { menuViewModel.openBatteryOptimizationSettings() },
-                            onCheckForUpdates = { menuViewModel.checkForUpdates(manual = true) },
-                            onInstallUpdate = { menuViewModel.installAvailableUpdate(appUpdateBridge) },
                             onBack = { menuViewModel.navigateBack() },
                         )
                         MenuRoute.UPDATES -> MenuUpdatesScreen(
@@ -850,7 +785,7 @@ fun TuduApp(
             }
 
             // Subtle frosted scrim behind the open composer card (tappable to dismiss)
-            val composerScrimFadeSpec = if (motion.reducedMotion) snap() else motion.effectsFast
+            val composerScrimFadeSpec = animationEngine.dockComposer.fadeSpring.toComposeSpec<Float>(menuState.reducedMotion)
             AnimatedVisibility(
                 visible = isComposerOpen,
                 enter = fadeIn(animationSpec = composerScrimFadeSpec),
@@ -869,16 +804,6 @@ fun TuduApp(
             }
 
             // Floating Bottom Navigation Bar, Contextual +/X Pill, Active Timer Mini-Bar & Composer Card
-            val canSubmitComposer = when (activeComposer) {
-                ActiveComposer.TASK -> false // TaskComposerCard renders Add/Save in its top-right header
-                ActiveComposer.SPEND -> false // SpendComposerCard renders Add in its top-right header
-                ActiveComposer.NONE -> false
-            }
-            val submitLabel = when (activeComposer) {
-                ActiveComposer.TASK -> if (tasksState.composerState.isEditing) "Save" else "Add"
-                ActiveComposer.SPEND -> "Add"
-                ActiveComposer.NONE -> "Add"
-            }
             val composerIsFullHeight = when (activeComposer) {
                 ActiveComposer.TASK -> tasksState.composerState.isFullHeight
                 ActiveComposer.SPEND -> false
@@ -931,14 +856,12 @@ fun TuduApp(
                 exit = slideOutVertically(animationSpec = dockExitSlideSpec) { it } + fadeOut(animationSpec = dockFadeSpec),
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .graphicsLayer {
-                        val blurPx = resolveAdaptiveGlassBlurRadiusPx(
-                            requestedBlurDp = dockBlurRadiusState.value.value,
-                            density = density,
-                            tier = resolvedTier,
-                        )
-                        renderEffect = dockBlurCache.get(blurPx)
-                    },
+                    .liquidGlassBackdropBlur(
+                        active = modalOverlayController.hasDimmedOverlay,
+                        blurRadius = modalBlurTarget,
+                        enabled = blurAllowed,
+                        edgeTreatmentClamp = false,
+                    ),
             ) {
                 FloatingBottomNavBar(
                         selectedTab = selectedTab,
@@ -950,8 +873,7 @@ fun TuduApp(
                         isComposerOpen = isComposerOpen,
                         showPrimaryAddAction = selectedTab == TuduTab.TASKS || selectedTab == TuduTab.SPEND,
                         badgeCounts = dockBadgeCountsMap,
-                        canSubmitComposer = canSubmitComposer,
-                        submitLabel = submitLabel,
+                        canSubmitComposer = false,
                         composerIsFullHeight = composerIsFullHeight,
                         composerFooterAction = composerFooterAction,
                         onPrimaryActionClick = {
@@ -982,8 +904,15 @@ fun TuduApp(
                         composerContent = when (activeComposer) {
                             ActiveComposer.TASK -> {
                                 {
+                                    // Read frozen snapshot when closing so saving an Edit Task
+                                    // never flashes "New task" during the close-morph animation.
+                                    val displayComposerState = if (activeComposer == ActiveComposer.TASK) {
+                                        tasksState.composerState
+                                    } else {
+                                        lastOpenTaskComposerState
+                                    }
                                     TaskComposerCard(
-                                        state = tasksState.composerState,
+                                        state = displayComposerState,
                                         availableTags = tasksState.availableTags,
                                         onUpdateState = { tasksViewModel.updateComposerState(it) },
                                         onToggleAdvancedMode = { tasksViewModel.toggleComposerAdvancedMode() },
@@ -1009,8 +938,13 @@ fun TuduApp(
 
                             ActiveComposer.SPEND -> {
                                 {
+                                    val displaySpendDraft = if (activeComposer == ActiveComposer.SPEND) {
+                                        spendDraft
+                                    } else {
+                                        lastOpenSpendDraft
+                                    }
                                     SpendComposerCard(
-                                        draft = spendDraft,
+                                        draft = displaySpendDraft,
                                         selectedCategory = sharedDropdownState.spendCategory,
                                         paymentInstruments = menuState.paymentInstruments,
                                         onSelectCategory = { controller.setSharedSpendCategory(it) },
@@ -1022,8 +956,8 @@ fun TuduApp(
 
                             ActiveComposer.NONE -> null
                         },
-                    )
-                }
+                )
+            }
 
             // Block-End Decision Sheet Overlay (automatically rises at 00:00 while overtime counts up)
             if (focusState.showBlockEndSheet) {
@@ -1056,41 +990,6 @@ fun TuduApp(
                     remoteError = tasksState.remoteArchiveError,
                     onLoadMoreRemote = { tasksViewModel.loadNextRemoteArchivePage() },
                     onClose = { tasksViewModel.closeArchiveSheet() },
-                )
-            }
-
-            // Tab 3 Pending Inbox & Duplicate Review Sheet
-            if (spendState.showInboxSheet) {
-                PendingInboxSheet(
-                    pendingCount = spendState.pendingCount,
-                    reviewPairs = spendState.reviewPairs,
-                    pendingItems = spendState.pendingItems,
-                    onApproveAll = {
-                        effectiveHaptics?.perform(HapticCue.CONFIRM)
-                        spendViewModel.approveAllPending()
-                    },
-                    onRefresh = { spendViewModel.refreshInbox() },
-                    onMergePair = {
-                        effectiveHaptics?.perform(HapticCue.CONFIRM)
-                        spendViewModel.mergeReviewPair(it)
-                    },
-                    onKeepBothPair = {
-                        effectiveHaptics?.perform(HapticCue.SEGMENT_TICK)
-                        spendViewModel.keepBothReviewPair(it)
-                    },
-                    onDismissPair = {
-                        effectiveHaptics?.perform(HapticCue.SEGMENT_TICK)
-                        spendViewModel.dismissReviewPair(it)
-                    },
-                    onApproveItem = { idBytes, category, isExcludedLarge, saveRule ->
-                        effectiveHaptics?.perform(HapticCue.CONFIRM)
-                        spendViewModel.approvePendingItem(idBytes, category, isExcludedLarge, saveRule)
-                    },
-                    onDismissItem = { idBytes ->
-                        effectiveHaptics?.perform(HapticCue.SEGMENT_TICK)
-                        spendViewModel.dismissPendingItem(idBytes)
-                    },
-                    onClose = { spendViewModel.closeInboxSheet() },
                 )
             }
 
@@ -1220,7 +1119,7 @@ fun TuduApp(
                 )
             }
 
-            // In-App Update Available Modal
+            // In-App Update Available & Changelog Modal
             val availableUpdate = menuState.availableUpdate
             if (availableUpdate != null &&
                 !availableUpdate.version.isNullOrBlank() &&
@@ -1228,94 +1127,113 @@ fun TuduApp(
             ) {
                 TuduFloatingDialogModal(
                     onDismiss = { menuViewModel.dismissUpdatePrompt() },
+                    title = "Update available",
+                    showCloseButton = true,
+                    headerTrailing = {
+                        TuduChip(
+                            text = "v${availableUpdate.version}",
+                            style = TuduChipStyle.GLASS_PILL,
+                        )
+                    },
                 ) {
                     val isDownloading = menuState.updateDownloadProgress != null
                     val progressFraction = (menuState.updateDownloadProgress ?: 0f).coerceIn(0f, 1f)
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
+                    val isReadyToInstall = menuState.isUpdateDownloaded
+
+                    availableUpdate.notes?.trim()?.takeIf { it.isNotEmpty() }?.let { notes ->
+                        val notesScroll = rememberScrollState()
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 260.dp)
+                                .curvedScrollEdgeFade(
+                                    scrollState = notesScroll,
+                                    topFade = 16.dp,
+                                    bottomFade = 16.dp,
+                                    edgeBlurRadius = 4.dp,
+                                ),
                         ) {
-                            BasicText(
-                                text = "Update available",
-                                style = AppTheme.typography.headlineSm.copy(color = colors.textPrimary),
-                            )
-                            TuduChip(
-                                text = "v${availableUpdate.version}",
-                                style = TuduChipStyle.GLASS_PILL,
-                            )
-                        }
-
-                        availableUpdate.notes?.trim()?.takeIf { it.isNotEmpty() }?.let { notes ->
-                            BasicText(
-                                text = notes,
-                                style = AppTheme.typography.bodySm.copy(color = colors.textSecondary),
-                            )
-                        }
-
-                        if (isDownloading) {
                             Column(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .verticalScroll(notesScroll),
                             ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    BasicText(
-                                        text = "Downloading update…",
-                                        style = AppTheme.typography.labelSm.copy(color = colors.textSecondary),
-                                    )
-                                    BasicText(
-                                        text = "${(progressFraction * 100f).roundToInt()}%",
-                                        style = AppTheme.typography.labelSm.tabular().copy(color = colors.textPrimary),
-                                    )
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(6.dp)
-                                        .clip(CircleShape)
-                                        .background(colors.bgSurface2, CircleShape),
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth(progressFraction.coerceAtLeast(0.02f))
-                                            .height(6.dp)
-                                            .clip(CircleShape)
-                                            .background(colors.primaryAction, CircleShape),
-                                    )
-                                }
+                                BasicText(
+                                    text = notes,
+                                    style = AppTheme.typography.bodySm.copy(color = colors.textSecondary),
+                                )
                             }
                         }
+                    }
 
-                        menuState.updateError?.takeIf { it.isNotBlank() }?.let { err ->
-                            BasicText(
-                                text = err,
-                                style = AppTheme.typography.bodySm.copy(color = colors.alertAccent),
-                            )
-                        }
-
-                        Row(
+                    if (isDownloading) {
+                        Column(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                            verticalAlignment = Alignment.CenterVertically,
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            TuduPill(
-                                onClick = { menuViewModel.dismissUpdatePrompt() },
-                                size = TuduPillSize.MD,
-                                variant = TuduPillVariant.GHOST,
-                                label = "Later",
-                            )
-                            TuduPill(
-                                onClick = { menuViewModel.installAvailableUpdate(appUpdateBridge) },
-                                size = TuduPillSize.MD,
-                                variant = TuduPillVariant.PRIMARY,
-                                label = "Update now",
-                                enabled = !isDownloading,
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                BasicText(
+                                    text = "Downloading update…",
+                                    style = AppTheme.typography.labelSm.copy(color = colors.textSecondary),
+                                )
+                                BasicText(
+                                    text = "${(progressFraction * 100f).roundToInt()}%",
+                                    style = AppTheme.typography.labelSm.tabular().copy(color = colors.textPrimary),
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(6.dp)
+                                    .clip(CircleShape)
+                                    .background(colors.bgSurface2, CircleShape),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(progressFraction.coerceAtLeast(0.02f))
+                                        .height(6.dp)
+                                        .clip(CircleShape)
+                                        .background(colors.primaryAction, CircleShape),
+                                )
+                            }
                         }
+                    } else if (isReadyToInstall) {
+                        BasicText(
+                            text = "Downloaded and verified. Tap Install to open Android's package installer.",
+                            style = AppTheme.typography.labelSm.copy(color = colors.sagePositive),
+                        )
+                    }
+
+                    menuState.updateError?.takeIf { it.isNotBlank() }?.let { err ->
+                        BasicText(
+                            text = err,
+                            style = AppTheme.typography.bodySm.copy(color = colors.alertAccent),
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TuduPill(
+                            onClick = { menuViewModel.dismissUpdatePrompt() },
+                            size = TuduPillSize.MD,
+                            variant = TuduPillVariant.GHOST,
+                            label = "Later",
+                        )
+                        TuduPill(
+                            onClick = { menuViewModel.installAvailableUpdate(appUpdateBridge) },
+                            size = TuduPillSize.MD,
+                            variant = TuduPillVariant.PRIMARY,
+                            label = if (isReadyToInstall) "Install" else "Update now",
+                            enabled = !isDownloading,
+                        )
+                    }
                 }
             }
 

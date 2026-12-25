@@ -69,7 +69,7 @@ class CurvedScrollEdgeFadeTest {
 
         assertEquals(0f, resolveCurvedEdgeSigmaPx(0f))
         assertEquals(0f, resolveCurvedEdgeSigmaPx(0.2f))
-        assertEquals(9.12f, resolveCurvedEdgeSigmaPx(24f), 0.01f)
+        assertEquals(3.4f, resolveCurvedEdgeSigmaPx(10f), 0.01f)
         assertEquals(CURVED_EDGE_MAX_SIGMA_PX, resolveCurvedEdgeSigmaPx(100f))
     }
 
@@ -85,7 +85,7 @@ class CurvedScrollEdgeFadeTest {
             assertTrue(src.contains("uniform float topFadePx;"))
             assertTrue(src.contains("uniform float bottomFadePx;"))
             assertTrue(src.contains("uniform float maxEdgeSigmaPx;"))
-            assertTrue(src.contains("for (int k = 1; k <= 15; k++)"))
+            assertTrue(src.contains("for (int k = 1; k <= 6; k++)"))
             assertTrue(src.contains("return content.eval(fragCoord);"))
             assertFalse(src.contains("#define"))
             assertFalse(src.contains("pow(0.0"))

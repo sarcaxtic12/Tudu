@@ -77,7 +77,7 @@ const PINNED_ENTITY_TYPES = new Set<string>([
 
 export interface WorkspaceImportInput {
   readonly schema_version: number;
-  readonly exported_at_utc?: string | undefined;
+  readonly exported_at_utc?: string | number | undefined;
   readonly tasks: readonly Record<string, unknown>[];
   readonly focus_segments: readonly Record<string, unknown>[];
   readonly focus_pauses: readonly Record<string, unknown>[];
@@ -420,6 +420,12 @@ export class SyncRepo {
             id: m.entity_id,
             segment_id: String(p.segment_id ?? ''),
             paused_at_utc: Number(p.paused_at_utc ?? nowUtc),
+            deleted_at_utc:
+              m.op === 'delete'
+                ? nowUtc
+                : p.deleted_at_utc !== undefined && p.deleted_at_utc !== null
+                  ? Number(p.deleted_at_utc)
+                  : null,
           },
           nextSeqHint,
         );
@@ -820,6 +826,7 @@ export class SyncRepo {
 
   public importWorkspaceSnapshot(snapshot: WorkspaceImportInput): {
     ok: true;
+    server_head_seq: number;
     imported_counts: WorkspaceImportedCounts;
   } {
     return this.database.withImmediateTransaction(() => {
@@ -1198,6 +1205,7 @@ export class SyncRepo {
 
       return {
         ok: true as const,
+        server_head_seq: this.getHeadSeq(),
         imported_counts: {
           tasks: taskCount,
           focus_segments: segmentCount,

@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
@@ -57,17 +58,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import com.hyder.tudu.tactile.compose.glass.LiquidGlassRimProfile
 import com.hyder.tudu.tactile.compose.motion.LocalTactileHaptics
 import com.hyder.tudu.tactile.compose.motion.LocalTactileReducedMotion
 import com.hyder.tudu.tactile.compose.motion.LocalTuduAnimationEngine
 import com.hyder.tudu.tactile.compose.motion.toComposeSpec
-import com.hyder.tudu.tactile.compose.overlay.LocalTuduModalOverlayHost
-import com.hyder.tudu.tactile.compose.overlay.TuduOverlayModal
 import com.hyder.tudu.tactile.compose.shape.ContinuousSquircleShape
-import com.hyder.tudu.tactile.compose.shape.ProvideConcentricContainerRadius
 import com.hyder.tudu.tactile.haptics.HapticToken
 import com.hyder.tudu.tactile.tokens.TactileTokens
 import kotlin.time.Clock
@@ -374,33 +369,9 @@ fun TuduDatePickerField(
 }
 
 /**
- * Hosts picker modals inside [LocalTuduModalOverlayHost] when available so live blurred and
- * refracted Liquid Glass renders behind the modal; falls back to [Dialog] only when no overlay
- * host is provided.
- */
-@Composable
-private fun TuduPickerModalHost(
-    onDismiss: () -> Unit,
-    content: @Composable () -> Unit,
-) {
-    if (LocalTuduModalOverlayHost.current != null) {
-        TuduOverlayModal(
-            onDismissRequest = onDismiss,
-            content = content,
-        )
-    } else {
-        Dialog(
-            onDismissRequest = onDismiss,
-            properties = DialogProperties(usePlatformDefaultWidth = false),
-            content = content,
-        )
-    }
-}
-
-/**
- * Liquid Glass Calendar Modal rendered via [TuduOverlayModal] (with [Dialog] fallback) with
+ * Liquid Glass Calendar Modal rendered via [TuduFloatingDialogModal] (`opaque = true`) with
  * directional month slide/scale/fade animations driven by [LocalTuduAnimationEngine.current.calendar],
- * animated selected-day pill, quick chips, and `Cancel` / `Done` pills.
+ * animated selected-day pill, quick chips, top-right close button, and `Cancel` / `Done` pills.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -446,35 +417,19 @@ fun TuduDatePickerModal(
         smoothing = TactileTokens.Shape.cornerSmoothing,
     )
 
-    TuduPickerModalHost(onDismiss = onDismiss) {
-        ProvideConcentricContainerRadius(TactileTokens.RadiusDp.sheetTop.dp) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .statusBarsPadding()
-                    .navigationBarsPadding()
-                    .imePadding()
-                    .padding(horizontal = 28.dp, vertical = 12.dp)
-                    .widthIn(max = 352.dp)
-                    .liquidGlassSurface(
-                        shape = modalShape,
-                        baseColor = colors.bgSurface1,
-                        rimColor = colors.borderOutline,
-                        borderWidth = 1.dp,
-                        blurRadius = 0.dp,
-                        rimProfile = LiquidGlassRimProfile.SMOOTH,
-                        cornerRadius = TactileTokens.RadiusDp.sheetTop.dp,
-                        opaque = true,
-                    )
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = {},
-                    )
-                    .padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-            // Month & Year Header with < / > navigation
+    TuduFloatingDialogModal(
+        onDismiss = onDismiss,
+        shape = modalShape,
+        cornerRadius = TactileTokens.RadiusDp.sheetTop.dp,
+        opaque = true,
+        title = "Select date",
+        showCloseButton = true,
+        horizontalPadding = 28.dp,
+        maxWidth = 352.dp,
+        contentPadding = PaddingValues(18.dp),
+        verticalSpacing = 12.dp,
+    ) {
+            // Month & Year Header with < / > navigation + close button
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -760,8 +715,6 @@ fun TuduDatePickerModal(
                     animationPreset = PillAnimationPreset.POP,
                 )
             }
-            }
-        }
     }
 }
 
@@ -906,35 +859,17 @@ fun TuduTimePickerModal(
         smoothing = TactileTokens.Shape.cornerSmoothing,
     )
 
-    TuduPickerModalHost(onDismiss = onDismiss) {
-        ProvideConcentricContainerRadius(TactileTokens.RadiusDp.sheetTop.dp) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .statusBarsPadding()
-                    .navigationBarsPadding()
-                    .imePadding()
-                    .padding(horizontal = 28.dp, vertical = 12.dp)
-                    .widthIn(max = 340.dp)
-                    .liquidGlassSurface(
-                        shape = modalShape,
-                        baseColor = colors.bgSurface1,
-                        rimColor = colors.borderOutline,
-                        borderWidth = 1.dp,
-                        blurRadius = 0.dp,
-                        rimProfile = LiquidGlassRimProfile.SMOOTH,
-                        cornerRadius = TactileTokens.RadiusDp.sheetTop.dp,
-                        opaque = true,
-                    )
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = {},
-                    )
-                    .padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-            // Header & live tabular readout
+    TuduFloatingDialogModal(
+        onDismiss = onDismiss,
+        shape = modalShape,
+        cornerRadius = TactileTokens.RadiusDp.sheetTop.dp,
+        opaque = true,
+        horizontalPadding = 28.dp,
+        maxWidth = 340.dp,
+        contentPadding = PaddingValues(18.dp),
+        verticalSpacing = 14.dp,
+    ) {
+            // Header & live tabular readout + close button
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -944,11 +879,17 @@ fun TuduTimePickerModal(
                     text = "Select time",
                     style = AppTheme.typography.titleLg.copy(color = colors.textPrimary),
                 )
-                BasicText(
-                    text = currentTime12h,
-                    style = AppTheme.typography.headlineMd.tabular().copy(color = colors.accentPrimary),
-                    maxLines = 1,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    BasicText(
+                        text = currentTime12h,
+                        style = AppTheme.typography.headlineMd.tabular().copy(color = colors.accentPrimary),
+                        maxLines = 1,
+                    )
+                    TuduModalCloseButton(onClose = onDismiss)
+                }
             }
 
             // Quick presets (3 presets: 9:00 AM, 2:00 PM, 6:00 PM)
@@ -1231,7 +1172,5 @@ fun TuduTimePickerModal(
                     animationPreset = PillAnimationPreset.POP,
                 )
             }
-            }
-        }
     }
 }

@@ -56,9 +56,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.hyder.tudu.core.designsystem.AppTheme
-import com.hyder.tudu.core.designsystem.pillPressFeedback
+import com.hyder.tudu.core.designsystem.pillMotionFeedback
 import com.hyder.tudu.core.designsystem.tabular
 import com.hyder.tudu.shared.CategoryBreakdownItem
+import com.hyder.tudu.tactile.compose.motion.LocalTactileReducedMotion
+import com.hyder.tudu.tactile.compose.motion.LocalTuduAnimationEngine
+import com.hyder.tudu.tactile.compose.motion.toComposeSpec
 import com.hyder.tudu.shared.CurrencyCode
 import com.hyder.tudu.shared.DailyBudgetRow
 import com.hyder.tudu.shared.MoneyFormatter
@@ -219,7 +222,8 @@ fun RolloverBulletBarChart(
     modifier: Modifier = Modifier,
 ) {
     val colors = AppTheme.colors
-    val motion = AppTheme.motion
+    val animationEngine = LocalTuduAnimationEngine.current
+    val reducedMotion = LocalTactileReducedMotion.current
 
     val effectiveOverrun = isOverrun || (budgetMinor > 0L && actualSpendMinor > budgetMinor)
     val scaleMaxMinor = maxOf(budgetMinor, actualSpendMinor, expectedPaceMinor, 1L)
@@ -235,7 +239,7 @@ fun RolloverBulletBarChart(
 
     val animatedActualFractionState = animateFloatAsState(
         targetValue = targetActualFraction,
-        animationSpec = motion.resolve(motion.effectsSlow),
+        animationSpec = animationEngine.pages.contentFadeSpring.toComposeSpec(reducedMotion),
         label = "rolloverBulletActual",
     )
 
@@ -606,7 +610,7 @@ fun CumulativeSpendPaceChart(
                     val gridY1 = padTop + plotHeight * 0.25f
                     val gridY2 = padTop + plotHeight * 0.55f
                     val gridY3 = padTop + plotHeight * 0.85f
-                    val idealLineColor = if (colors.isDark) Color(0xFF383A42) else colors.borderOutline
+                    val idealLineColor = if (colors.isDark) colors.borderHairline else colors.borderOutline
                     val ghostLineColor = colors.textMuted.copy(alpha = 0.42f)
                     val scrubLineColor = colors.borderOutline.copy(alpha = 0.65f)
 
@@ -848,10 +852,11 @@ fun ProportionalHorizontalBar(
     modifier: Modifier = Modifier,
     trackColor: Color = AppTheme.colors.bgSurface3,
 ) {
-    val motion = AppTheme.motion
+    val animationEngine = LocalTuduAnimationEngine.current
+    val reducedMotion = LocalTactileReducedMotion.current
     val animatedFractionState = animateFloatAsState(
         targetValue = fraction.coerceIn(0f, 1f),
-        animationSpec = motion.resolve(motion.effectsSlow),
+        animationSpec = animationEngine.pages.contentFadeSpring.toComposeSpec(reducedMotion),
         label = "proportionalBarFill",
     )
 
@@ -915,7 +920,8 @@ fun SixMonthComparisonChart(
     modifier: Modifier = Modifier,
 ) {
     val colors = AppTheme.colors
-    val motion = AppTheme.motion
+    val animationEngine = LocalTuduAnimationEngine.current
+    val reducedMotion = LocalTactileReducedMotion.current
 
     if (columns.isEmpty()) {
         Box(
@@ -952,7 +958,7 @@ fun SixMonthComparisonChart(
 
     val excludedCapProgressState = animateFloatAsState(
         targetValue = if (includeExcluded) 1f else 0f,
-        animationSpec = motion.resolve(motion.standardDefault),
+        animationSpec = animationEngine.lists.placementSpring.toComposeSpec(reducedMotion),
         label = "sixMonthExcludedCap",
     )
 
@@ -1216,7 +1222,7 @@ fun SixMonthComparisonChart(
                         .weight(1f)
                         .defaultMinSize(minHeight = 32.dp)
                         .clip(AppTheme.shapes.pill)
-                        .pillPressFeedback(interactionSource)
+                        .pillMotionFeedback(interactionSource)
                         .clickable(
                             interactionSource = interactionSource,
                             indication = null,

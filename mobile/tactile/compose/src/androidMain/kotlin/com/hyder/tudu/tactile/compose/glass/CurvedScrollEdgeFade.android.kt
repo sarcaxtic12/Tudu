@@ -72,9 +72,9 @@ private class Api33CurvedEdgeRenderEffectHolder : PlatformCurvedEdgeRenderEffect
             abs(lastBottomRadiusPx - bottomCornerRadiusPx) < 0.25f &&
             abs(lastTopFadePx - topFadePx) < 0.25f &&
             abs(lastBottomFadePx - bottomFadePx) < 0.25f &&
-            abs(lastTopStrength - clampedTopS) < 0.015f &&
-            abs(lastBottomStrength - clampedBottomS) < 0.015f &&
-            abs(lastSigmaPx - clampedSigma) < 0.1f
+            abs(lastTopStrength - clampedTopS) < 0.04f &&
+            abs(lastBottomStrength - clampedBottomS) < 0.04f &&
+            abs(lastSigmaPx - clampedSigma) < 0.15f
 
         if (matches) {
             return existing
