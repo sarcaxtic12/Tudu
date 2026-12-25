@@ -1,6 +1,14 @@
 {
-  "latest": "0.12.8",
+  "latest": "0.13.0",
   "releases": [
+    {
+      "version": "0.13.0",
+      "tag": "v0.13.0",
+      "date": "2026-12-25",
+      "highlights": [
+        "feat(mobile,server,ci): unify tactile engine hierarchy, fix updater/changelogs/sync, add hierarchy tests, and speed up CI"
+      ]
+    },
     {
       "version": "0.12.8",
       "tag": "v0.12.8",
